@@ -1,0 +1,38 @@
+/* Original vector atlas. Injury colors remain paired with names and condition icons. */
+.bd-diagram{width:100%;max-width:440px;margin:0 auto;position:relative;isolation:isolate}
+.bd-anatomy{display:block;width:100%;height:auto;overflow:visible}
+.bd-region,.bd-organ{cursor:pointer;outline:none}
+.bd-region-surface,.bd-organ-surface{transition:fill-opacity .16s,stroke-width .16s,stroke-opacity .16s,opacity .18s}
+.bd-severity-glow{pointer-events:none;transition:opacity .18s}
+.bd-region:hover>g>.bd-region-surface{fill-opacity:.13;stroke-opacity:.95}
+.bd-region.sev-healthy:hover>g>.bd-region-surface,.bd-region.sev-unassessed:hover>g>.bd-region-surface{fill-opacity:.09;stroke-opacity:.7}
+.bd-region.is-selected>g>.bd-region-surface,.bd-organ.is-selected .bd-organ-surface{stroke:#F4E3BC;stroke-width:1.8;stroke-opacity:1;stroke-dasharray:none}
+.bd-region:focus-visible>g>.bd-region-surface,.bd-organ:focus-visible .bd-organ-surface{stroke:#FFF4D8;stroke-width:2.4;stroke-opacity:1;filter:drop-shadow(0 0 2px #F4D29155)}
+.bd-region.is-lost>g>.bd-region-surface{fill:#111820;fill-opacity:.94}
+.bd-region.is-lost:hover>g>.bd-region-surface{fill-opacity:1;stroke:#E1EBF3}
+.bd-bone-detail{pointer-events:none;opacity:.9;transition:opacity .18s}
+.bd-bone-etch{fill:none;stroke:#1A2C36;stroke-opacity:.6;stroke-width:.85}
+.bd-bone-highlight{fill:none;stroke:#FFFDF4;stroke-opacity:.32;stroke-width:.65}
+.bd-region.is-lost .bd-bone-detail{opacity:.22}
+.bd-fracture-crack{stroke:#FFD9A0;stroke-width:2.2;filter:drop-shadow(0 1px 1px #081523);stroke-linecap:round}
+.bd-loss-hatch,.bd-organ-detail,.bd-organ-highlight,.bd-airway,.bd-lost-mark{pointer-events:none}
+.bd-organ-surface{filter:drop-shadow(0 2px 1px #04111B70)}
+.bd-organ:hover .bd-organ-surface{fill-opacity:1;stroke-width:1.6;stroke-opacity:1}
+.bd-organ.is-lost .bd-organ-surface{stroke-dasharray:3 2;fill-opacity:1}
+.bd-organ.is-lost .bd-organ-detail{stroke-opacity:.4}
+.bd-organ-layer{opacity:0;visibility:hidden;pointer-events:none;transition:opacity .18s,visibility .18s}
+.bd-region-annotations{transition:opacity .18s,visibility .18s}
+.bd-marker-lead{fill:none;stroke-width:.9;stroke-opacity:.5}
+.bd-markers{pointer-events:none}
+.bd-lost-tag{font:700 9.5px var(--font);letter-spacing:.1em;fill:#E3EBF2}
+.bd-more-tag{font:600 10px var(--font);fill:#D5E1EA}
+.bd-orientation{font:500 11px var(--font);letter-spacing:.12em;fill:#7E95AC}
+.bd-diagram[data-layer=organs] .bd-organ-layer{opacity:1;visibility:visible;pointer-events:auto}
+.bd-diagram[data-layer=organs] .bd-bone-detail,.bd-diagram[data-layer=organs] .bd-regions .bd-severity-glow{opacity:0;visibility:hidden}
+.bd-diagram[data-layer=organs] .bd-region-surface{fill-opacity:.035;stroke-opacity:.32}
+.bd-diagram[data-layer=organs] .bd-region.is-lost .bd-region-surface{fill-opacity:.95;stroke-opacity:.8}
+.bd-diagram[data-layer=organs] .bd-region-annotations{opacity:0;visibility:hidden}
+.bd-diagram[data-layer=organs] .bd-region.is-selected>g>.bd-region-surface,.bd-diagram[data-layer=organs] .bd-region:focus-visible>g>.bd-region-surface{stroke-opacity:.85}
+.bd-diagram.is-compact{max-width:360px}
+.bd-condition-icon{flex-shrink:0;vertical-align:middle}
+@media(prefers-reduced-motion:reduce){.bd-diagram *{transition:none!important}}

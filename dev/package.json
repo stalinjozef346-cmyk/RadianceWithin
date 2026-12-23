@@ -1,0 +1,10 @@
+{
+  "name": "radiance-within-development",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "sync": "node sync.mjs",
+    "test": "node sync.mjs && node --test tests/*.test.mjs story-tests/*.test.mjs host-tests/*.test.mjs release-tests/*.test.mjs",
+    "browser": "node sync.mjs && node browser-tests/serve.mjs development"
+  }
+}

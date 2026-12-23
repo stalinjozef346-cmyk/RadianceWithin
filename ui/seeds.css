@@ -1,0 +1,24 @@
+/* Planted Seeds page: sealed seeds in play, canon events, past seeds. */
+.sd-vault{display:flex;align-items:flex-start;gap:18px;border:1px dashed var(--border);border-radius:10px;background:var(--surface2);padding:16px 20px}
+.sd-vault-icon{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:40px;height:40px;border-radius:10px;border:1px solid var(--border);background:var(--surface3);color:var(--accent)}
+.sd-vault-icon .icon{width:18px;height:18px}
+.sd-vault strong{display:block;font-size:.9375rem;color:var(--text)}
+.sd-vault p{margin:4px 0 0;font-size:.8125rem;line-height:1.6;color:var(--muted)}
+.sd-closed{display:flex;align-items:flex-start;gap:9px;border:1px solid var(--border-subtle);border-radius:8px;background:var(--surface2);padding:12px 14px;font-size:.8125rem;line-height:1.6;color:var(--muted)}
+.sd-closed .icon{width:15px;height:15px;flex-shrink:0;margin-top:2px;color:var(--accent)}
+.sd-past-list{display:grid;gap:12px}
+.sd-past{display:flex;flex-direction:column;gap:8px;border:1px solid var(--border);border-radius:10px;background:var(--surface2);padding:14px 18px;min-width:0}
+.sd-past-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px}
+.sd-kind{font-size:.75rem;color:var(--muted);border:1px solid var(--border);border-radius:20px;padding:2px 9px;white-space:nowrap}
+.sd-outcome{font-size:.75rem;border:1px solid currentColor;border-radius:20px;padding:2px 9px;white-space:nowrap}
+.sd-outcome.is-attended{color:var(--green)}
+.sd-outcome.is-dismissed{color:var(--amber)}
+.sd-what{margin:0;font-size:.875rem;line-height:1.65;color:var(--text);overflow-wrap:break-word}
+.sd-how{display:grid;grid-template-columns:150px minmax(0,1fr);gap:10px;margin:0;font-size:.8125rem;line-height:1.6;color:var(--text);overflow-wrap:break-word}
+.sd-how span{color:var(--subtle);text-transform:uppercase;letter-spacing:.05em;font-size:.6875rem;padding-top:2px}
+.sd-dates{display:flex;align-items:flex-start;gap:7px;margin:0;font-size:.75rem;line-height:1.55;color:var(--subtle)}
+.sd-dates .icon{width:13px;height:13px;flex-shrink:0;margin-top:2px}
+.sd-field-hint{color:var(--subtle);font-size:.75rem;font-weight:400}
+@media (max-width:720px){.sd-how{grid-template-columns:minmax(0,1fr);gap:2px}}
+.sd-canon{margin-top:20px}
+.sd-canon h3{margin:0 0 4px}

@@ -1,0 +1,49 @@
+/* Portrait-first genealogy: clear people, quiet branches, and a compact pet nook. */
+.fd-family-diagram{min-width:0}
+.fd-scroll-region{width:100%;max-height:min(76vh,720px);overflow:auto;overscroll-behavior:contain;scrollbar-color:#4C6370 #102334;scrollbar-width:thin;background:#0D2233;outline:none}
+.fd-scroll-region:focus-visible{outline:2px solid var(--accent,#F4D291);outline-offset:-3px}
+.fd-canvas-size{margin:0 auto}
+.fd-tree-canvas{display:block;width:100%;height:auto;overflow:visible;font-family:var(--font,'Arial',sans-serif)}
+.fd-tree-art{pointer-events:none;user-select:none}
+.fd-parent-branch{fill:none;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;stroke-opacity:.84;pointer-events:none}
+.fd-parent-branch.is-guardian{stroke-dasharray:5 4}
+.fd-parent-branch .fd-branch-trunk{stroke-width:1.9;stroke-opacity:.8}
+.fd-parent-branch .fd-branch-leaf{fill-opacity:.35}
+.fd-lateral-link{pointer-events:none;opacity:.55}
+.fd-node{cursor:pointer;outline:none}
+.fd-node-surface,.fd-avatar-halo{transition:stroke .15s,stroke-opacity .15s,fill-opacity .15s,stroke-width .15s}
+.fd-node:hover>.fd-node-surface{fill-opacity:.045;stroke-opacity:.15}
+.fd-node:hover>.fd-avatar-halo{stroke:#E4D1AA;stroke-opacity:.65}
+.fd-node.is-selected>.fd-node-surface{fill-opacity:.065;stroke-opacity:.24}
+.fd-node.is-selected>.fd-avatar-halo{stroke:#EAD098;stroke-opacity:.95;stroke-width:2}
+.fd-node:focus-visible>.fd-node-surface{stroke:#F4DCAD;stroke-opacity:.65;stroke-width:1.5}
+.fd-node:focus-visible>.fd-avatar-halo{stroke:#FFF1CE;stroke-opacity:1;stroke-width:3}
+.fd-node.is-unlinked>.fd-avatar-halo{stroke-dasharray:3 4;stroke-opacity:.45}
+.fd-node text,.fd-node image,.fd-node circle,.fd-node path{pointer-events:none}
+.fd-person-label-backing{pointer-events:none}
+.fd-picture-control{cursor:pointer;outline:none}
+.fd-picture-control path,.fd-picture-control circle:not(.fd-picture-hit){pointer-events:none}
+.fd-picture-button{transition:fill .15s,stroke .15s,stroke-width .15s}
+.fd-picture-control:hover .fd-picture-button{fill:#38515B;stroke:#FFE2A3;stroke-opacity:1;stroke-width:1.6}
+.fd-picture-control:focus-visible .fd-picture-button{stroke:#FFF0C8;stroke-opacity:1;stroke-width:2.5;fill:#38515B}
+.fd-person-name{font-family:var(--heading,var(--font,'Arial',sans-serif));font-size:16px;font-weight:650;letter-spacing:-.015em}
+.fd-person-relation{font-size:14px;font-weight:450}
+.fd-person-age{font-size:12px;letter-spacing:.015em}
+.fd-pet-relation{font-size:12px}
+.fd-initials{font-family:var(--heading,var(--font,'Arial',sans-serif));font-size:21px;font-weight:550;letter-spacing:-.02em}
+.fd-node-pet .fd-initials{font-size:17px}
+.fd-pets-title{font-family:var(--heading,var(--font,'Arial',sans-serif));font-size:13px;font-weight:550;letter-spacing:.01em}
+.fd-tree-legend{display:flex;justify-content:center;flex-wrap:wrap;gap:9px 20px;padding:13px 18px 8px;border-top:1px solid #BFD0D712}
+.fd-tree-legend>span{display:inline-flex;align-items:center;gap:7px;font-size:.875rem;color:#9EB4C3;line-height:1.5}
+.fd-tree-legend i{display:inline-block;width:19px;height:0;border-top:2px solid #D8BF82}
+.fd-tree-legend .fd-legend-partner{border-top:2px dashed #B7C8D4}
+.fd-tree-legend .fd-legend-sibling{border-top:2px dotted #86B3BA}
+.fd-tree-legend .fd-legend-guardian{border-top:2px dashed #B6A4D8}
+.fd-tree-legend .fd-legend-kin{border-top:2px dotted #8FA5B3}
+.fd-tree-legend .fd-legend-pet{width:11px;height:9px;border:1px solid #86B39D;border-radius:4px;background:#173137}
+.fd-tree-legend .fd-legend-original{width:9px;height:9px;border:1px solid #BCAAce;border-radius:6px 2px 6px 2px;background:#BCAAce12}
+.fd-tree-help{font-size:.8125rem;line-height:1.6;text-align:center;color:#819BAE;margin:0;padding:0 18px 13px}
+@media(max-width:600px){.fd-scroll-region{max-height:68vh}.fd-tree-legend{justify-content:flex-start;gap:8px 16px;padding:12px 15px 7px}.fd-tree-legend>span{font-size:.8125rem}.fd-tree-help{text-align:left;padding:0 15px 13px}}
+@media(prefers-reduced-motion:reduce){.fd-node-surface,.fd-avatar-halo,.fd-picture-button{transition:none}}
+.fd-node.is-deceased>image,.fd-node.is-deceased>.fd-initials{opacity:.6;filter:grayscale(1)}
+.fd-node.is-deceased>.fd-person-name{fill:#B9C6CE}

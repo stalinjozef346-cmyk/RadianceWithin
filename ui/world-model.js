@@ -1,0 +1,1233 @@
+// World State and Inventory: what the story keeps between replies. One pure
+// model shared by the workspace and the native tracker.
+//
+// The format follows the original Megumin Suite World State, in plain lines:
+//   Date: …   Clock: …   Loc: …   Wx: …   {{user}}.Hands: …   Mira.Mood: …
+//   Offscreen: Tomas = fetching water   Left: Old Hanna   Thread+: …   Thread-: …
+// with these changes:
+// - The time is a 24-hour clock of its own, apart from the calendar. It moves
+//   only when the story moves it, never in real time (see world-clock.js).
+// - Off screen is only for someone who stepped away and will be back soon, at
+//   most OFFSCREEN_LIMIT people. Someone who leaves for a long time leaves the
+//   World State, and anyone not back within OFFSCREEN_LAPSE messages drops out.
+// - The author can switch parts off (world.off), and list the lines of the
+//   character's own status block (world.card) so nothing is tracked twice.
+// - Carrying is limited to the hands, for everyone. Pockets, bags, belts and
+//   anything stowed or worn are never part of the World State.
+// - Nobody's inventory is part of the World State. The player's belongings
+//   live in a separate Inventory, with the money they carry (Wealth); other
+//   characters' belongings are never tracked, so the player finds them out in
+//   the story.
+// - Each other character gains an Opinion line: how they see the player now.
+// - Secrets belong to the Notebook, and events still to come to Planted Seeds.
+//
+// Stored values belong to the author. Story changes are a projection of the
+// active transcript on top of them, so a swipe, edit or deleted reply changes
+// the scene with it. The first change the author makes takes everything the
+// story has done so far into the stored values (see absorbed keys).
+import { BLOCK_PLACEMENT, locateHiddenBlocks, replyKey, takenIn } from './reply-blocks.js';
+import { clockMinutes, clockValue, dateParts, formatClock, rollDate, splitTime, storyClock, withinPart } from './world-clock.js';
+import { nameBook, nameLine, namingRule, underName } from './story-names.js';
+
+export const WORLD_KEY = /^w[0-9a-f]{16}$/;
+export const WORLD_ABSORBED_MAX = 20000;
+export const WORLD_LIMITS = Object.freeze({ cast: 24, items: 60, threads: 8, currencies: 12, qty: 9999, amount: 1e12, name: 80, item: 80, note: 80, why: 140, log: 60, thread: 200, ops: 48 });
+export const SCENE_FIELDS = Object.freeze([
+  { id: 'date', line: 'Date', label: 'Calendar', size: 80 },
+  { id: 'season', line: 'Season', label: 'Season', size: 60 },
+  { id: 'clock', line: 'Clock', label: 'Clock', size: 5 },
+  { id: 'location', line: 'Loc', label: 'Location', size: 160 },
+  { id: 'weather', line: 'Wx', label: 'Weather', size: 120 },
+  { id: 'mood', line: 'Atmosphere', label: 'Atmosphere', size: 120 },
+  { id: 'pace', line: 'Scene phase', label: 'Scene phase', size: 40 },
+  { id: 'arc', line: 'Arc', label: 'Arc phase', size: 80 },
+]);
+export const SCENE_PACES = Object.freeze(['Early simmer', 'Building', 'Midpoint tension', 'Climax', 'Breather']);
+export const ARC_PHASES = Object.freeze(['Setup', 'Escalation', 'Complication', 'Crisis', 'Resolution']);
+// Suggestions on the page only: a story's own calendar may name its seasons differently.
+export const SEASON_NAMES = Object.freeze(['Early spring', 'Spring', 'Late spring', 'Early summer', 'Summer', 'Late summer', 'Early autumn', 'Autumn', 'Late autumn', 'Early winter', 'Winter', 'Late winter', 'Dry season', 'Wet season']);
+// Someone off screen stepped away and is coming back soon: at most this many,
+// each dropping out once this many messages pass without them coming back.
+export const OFFSCREEN_LIMIT = 4;
+export const OFFSCREEN_LAPSE = 16;
+const FIELD = {
+  outfit: { id: 'outfit', line: 'Outfit', label: 'Outfit', size: 160 },
+  position: { id: 'position', line: 'Position', label: 'Position', size: 160 },
+  condition: { id: 'condition', line: 'Condition', label: 'Condition', size: 160 },
+  hands: { id: 'hands', line: 'Hands', label: 'In hands', size: 120 },
+  mood: { id: 'mood', line: 'Mood', label: 'Mood', size: 80 },
+  agenda: { id: 'agenda', line: 'Agenda', label: 'Agenda', size: 200 },
+  opinion: { id: 'opinion', line: 'Opinion', label: 'Opinion of you', size: 160 },
+};
+export const PLAYER_FIELDS = Object.freeze([FIELD.outfit, FIELD.position, FIELD.condition, FIELD.hands]);
+export const NPC_FIELDS = Object.freeze([FIELD.outfit, FIELD.position, FIELD.mood, FIELD.agenda, FIELD.hands, FIELD.opinion]);
+const PLAYER_IDS = new Set(PLAYER_FIELDS.map(item => item.id));
+const NPC_IDS = new Set(NPC_FIELDS.map(item => item.id));
+const SIZE = Object.fromEntries([...Object.values(FIELD), ...SCENE_FIELDS].map(item => [item.id, item.size]));
+
+// The parts the author can switch off. A part that is off is left out of what
+// replies receive and of the update block, and story lines for it are ignored;
+// what is stored for it stays for when it is switched on again.
+export const WORLD_PARTS = Object.freeze([
+  { id: 'date', group: 'scene', label: 'Calendar' }, { id: 'season', group: 'scene', label: 'Season' }, { id: 'clock', group: 'scene', label: 'Clock' },
+  { id: 'location', group: 'scene', label: 'Location' }, { id: 'weather', group: 'scene', label: 'Weather' },
+  { id: 'atmosphere', group: 'scene', label: 'Atmosphere' }, { id: 'pace', group: 'scene', label: 'Scene phase' },
+  { id: 'arc', group: 'scene', label: 'Arc phase' }, { id: 'threads', group: 'scene', label: 'Open threads' },
+  { id: 'player', group: 'people', label: 'You' }, { id: 'cast', group: 'people', label: 'People in the scene' },
+  { id: 'offscreen', group: 'people', label: 'Stepped away' },
+  { id: 'outfit', group: 'details', label: 'Outfits' }, { id: 'position', group: 'details', label: 'Positions' },
+  { id: 'condition', group: 'details', label: 'Your condition' }, { id: 'hands', group: 'details', label: 'In hands' },
+  { id: 'feelings', group: 'details', label: 'Moods' }, { id: 'agenda', group: 'details', label: 'Agendas' },
+  { id: 'opinion', group: 'details', label: 'Opinions of you' },
+]);
+const PART_IDS = new Set(WORLD_PARTS.map(part => part.id));
+export const SCENE_PART = Object.freeze({ date: 'date', season: 'season', clock: 'clock', location: 'location', weather: 'weather', mood: 'atmosphere', pace: 'pace', arc: 'arc' });
+export const DETAIL_PART = Object.freeze({ outfit: 'outfit', position: 'position', condition: 'condition', hands: 'hands', mood: 'feelings', agenda: 'agenda', opinion: 'opinion' });
+export const normalizeOff = value => Array.isArray(value) ? [...new Set(value.filter(id => typeof id === 'string' && PART_IDS.has(id)))] : [];
+const offSet = value => new Set(normalizeOff(value instanceof Set ? [...value] : value));
+
+// The character's own status block: the lines a card writes in every reply,
+// such as Day, Time or Location. Each line may feed one World State part,
+// which then takes its value from the reply instead of tracking it twice.
+export const CARD_LIMITS = Object.freeze({ items: 24, label: 40, title: 40, value: 200 });
+export const CARD_FEEDS = Object.freeze([
+  { id: '', label: 'Nothing: only in the reply' }, { id: 'date', label: 'Calendar' }, { id: 'season', label: 'Season' }, { id: 'clock', label: 'Clock' },
+  { id: 'time', label: 'Calendar and clock' }, { id: 'location', label: 'Location' }, { id: 'weather', label: 'Weather' },
+  { id: 'mood', label: 'Atmosphere' }, { id: 'pace', label: 'Scene phase' }, { id: 'arc', label: 'Arc phase' },
+  { id: 'condition', label: 'Your condition' }, { id: 'present', label: 'Who is in the scene' },
+]);
+const FEED_IDS = new Set(CARD_FEEDS.map(feed => feed.id));
+// The World State part each feed stands in for.
+export const FEED_PART = Object.freeze({ date: 'date', season: 'season', clock: 'clock', time: 'clock', location: 'location', weather: 'weather', mood: 'atmosphere', pace: 'pace', arc: 'arc', condition: 'condition', present: 'cast' });
+const labelFold = text => squash(text).toLowerCase().replace(/[^\p{L}\p{N}&/ ]+/gu, ' ').replace(/\s+/g, ' ').trim();
+const FEED_WORDS = [
+  ['time', /^(?:date ?(?:&|and|\/) ?time|time ?(?:&|and|\/) ?date|datetime|date time)$/],
+  ['date', /^(?:date|day|days|calendar|day count|current date|today|in game date|world date)$/],
+  ['clock', /^(?:time|clock|hour|current time|time of day|local time)$/],
+  ['season', /^(?:season|current season|time of year)$/],
+  ['location', /^(?:location|loc|place|where|area|region|setting|current location|locale)$/],
+  ['weather', /^(?:weather|wx|temperature|temp|climate|forecast)$/],
+  ['mood', /^(?:atmosphere|ambience|ambiance|scene mood|vibe)$/],
+  ['pace', /^(?:pace|scene pace|tempo|scene phase)$/],
+  ['arc', /^(?:arc|arc phase|story arc|chapter|act|phase)$/],
+  ['condition', /^(?:condition|health|injuries|injury|wounds|status effects?)$/],
+  ['present', /^(?:present|people present|characters present|in scene|in the scene|nearby|company|companions)$/],
+];
+// The part a line of the status block most likely feeds, from its label.
+export function cardFeed(label, path = false) {
+  if (path) return 'location';
+  const said = labelFold(label);
+  return FEED_WORDS.find(([, test]) => test.test(said))?.[0] || '';
+}
+export const sameLabel = (a, b) => labelFold(a) === labelFold(b);
+export function normalizeCard(value, { strict = false } = {}) {
+  if (!Array.isArray(value)) { fail(strict, 'world.card', 'a list'); return []; }
+  if (value.length > CARD_LIMITS.items) fail(strict, 'world.card', `a list of up to ${CARD_LIMITS.items} lines`);
+  const result = [], seen = new Set();
+  for (const [index, item] of value.slice(0, CARD_LIMITS.items).entries()) {
+    const path = `world.card.${index}`;
+    if (!isRecord(item)) { fail(strict, path, 'an object'); continue; }
+    const label = text(item, 'label', CARD_LIMITS.label, path, strict);
+    const key = (item.path === true ? '→' : '') + labelFold(label);
+    if (!labelFold(label) || seen.has(key)) { fail(strict, `${path}.label`, 'a label used once'); continue; }
+    seen.add(key);
+    const feeds = typeof item.feeds === 'string' && FEED_IDS.has(item.feeds) ? item.feeds : '';
+    if (Object.hasOwn(item, 'feeds') && feeds !== item.feeds) fail(strict, `${path}.feeds`, 'a World State part');
+    const entry = { label, show: item.show !== false, feeds };
+    if (item.path === true) entry.path = true;
+    result.push(entry);
+  }
+  return result;
+}
+// "Day: 417" feeds the calendar as "Day 417".
+export function cardValue(item, value) {
+  const raw = clip(value, CARD_LIMITS.value);
+  const clean = /\.\.$/.test(raw) ? raw : raw.replace(/[.;,]+$/, '').trim();
+  if (!clean) return '';
+  if (item?.feeds === 'date' && /^\d{1,7}$/.test(clean) && /^days?$/i.test(squash(item.label))) return `Day ${clean}`;
+  return clean;
+}
+// What one status block line said, as recorded at the author's save: the same
+// reading afterwards does not undo their edit, a new one does.
+export const cardSignature = entry => `${entry?.path === true ? '→' : ''}${labelFold(entry?.label)}|${squash(entry?.value).slice(0, CARD_LIMITS.value)}`;
+// ------------------------------------------------------------------- text --
+const squash = text => String(text ?? '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').replace(/\s+/g, ' ').trim();
+const clip = (text, size) => { const clean = squash(text); return clean.length > size ? clean.slice(0, size - 1).trimEnd() + '…' : clean; };
+const fold = text => squash(text).toLowerCase().replace(/^(?:the|a|an)\s+/, '');
+const words = text => fold(text).split(/[^\p{L}\p{N}'-]+/u).filter(Boolean);
+const VES = { knives: 'knife', loaves: 'loaf', leaves: 'leaf', scarves: 'scarf', wolves: 'wolf', shelves: 'shelf', halves: 'half', wives: 'wife', lives: 'life', thieves: 'thief', elves: 'elf', calves: 'calf', hooves: 'hoof' };
+const singular = word => VES[word] ?? (word.length > 3 && word.endsWith('s') && !word.endsWith('ss') ? /[^aeiou]ies$/.test(word) && word.length > 4 ? `${word.slice(0, -3)}y` : /(?:ch|sh|x|z|ss|[^aeiou]o)es$/.test(word) ? word.slice(0, -2) : word.slice(0, -1) : word);
+const itemFold = text => words(text).map(singular).join(' ');
+
+// What a character holds, and nothing else: at most one thing per hand. A
+// part is dropped when it is put somewhere other than the hands (in a pocket,
+// on a belt, at the hip, across the back), stowed or worn, or when it is a bag
+// listing its contents. Something held that happens to be a bag, a pack of
+// cards or a pocket watch stays, and so does anything held in a hand or palm.
+const CONTAINERS = 'pockets?|bags?|backpacks?|packs?|knapsacks?|rucksacks?|pouch(?:es)?|satchels?|belts?|holsters?|sheaths?|scabbards?|purses?|wallets?|quivers?|bandoliers?|saddlebags?|sacks?|hips?|side|waist|waistband|boots?|coat|jacket|cloak|vest|sleeves?|back|shoulders?|neck|wrists?|apron|sash|bodice|inventory';
+const PLACED = new RegExp(`\\b(?:in|inside|into|on|at|from|under|behind|across|over|within|against|around|down)\\s+(?:(?:his|her|their|my|your|its|the|a|an|one|both|each)\\s+)?(?:[\\w'-]+\\s+){0,2}?(?:${CONTAINERS})\\b`, 'i');
+const STOWED = /\b(?:stowed|tucked|strapped|slung|sheathed|holstered|worn|wearing|packed|stashed|clipped|buckled|belted|pocketed|hanging from|hung from|hung at)\b/i;
+const LISTING = /\b(?:bags?|backpacks?|packs?|knapsacks?|rucksacks?|pouch(?:es)?|satchels?|purses?|wallets?|sacks?|quivers?)\s*\(/i;
+const HELD = /\b(?:hands?|palms?|fists?|fingers?|grip|grips|gripp(?:ed|ing)|grasp(?:s|ed|ing)?|hold(?:s|ing)?|held|clutch(?:es|ed|ing)?|cradl(?:es|ed|ing)|brandish(?:es|ed|ing)|wield(?:s|ed|ing)|raised|outstretched|aloft)\b/i;
+const EMPTY_HANDS = /^(?:empty|none|nothing|free|bare|empty[- ]handed|-+|n\/a)\.?$|\b(?:hands?\s+(?:are|is)\s+(?:empty|free|bare)|empty[- ]handed|nothing\s+in\s+(?:(?:his|her|their|my|your|its)\s+)?hands?)\b/i;
+// "(left)", "(right hand)", "(in both hands)": which hand holds it.
+const HAND_SIDE = /\(\s*(?:in\s+)?(?:the\s+|his\s+|her\s+|their\s+|my\s+|your\s+|its\s+)?(?:left|right|both|each|one|off|main)(?:\s+hands?)?\s*\)/i;
+const TRAILING = /^(?:held|raised|gripped|clutched|tight(?:ly)?|loosely|ready|drawn|outstretched|up|out|aloft|lowered|forgotten)\b/i;
+// "a sword, sheathed at her hip": a part that only says where the last thing went belongs to it.
+const WHERE_NEXT = /^(?:stowed|tucked|strapped|slung|sheathed|holstered|worn|packed|stashed|clipped|buckled|belted|pocketed|hanging|hung|kept|put away|in|inside|into|on|at|under|behind|across|over|within|against|around|down)\b/i;
+// Splits on commas, semicolons and "and a/the …", never inside brackets.
+function listParts(text) {
+  const parts = [];
+  let depth = 0, start = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '(' || c === '[') depth++;
+    else if ((c === ')' || c === ']') && depth > 0) depth--;
+    else if (depth === 0 && (c === ',' || c === ';')) { parts.push(text.slice(start, i)); start = i + 1; }
+  }
+  parts.push(text.slice(start));
+  return parts.flatMap(part => depth ? [part] : part.split(/\s+(?:and|plus)\s+(?=(?:a|an|the|his|her|their|my|your|its|one|two|some)\b)/i))
+    .map(part => part.replace(/^\s*(?:and|plus)\s+/i, '').replace(/[.]+\s*$/, '').trim()).filter(Boolean);
+}
+export function handsParts(text) {
+  const clean = squash(text).replace(/^["'“”]+|["'“”]+$/g, '');
+  if (!clean) return { value: '', dropped: 0 };
+  if (EMPTY_HANDS.test(clean)) return { value: 'Empty', dropped: 0 };
+  const parts = [];
+  for (const part of listParts(clean)) {
+    if (parts.length && (TRAILING.test(part) || WHERE_NEXT.test(part))) parts[parts.length - 1] += ', ' + part;
+    else parts.push(part);
+  }
+  // "Empty (right)" is an empty hand; "Bag (left)" is a bag held in the left hand, not a bag listing its contents.
+  const things = parts.filter(part => !EMPTY_HANDS.test(part.replace(HAND_SIDE, '').trim()));
+  const held = things.filter(part => HELD.test(part) || HAND_SIDE.test(part) || (!PLACED.test(part) && !STOWED.test(part) && !LISTING.test(part)));
+  const kept = held.slice(0, 2);
+  return { value: kept.length ? clip(kept.join(', '), FIELD.hands.size) : 'Empty', dropped: things.length - kept.length };
+}
+export const handsValue = text => handsParts(text).value;
+
+// Outfits and notes describe a person, never what they own: parts naming an
+// amount of money or a bag with its contents are dropped.
+const MONEY = /\b\d[\d,.]*\s*(?:gold|silver|copper|platinum|coins?|credits?|dollars?|crowns?|marks?|gp|sp|cp|pieces?)\b/i;
+const CONTENTS = /\b(?:bags?|backpacks?|packs?|knapsacks?|rucksacks?|pouch(?:es)?|satchels?|purses?|wallets?|sacks?|chests?)\s*(?:\(|(?:of|with|full of|containing|stuffed with)\s+(?!(?:leather|cloth|canvas|silk|wool|hide|fur)\b))/i;
+export function belongingsParts(text) {
+  const clean = squash(text);
+  if (!clean) return { value: '', dropped: 0 };
+  const parts = listParts(clean), kept = parts.filter(part => !MONEY.test(part) && !CONTENTS.test(part));
+  if (kept.length === parts.length) return { value: clean, dropped: 0 };
+  return { value: kept.join(', '), dropped: parts.length - kept.length };
+}
+
+// -------------------------------------------------------------- validation --
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const fail = (strict, path, expectation) => { if (strict) throw new TypeError(`${path} must be ${expectation}.`); };
+function text(record, key, size, path, strict) {
+  if (!Object.hasOwn(record, key)) return '';
+  const value = record[key];
+  if (typeof value !== 'string') { fail(strict, `${path}.${key}`, 'text'); return ''; }
+  if (value.length > size * 4) fail(strict, `${path}.${key}`, `text up to ${size * 4} characters`);
+  return clip(value, size);
+}
+
+export function normalizePlayer(value, { strict = false } = {}) {
+  const result = { outfit: '', position: '', condition: '', hands: '' };
+  if (!isRecord(value)) { fail(strict, 'world.player', 'an object'); return result; }
+  for (const field of PLAYER_FIELDS) result[field.id] = field.id === 'hands' ? handsValue(text(value, field.id, field.size, 'world.player', strict)) : text(value, field.id, field.size, 'world.player', strict);
+  if (Number.isSafeInteger(value.updatedAt) && value.updatedAt > 0) result.updatedAt = value.updatedAt;
+  return result;
+}
+
+export function normalizeCast(value, { strict = false } = {}) {
+  if (!Array.isArray(value)) { fail(strict, 'world.cast', 'a list'); return []; }
+  if (value.length > WORLD_LIMITS.cast) fail(strict, 'world.cast', `a list of up to ${WORLD_LIMITS.cast} people`);
+  const result = [], seen = new Set();
+  for (const [index, item] of value.slice(0, WORLD_LIMITS.cast).entries()) {
+    const path = `world.cast.${index}`;
+    if (!isRecord(item)) { fail(strict, path, 'an object'); continue; }
+    const name = text(item, 'name', WORLD_LIMITS.name, path, strict);
+    if (!name || seen.has(fold(name))) { fail(strict, `${path}.name`, 'a name used once'); continue; }
+    seen.add(fold(name));
+    const person = { name, present: item.present !== false, note: text(item, 'note', 160, path, strict) };
+    for (const field of NPC_FIELDS) person[field.id] = field.id === 'hands' ? handsValue(text(item, field.id, field.size, path, strict)) : text(item, field.id, field.size, path, strict);
+    for (const key of ['addedAt', 'updatedAt']) if (Number.isSafeInteger(item[key]) && item[key] > 0) person[key] = item[key];
+    // When someone stepped away, counted in messages, so they drop out if they do not come back.
+    if (!person.present && Number.isSafeInteger(item.awayAt) && item.awayAt > 0) person.awayAt = item.awayAt;
+    result.push(person);
+  }
+  return result;
+}
+
+function quantity(value) { return Number.isSafeInteger(value) ? Math.max(1, Math.min(WORLD_LIMITS.qty, value)) : 1; }
+export function normalizeItems(value, { strict = false } = {}) {
+  if (!Array.isArray(value)) { fail(strict, 'inventory.items', 'a list'); return []; }
+  if (value.length > WORLD_LIMITS.items) fail(strict, 'inventory.items', `a list of up to ${WORLD_LIMITS.items} items`);
+  const result = [], seen = new Set();
+  for (const [index, item] of value.slice(0, WORLD_LIMITS.items).entries()) {
+    const path = `inventory.items.${index}`;
+    if (!isRecord(item)) { fail(strict, path, 'an object'); continue; }
+    const name = text(item, 'name', WORLD_LIMITS.item, path, strict);
+    if (!name || seen.has(itemFold(name))) { fail(strict, `${path}.name`, 'an item name used once'); continue; }
+    seen.add(itemFold(name));
+    if (Object.hasOwn(item, 'qty') && (!Number.isSafeInteger(item.qty) || item.qty < 1 || item.qty > WORLD_LIMITS.qty)) fail(strict, `${path}.qty`, `a whole number from 1 to ${WORLD_LIMITS.qty}`);
+    const entry = { name, qty: quantity(item.qty), note: text(item, 'note', WORLD_LIMITS.note, path, strict) }, why = text(item, 'why', WORLD_LIMITS.why, path, strict);
+    if (why) entry.why = why;
+    if (Number.isSafeInteger(item.addedAt) && item.addedAt > 0) entry.addedAt = item.addedAt;
+    result.push(entry);
+  }
+  return result;
+}
+
+const money = value => Math.round(Math.max(0, Math.min(WORLD_LIMITS.amount, value)) * 100) / 100;
+export function normalizeWealth(value, { strict = false } = {}) {
+  if (!Array.isArray(value)) { fail(strict, 'inventory.wealth', 'a list'); return []; }
+  if (value.length > WORLD_LIMITS.currencies) fail(strict, 'inventory.wealth', `a list of up to ${WORLD_LIMITS.currencies} currencies`);
+  const result = [], seen = new Set();
+  for (const [index, item] of value.slice(0, WORLD_LIMITS.currencies).entries()) {
+    const path = `inventory.wealth.${index}`;
+    if (!isRecord(item)) { fail(strict, path, 'an object'); continue; }
+    const currency = text(item, 'currency', 40, path, strict);
+    if (!currency || seen.has(fold(currency))) { fail(strict, `${path}.currency`, 'a currency name used once'); continue; }
+    if (typeof item.amount !== 'number' || !Number.isFinite(item.amount) || item.amount < 0 || item.amount > WORLD_LIMITS.amount) { fail(strict, `${path}.amount`, 'an amount of at least 0'); continue; }
+    seen.add(fold(currency));
+    result.push({ currency, amount: money(item.amount) });
+  }
+  return result;
+}
+
+// What came in, went out or moved, and in which message, oldest first. `own`
+// marks the author's own changes.
+export function normalizeInventoryLog(value, { strict = false } = {}) {
+  if (!Array.isArray(value)) { fail(strict, 'inventory.log', 'a list'); return []; }
+  const amount = number => typeof number === 'number' && Number.isFinite(number) && number >= 0 && number <= WORLD_LIMITS.amount;
+  const result = [];
+  for (const [index, item] of value.slice(-WORLD_LIMITS.log).entries()) {
+    const path = `inventory.log.${index}`;
+    if (!isRecord(item)) { fail(strict, path, 'an object'); continue; }
+    const name = text(item, 'name', WORLD_LIMITS.item, path, strict);
+    if (!name || !['item', 'money'].includes(item.kind) || !Number.isSafeInteger(item.at) || item.at < 0 || !amount(item.from) || !amount(item.to)) { fail(strict, path, 'a change with a name, a message number and how many before and after'); continue; }
+    const entry = { at: item.at, kind: item.kind, name, from: item.from, to: item.to };
+    for (const [key, size] of [['why', WORLD_LIMITS.why], ['where', WORLD_LIMITS.note]]) { const said = text(item, key, size, path, strict); if (said) entry[key] = said; }
+    if (item.own === true) entry.own = true;
+    result.push(entry);
+  }
+  return result;
+}
+// Adds a change to the log: one entry for each thing in a message, and none for
+// something that came and went again in the same message.
+export function recordChange(log, change) {
+  const same = log.find(entry => entry.at === change.at && entry.kind === change.kind && !entry.own === !change.own && (change.kind === 'item' ? sameItem : sameName)(entry.name, change.name));
+  const entry = same ?? { at: change.at, kind: change.kind, name: change.name, from: change.from, to: change.to };
+  entry.to = change.to;
+  const why = clip(change.why ?? '', WORLD_LIMITS.why);
+  if (why && !(entry.why ?? '').includes(why)) entry.why = clip(entry.why ? `${entry.why}; ${why}` : why, WORLD_LIMITS.why);
+  if (change.where) entry.where = clip(change.where, WORLD_LIMITS.note);
+  if (change.own) entry.own = true;
+  if (!same) log.push(entry);
+  if (entry.from === entry.to && !entry.where) log.splice(log.indexOf(entry), 1);
+  if (log.length > WORLD_LIMITS.log) log.splice(0, log.length - WORLD_LIMITS.log);
+}
+// "in the backpack" and "backpack" are one place.
+// Things simply on the player have no place, and "cracked" is what something is like, not where it is.
+const ON_THEM = /^(?:(?:carried|kept|worn)\s+)?(?:(?:on|with)\s+(?:him|her|them|you|me|it)(?:self|selves)?|on\s+(?:(?:his|her|their|my|your)\s+)?person|on\s+hand|carried(?:\s+(?:along|openly|loose))?|person)$/i;
+const CONDITION = /^(?:slightly |completely |fully |mostly |badly |nearly |almost |half[- ]|partly |partially |still |very |now )?(?:broken|cracked|empty|full|eaten|used|unused|worn|damaged|torn|sealed|unsealed|open(?:ed)?|unopened|new|old|dead|locked|unlocked|folded|wrapped|wet|dry|dirty|clean|lit|unlit|rusty|rusted|sharp|dull|charged|uncharged|intact|bent|burn[et]d?|stained|fresh|stale|spoiled|warm|cold|repaired|mended|depleted|drained|discharged|dying|low|missing|without|no|un(?:powered|usable|touched|lit)|powered|switched|turned|contain(?:s|ing)|holding|filled|with)\b(?!\s+(?:on|in|at|inside|under|across)\b)/i;
+// "(tracksuit pocket, dead battery)" says both: where it is kept, and what it is like.
+const noteParts = (note, like) => squash(note).split(/\s*[,;]\s*/).filter(part => part && CONDITION.test(part) === like).join(', ');
+export const conditionOf = note => noteParts(note, true);
+export function placeOf(note) {
+  const said = noteParts(note, false);
+  if (!said || ON_THEM.test(said)) return '';
+  return said.replace(/^(?:(?:now|safely|still)\s+)?(?:(?:stowed|tucked|kept|packed|stored|left|carried|put)\s+(?:(?:away|safely|securely)\s+)?)?(?:(?:(?:tied|fastened|clipped|attached|strapped|buckled|hung|hanging|slung|sheathed|holstered)\s+(?:(?:safely|securely)\s+)?(?:to|from|over|around|on|onto|at|in|across)|in|inside|into|on|at)\s+)?(?:(?:his|her|their|my|your|its|the|a|an)\s+)?/i, '') || said;
+}
+// How a place reads as a heading: "in the backpack" is Backpack.
+export const placeLabel = note => { const place = placeOf(note); return place.charAt(0).toUpperCase() + place.slice(1); };
+
+export const threadList = value => (typeof value === 'string' ? value.split(/\n+/) : Array.isArray(value) ? value : [])
+  .map(item => clip(item, WORLD_LIMITS.thread)).filter(Boolean).slice(0, WORLD_LIMITS.threads);
+
+// How the stored lists tell names apart: "The guard" and "Guard" are one
+// person, and "Arrow" and "Arrows" one item.
+export const sameName = (a, b) => fold(a) === fold(b);
+export const sameItem = (a, b) => itemFold(a) === itemFold(b);
+
+// Seeds the structured cast from the older free-text "People in the scene".
+// The player's own entry ("me", "you", "Kai (me)") is not a person here.
+export function castFromPeople(text) {
+  const raw = String(text ?? '');
+  const parts = /[;\n]/.test(raw) ? raw.split(/[;\n]+/) : raw.split(',');
+  const seen = new Set();
+  return parts.map(part => clip(part, WORLD_LIMITS.name)).filter(name => name && !/^(?:me|you|myself|yourself|\{\{user\}\})$|\((?:me|you)\)$/i.test(name) && !seen.has(fold(name)) && seen.add(fold(name)))
+    .slice(0, WORLD_LIMITS.cast).map(name => ({ name, present: true, note: '', outfit: '', position: '', mood: '', agenda: '', hands: '', opinion: '' }));
+}
+
+// The author's stored world, from workspace values.
+export function storedWorld(values = {}) {
+  const v = isRecord(values) ? values : {};
+  const scene = {};
+  for (const field of SCENE_FIELDS) scene[field.id] = clip(typeof v[`demo.world.${field.id}`] === 'string' ? v[`demo.world.${field.id}`] : '', field.size);
+  // Before the clock had its own line, one Time line held both ("Day 3 · Early evening").
+  if (!Object.hasOwn(v, 'demo.world.date') && !Object.hasOwn(v, 'demo.world.clock') && typeof v['demo.world.time'] === 'string') {
+    const split = splitTime(v['demo.world.time']);
+    scene.date = clip(split.date, 80); scene.clock = split.clock;
+  }
+  scene.clock = clockValue(scene.clock);
+  return {
+    scene, threads: threadList(v['demo.world.threads']),
+    player: normalizePlayer(isRecord(v['world.player']) ? v['world.player'] : {}),
+    cast: normalizeCast(Array.isArray(v['world.cast']) ? v['world.cast'] : []),
+    items: normalizeItems(Array.isArray(v['inventory.items']) ? v['inventory.items'] : []),
+    wealth: normalizeWealth(Array.isArray(v['inventory.wealth']) ? v['inventory.wealth'] : []),
+    log: normalizeInventoryLog(Array.isArray(v['inventory.log']) ? v['inventory.log'] : []),
+  };
+}
+
+// Workspace values for a world view, as the author's own.
+export function worldValues(view) {
+  const values = {};
+  for (const field of SCENE_FIELDS) values[`demo.world.${field.id}`] = view.scene[field.id] || '';
+  values['demo.world.threads'] = view.threads.join('\n');
+  // "Reply N" marks what the story changed since the author's last edit.
+  const plain = ({ addedAt, updatedAt, ...rest }) => rest;
+  values['world.player'] = plain(normalizePlayer(view.player));
+  values['world.cast'] = normalizeCast(view.cast).map(plain);
+  values['inventory.items'] = normalizeItems(view.items).map(plain);
+  values['inventory.wealth'] = normalizeWealth(view.wealth);
+  values['inventory.log'] = normalizeInventoryLog(view.log ?? []);
+  return values;
+}
+
+// ---------------------------------------------------------------- parsing --
+const plainLine = line => line.replace(/<[^>]*>/g, '').replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '').replace(/\*+|__|`/g, '').replace(/(^|[\s:])_(?=\S)|(?<=\S)_(?=[\s:]|$)/g, '$1').trim();
+const stripQuotes = value => value.replace(/^["'“”]+|["'“”]+$/g, '').trim();
+const UNCHANGED = /^(?:same|unchanged|no changes?|n\/a|-+)\.?$/i;
+// The preset fills a template's unknown fields with "unknown" or "none": a season
+// that is not known yet is no season, so the story can still record it later.
+const NO_SEASON = /^(?:unknown|none|unclear|unspecified|undetermined|not (?:yet )?(?:established|known|clear|stated|specified|mentioned|shown)|tbd|tba|\?+|—|–)\.?$/i;
+// A model that copies the example block word for word changes nothing.
+const PLACEHOLDERS = new Set(['the new time', 'the new place', 'the new weather', 'the scene’s new mood', "the scene's new mood", 'a word or two', 'what they want right now',
+  'what they hold', 'where they went', 'a new open goal', 'a goal that is settled', '#number of a goal that is settled or no longer matters', 'item name xn (where it is kept)', 'item name (the new place it is kept)', 'item name xn', 'item name', 'where it is kept', 'the new place it is kept', 'how they got it', 'where it went', 'what it was for',
+  'the new total of a currency that changed, such as 12 silver', 'name = where they went',
+  'the new date, only when a new day begins', 'the full date with day, month and year, only when a new day begins', 'the full date with day, month and year', 'the new time as hh:mm on a 24-hour clock', 'hh:mm', 'where they went, back soon', 'name = where they went, back soon',
+  'early simmer, building, midpoint tension, climax or breather', 'setup, escalation, complication, crisis or resolution',
+  'the new season, only when it turns', 'the season']);
+// A value that is only a [bracketed] or <angled> slot is a template, not a change.
+// Several slots with only separators between them ("[item] x[N] ([where])") are a template too.
+const SLOT = /\[[^\]]*\]|<[^>]*>|\{\{[^}]*\}\}/g;
+const onlySlots = value => /\[[^\]]*\]|<[^>]*>|\{\{[^}]*\}\}/.test(value) && !value.replace(SLOT, '').replace(/(?:^|\s|\])x(?=\s|\[|$)|[\s×·,;:()\-–—\/|.+]+/gi, '').trim();
+const placeholder = value => { if (onlySlots(squash(value))) return true; const v = squash(value).toLowerCase().replace(/[.!]+$/, ''); return PLACEHOLDERS.has(v) || /^(?:\[[^\]]*\]|<[^>]*>|\{\{[^}]*\}\})$/.test(squash(value)) || /^(?:where .{1,80} is now|what .{1,80} holds now|how they see .{1,80} now, in a few words)$/.test(v); };
+const SCENE_ALIAS = {
+  date: 'date', calendar: 'date', day: 'date', 'current date': 'date', clock: 'clock', 'current time': 'clock',
+  season: 'season', 'current season': 'season', 'time of year': 'season',
+  time: 'time', 'time of day': 'time', 'date and time': 'time', 'date & time': 'time', 'date/time': 'time',
+  loc: 'location', location: 'location', place: 'location', wx: 'weather', weather: 'weather', atmosphere: 'mood', 'scene mood': 'mood', mood: 'mood',
+  pace: 'pace', 'scene pace': 'pace', 'scene phase': 'pace', scene: 'pace', arc: 'arc', 'arc phase': 'arc', 'story arc': 'arc',
+};
+const FIELD_ALIAS = {
+  outfit: 'outfit', clothes: 'outfit', clothing: 'outfit', attire: 'outfit', wearing: 'outfit',
+  position: 'position', pos: 'position', location: 'position', loc: 'position', where: 'position', pose: 'position',
+  condition: 'condition', health: 'condition', status: 'condition', state: 'condition',
+  hands: 'hands', hand: 'hands', 'in hands': 'hands', 'in hand': 'hands', holding: 'hands', held: 'hands', carrying: 'hands', carry: 'hands',
+  mood: 'mood', emotion: 'mood', feeling: 'mood', feelings: 'mood',
+  agenda: 'agenda', goal: 'agenda', goals: 'agenda', intent: 'agenda', intention: 'agenda', plan: 'agenda', plans: 'agenda', aim: 'agenda',
+  opinion: 'opinion', attitude: 'opinion', view: 'opinion', impression: 'opinion',
+};
+// Opinion of {{user}}, View of Mira, Thinks of you, Feelings toward the traveler.
+const OPINION_FIELD = /^(?:opinion|view|impression|attitude|feelings?|thinks)\s+(?:of|on|about|towards?)\b/i;
+function characterField(name) {
+  const key = squash(name).toLowerCase();
+  if (Object.hasOwn(FIELD_ALIAS, key)) return FIELD_ALIAS[key];
+  return OPINION_FIELD.test(key) ? 'opinion' : null;
+}
+const bareName = name => squash(name).replace(/^\[+|\]+$/g, '').replace(/^["'“”]+|["'“”]+$/g, '').trim();
+
+function offscreenEntry(value) {
+  const match = /^(.+?)\s*(?:=|:|\s[-–—]\s|\()\s*(.*?)\)?$/.exec(value);
+  const name = bareName(match ? match[1] : value);
+  return name && name.length <= WORLD_LIMITS.name ? { name, note: clip(match ? match[2] : '', 160) } : null;
+}
+
+function worldOps(body, dropped) {
+  const ops = [];
+  for (const line of body.split('\n')) {
+    const clean = plainLine(line);
+    if (!clean || UNCHANGED.test(clean)) continue;
+    const match = /^([^:]{1,120}?)\s*:\s*(.*)$/.exec(clean);
+    if (!match) continue;
+    const key = squash(match[1]), value = stripQuotes(squash(match[2]));
+    if (!value || placeholder(value)) continue;
+    // "Thread #2: …" is how the current state lists an open thread: copying one back keeps it,
+    // other words are what it says now. "Thread-: #2" and "Thread-: #2, #5" close by number.
+    const thread = /^threads?\s*(?:([+＋])|([-−‐‑–—－]))?\s*(?:#\s*(\d{1,2}))?\s*([+＋])?([-−‐‑–—－])?$/iu.exec(key);
+    if (thread) {
+      const [, plus, minus, own, plusAfter, minusAfter] = thread, closes = !!(minus || minusAfter);
+      const listed = /^((?:(?:threads?\s*)?#?\s*\d{1,2}\s*(?:,|&|\band\b|$)\s*)+)$/i.exec(value), first = /^#\s*(\d{1,2})\b[\s.:)–—-]*(.*)$/.exec(value);
+      if (closes && listed) for (const [, hash, number] of value.matchAll(/(#?)\s*(\d{1,2})/g)) ops.push({ op: 'thread-', text: '', number: Number(number), ...(hash ? {} : { bare: true }) });
+      else {
+        const number = Number(own ?? (closes ? first?.[1] : 0) ?? 0), words = clip(closes && first ? first[2] : value, WORLD_LIMITS.thread);
+        ops.push({ op: closes ? 'thread-' : 'thread+', text: words, ...(number && !plus && !plusAfter ? { number } : {}) });
+      }
+      continue;
+    }
+    if (/^off[- ]?screen\s*\+?$/i.test(key)) { const entry = offscreenEntry(value); if (entry && fold(entry.name) !== 'name') { const kept = belongingsParts(entry.note); dropped.count += kept.dropped; ops.push({ op: 'offscreen', ...entry, note: kept.value }); } continue; }
+    // Someone who leaves for a long time leaves the World State; so does an Offscreen- line.
+    if (/^(?:off[- ]?screen\s*[-–]|left|gone|departed|leaves|leaving)$/i.test(key)) { const entry = offscreenEntry(value); if (entry && fold(entry.name) !== 'name') ops.push({ op: 'forget', name: entry.name }); continue; }
+    const given = nameLine(clean);
+    if (given) { ops.push({ op: 'named', ...given }); continue; }
+    const dot = key.lastIndexOf('.');
+    if (dot > 0) {
+      const name = bareName(key.slice(0, dot)), field = characterField(key.slice(dot + 1));
+      if (!name || name.length > WORLD_LIMITS.name || fold(name) === 'name') continue;
+      if (!field) { dropped.count++; continue; }
+      if (UNCHANGED.test(value)) continue;
+      let kept = { value: clip(value, SIZE[field]), dropped: 0 };
+      if (field === 'hands') kept = handsParts(value);
+      else if (field === 'outfit') kept = belongingsParts(clip(value, SIZE[field]));
+      dropped.count += kept.dropped;
+      if (kept.value) ops.push({ op: 'set', who: name, field, value: kept.value });
+      continue;
+    }
+    const scene = SCENE_ALIAS[key.toLowerCase()];
+    if (!scene) { dropped.count++; continue; }
+    if (UNCHANGED.test(value)) continue;
+    if (scene === 'season' && NO_SEASON.test(value.trim())) continue;
+    if (scene === 'clock') {
+      // "Clock: 14:35", "Clock: 2:35 pm", or a part of the day ("Clock: evening").
+      const split = splitTime(value);
+      if (split.clock) ops.push({ op: 'scene', field: 'clock', value: split.clock, ...(split.part ? { part: split.part } : {}) });
+      else dropped.count++;
+    } else if (scene === 'time' || scene === 'date') {
+      // A Time or Date line may hold both: "Day 3, 18:10" or "Day 3 · Early evening".
+      const split = splitTime(/^day$/i.test(key) && /^\d{1,7}$/.test(value) ? `Day ${value}` : value);
+      if (split.date) ops.push({ op: 'scene', field: 'date', value: clip(split.date, SIZE.date) });
+      if (split.clock) ops.push({ op: 'scene', field: 'clock', value: split.clock, ...(split.part ? { part: split.part } : {}) });
+    } else ops.push({ op: 'scene', field: scene, value: clip(value, SIZE[scene]) });
+  }
+  return ops;
+}
+
+// How many, said in words. "10 m rope" is one rope.
+const COUNTS = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, 'a dozen': 12, 'half a dozen': 6 };
+const COUNT_WORD = '(?:half a dozen|a dozen|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)';
+const UNIT = '(?:mm|cm|m|km|g|kg|lbs?|oz|ml|l|ft|feet|foot|inch(?:es)?|met(?:er|re)s?|yards?|lit(?:er|re)s?|pages?|years?|days?|hours?|minutes?|percent|%)(?![\\p{L}\\p{N}])';
+const LEAD_NUMBER = new RegExp(`^(?:[x×]\\s*)?(\\d{1,6})\\s*[x×]?\\s+(?!${UNIT})(?:of\\s+)?(?=\\S)`, 'iu');
+const LEAD_WORD = new RegExp(`^(${COUNT_WORD})\\s+(?!${UNIT})(?:of\\s+)?(?=\\S)`, 'iu');
+const TAIL_NUMBER = /\s*[x×]\s*(\d{1,6})$/i;
+const counted = part => LEAD_NUMBER.test(part) || LEAD_WORD.test(part) || TAIL_NUMBER.test(part.replace(/\s*\([^()]*\)\s*$/, '')) || /\(\s*[x×]?\s*\d{1,6}\s*\)/.test(part);
+// "Rope, in his backpack" and "Phone in his jacket pocket" say where it is kept.
+const KEPT = /^(.{2,}?)(?:\s*[,–—]\s*|\s+-\s+|\s+)((?:(?:stowed|tucked|kept|packed|stored|left|hanging|strapped|slung|sheathed|worn|carried|clipped)\s+)?(?:in|inside|into|on|at|from|under|behind|across|around|over)\s+.{2,78})$/i;
+// "(bought at the market)" and "(eaten)" say why, not where.
+const PUT = /^(?:left|kept|stored|stowed|in|inside|on|at|under|behind)\b/i;
+const REASON = /^(?:bought|purchased|found|given|gifts?|gifted|received|taken|stolen|borrowed|from|made|crafted|won|looted|earned|picked|eaten|ate|drunk|used|sold|lost|broken|burn[et]d?|thrown|handed|returned|spent|paid|destroyed|gone|consumed)\b/i;
+
+// "rope", "arrows x12", "12 arrows", "two apples", "bread ×2 (in the satchel)", "Rope (x2)", "Apple (all)".
+function itemEntry(value) {
+  let rest = squash(value).replace(/[.]+$/, ''), note = '', why = '', qty = null, all = false;
+  for (let turn = 0; turn < 3; turn++) {
+    const tail = /\s*\(([^()]{1,120})\)$/.exec(rest);
+    if (!tail) break;
+    const said = placeholder(tail[1]) ? '' : squash(tail[1]), count = /^[x×]?\s*(\d{1,6})\s*[x×]?$/.exec(said);
+    if (count) qty ??= Number(count[1]);
+    else if (!said) { /* the template's own words */ }
+    else if (/^all(?: (?:of )?(?:them|it))?$/i.test(said)) all = true;
+    else if (REASON.test(said)) why = why ? `${said}; ${why}` : said;
+    else note = note ? `${said}, ${note}` : said;
+    rest = rest.slice(0, tail.index).trim();
+  }
+  rest = rest.replace(/\s+[x×]\s*n$/i, '');
+  const end = TAIL_NUMBER.exec(rest), lead = end ? null : LEAD_NUMBER.exec(rest), word = end || lead ? null : LEAD_WORD.exec(rest);
+  if (end) { qty ??= Number(end[1]); rest = rest.slice(0, end.index).trim(); }
+  else if (lead) { qty ??= Number(lead[1]); rest = rest.slice(lead[0].length).trim(); }
+  else if (word) { qty ??= COUNTS[word[1].toLowerCase()]; rest = rest.slice(word[0].length).trim(); }
+  else if (/^all\s+(?:of\s+)?|\s+all$/i.test(rest)) { all = true; rest = rest.replace(/^all\s+(?:of\s+)?|[\s,:-]+all$/gi, '').trim(); }
+  const kept = note ? null : KEPT.exec(rest);
+  if (kept && (PLACED.test(kept[2]) || (/[,–—-]\s*$/.test(rest.slice(0, rest.length - kept[2].length)) && PUT.test(kept[2])))) { rest = kept[1].trim(); note = kept[2]; }
+  const name = clip(stripQuotes(rest.replace(/^(?:the|his|her|their|my|your|its|some)\s+/, '')), WORLD_LIMITS.item);
+  return name && /[\p{L}\p{N}]/u.test(name) ? { name, qty: qty === null ? null : Math.min(WORLD_LIMITS.qty, qty), note: clip(note, WORLD_LIMITS.note), ...(why ? { why } : {}), ...(all ? { all: true } : {}) } : null;
+}
+// One line may name several things: "rope; torch x3" or "6 carrots, 8 potatoes and 3 onions (sack)".
+// A comma only separates things after "Items:", or when at least two of them are counted, so
+// "Letter, sealed" stays one.
+function itemEntries(value, several = false) {
+  return value.split(/\s*;\s*/).filter(Boolean).flatMap(part => {
+    const things = listParts(part).flatMap(item => item.split(new RegExp(`\\s+(?:and|plus)\\s+(?=\\d|${COUNT_WORD}\\s)`, 'i')));
+    if (things.length < 2 || (things.filter(counted).length < 2 && !several)) return [itemEntry(part)];
+    const items = things.map(itemEntry).filter(Boolean), last = items.at(-1);
+    // A place said once, at the end, holds them all.
+    if (last?.note && items.slice(0, -1).every(item => !item.note)) for (const item of items) item.note = last.note;
+    return items;
+  }).filter(item => item && !/^(?:nothing(?: yet)?|none|empty)$/i.test(item.name));
+}
+// "… | Why: bought at the market | Where: backpack": the first part, and what the others say.
+const LINE_FIELDS = [['why', /^(?:why|reason|because|how|for|from|source|note)$/i], ['note', /^(?:where|place|kept|location)$/i], ['qty', /^(?:qty|quantity|count|how many|amount)$/i]];
+function lineFields(value) {
+  const [head, ...rest] = value.split('|').map(squash), said = { head };
+  for (const part of rest) {
+    const pair = /^([^:]{1,20}?)\s*:\s*(.*)$/.exec(part), key = pair ? LINE_FIELDS.find(([, pattern]) => pattern.test(pair[1]))?.[0] : 'why', text = pair && key ? pair[2] : part;
+    if (!key || !text || placeholder(text) || UNCHANGED.test(text) || /^(?:none|unknown)\.?$/i.test(text)) continue;
+    if (key === 'qty') { if (/^\d{1,6}$/.test(text)) said.qty = Number(text); } else said[key] = text;
+  }
+  return said;
+}
+
+const SYMBOLS = { '$': 'dollars', '€': 'euros', '£': 'pounds', '¥': 'yen' };
+const COIN_TAIL = /\s+(?:coins?|pieces?|marks?)$/i;
+// "12 silver, 3 gold", "silver 12", "$40", "1,250 credits", "12 silver (in a purse)".
+const GENERIC_MONEY = /^(?:coins?|pieces?|money|cash)$/i;
+export const wealthEntries = value => wealthParts(value).map(({ currency, amount }) => ({ currency, amount }));
+// Each entry also says whether the name came before the amount ("Mira 30"), and whether it
+// was written as a change ("-2 silver") rather than a total. "14 → 12 silver" is 12 silver.
+function wealthParts(value) {
+  const result = [];
+  for (const raw of squash(value).replace(/\([^)]*\)/g, ' ').split(/\s*(?:,(?!\d{3}\b)|;|\band\b)\s*/i)) {
+    let part = raw.replace(/[.]+$/, '').replace(/[−–](?=\s*\d)/g, '-').replace(/^(?:about|around|roughly|approximately|approx\.?|exactly|only|now|total(?:\s+of)?|[~≈])\s*/i, '').trim();
+    if (/→|[-=]>/.test(part)) {
+      const steps = part.split(/\s*(?:→|[-=]>)\s*/).filter(Boolean), last = steps.at(-1) ?? '';
+      part = /\p{L}|[$€£¥]/u.test(last) ? last : `${last} ${(steps[0] ?? '').replace(/[+-]?\d[\d,.]*/g, '').trim()}`.trim();
+    }
+    if (!part) continue;
+    let match = /^([$€£¥])\s*([+-]?\d[\d,]*(?:\.\d{1,2})?)$/.exec(part);
+    let amount, currency, nameFirst = false;
+    if (match) { currency = SYMBOLS[match[1]]; amount = match[2]; }
+    else if ((match = /^([+-]?\d[\d,]*(?:\.\d{1,2})?)\s*([\p{L}][\p{L}' -]{0,60})$/u.exec(part))) { amount = match[1]; currency = match[2]; }
+    else if ((match = /^([\p{L}][\p{L}' -]{0,38}?)\s*[:=]?\s*([+-]?\d[\d,]*(?:\.\d{1,2})?)$/u.exec(part))) { currency = match[1]; amount = match[2]; nameFirst = true; }
+    else continue;
+    const number = Number(String(amount).replace(/,/g, ''));
+    // "silver pieces in his coin purse" is silver.
+    currency = squash(currency).replace(/\s+(?:in|on|at|inside|from|carried|kept|stashed|hidden|left)\b.*$/i, '').replace(COIN_TAIL, '').trim();
+    if (!Number.isFinite(number) || !currency || currency.split(' ').length > 3 || /^(?:none|nothing|zero)$/i.test(currency)) continue;
+    result.push({ currency: clip(currency, 40), amount: number, nameFirst, change: /^\s*[+-]/.test(String(amount)) });
+  }
+  return result;
+}
+// Money words a story uses; a capitalised name before an amount that is none of these may be a person.
+const KNOWN_MONEY = /^(?:gold|silver|copper|platinum|electrum|coins?|credits?|dollars?|crowns?|marks?|gp|sp|cp|pp|pieces?|yen|euros?|pounds?|bits|shillings?|pence|pennies|florins?|ducats?|sovereigns?|gil|zeni|rupees?|money|cash)\b/i;
+
+const GAINED = /^(?:items?\s*\(?\+\)?|gained|added|picked up|got|bought|purchased|received|found|acquired|looted|made|crafted|won|earned|new items?)$/;
+const LOST = /^(?:items?\s*\(?[-–−]\)?|lost|used(?: up)?|removed|dropped|gave(?: away)?|given(?: away)?|sold|ate|eaten|drank|consumed|broke|broken|destroyed|discarded|threw away|spent item)$/;
+const KEPT_KEY = /^(?:items?|moved|stored|put away|stashed)$/;
+const MONEY_KEY = /^(?:wealth|money|purse|coins?|gold|silver|copper|funds|cash|spent|paid)\s*\(?[+\-–−]?\)?$/;
+const inventoryKey = key => GAINED.test(key) || LOST.test(key) || KEPT_KEY.test(key) || MONEY_KEY.test(key);
+function inventoryOps(body, dropped) {
+  const ops = [];
+  for (const line of body.split('\n')) {
+    const clean = plainLine(line);
+    if (!clean || UNCHANGED.test(clean) || /^(?:none|nothing(?: changed)?|empty)\.?$/i.test(clean)) continue;
+    const match = /^([^:|]{1,60}?)\s*:\s*(.*)$/.exec(clean) ?? (/^\+\s*\p{L}/u.test(clean) || /^\+\s*\d/.test(clean) ? [clean, 'item+', clean.slice(1)] : null);
+    if (!match) { if (/\p{L}/u.test(clean)) dropped.count++; continue; }
+    let key = squash(match[1]).toLowerCase(), who = '';
+    const { head: value, ...said } = lineFields(squash(match[2]));
+    if (!value || UNCHANGED.test(value) || placeholder(value)) continue;
+    // "Kai.Item+: rope" is Kai's own line only when Kai is the player.
+    const dot = match[1].lastIndexOf('.');
+    if (dot > 0 && inventoryKey(squash(match[1].slice(dot + 1)).toLowerCase())) { who = squash(match[1].slice(0, dot)); key = squash(match[1].slice(dot + 1)).toLowerCase(); }
+    const extra = { ...(said.why ? { why: clip(said.why, WORLD_LIMITS.why) } : {}), ...(who ? { who } : {}) };
+    const item = (op, entry) => ops.push({ op, ...entry, ...(said.qty !== undefined && entry.qty === null ? { qty: said.qty } : {}), ...(said.note && !entry.note ? { note: clip(said.note, WORLD_LIMITS.note) } : {}), ...extra });
+    const several = /^(?:new )?items\b/.test(key);
+    if (GAINED.test(key)) for (const entry of itemEntries(value, several)) item('item+', entry);
+    else if (LOST.test(key)) for (const entry of itemEntries(value, several)) {
+      // Where it was kept does not say why it went; anything else in brackets does.
+      const { note, ...rest } = entry;
+      item('item-', { ...rest, ...(note && !rest.why && !PLACED.test(`in ${note}`) ? { why: note } : {}) });
+    } else if (KEPT_KEY.test(key)) {
+      // "Items:" may list several, as the current inventory does; each is set, none removed.
+      const entries = itemEntries(value, several);
+      if (!entries.length) ops.push({ op: 'checked', ...(who ? { who } : {}) });
+      for (const entry of entries) item('item', entry);
+    } else if (MONEY_KEY.test(key)) {
+      const sign = /\+\)?$/.test(key) ? 'wealth+' : /[-–−]\)?$|^(?:spent|paid)/.test(key) ? 'wealth-' : 'wealth';
+      const named = /^(gold|silver|copper)/.exec(key)?.[1];
+      const entries = /^no money carried$/i.test(value) ? [] : wealthParts(value);
+      // "Gold: 12" and "Gold: 5 coins" name their currency in the key.
+      if (!entries.length && named && /^[+-]?\d[\d,]*(?:\.\d{1,2})?$/.test(value)) entries.push({ currency: named, amount: Number(value.replace(/,/g, '')), change: /^[+-]/.test(value) });
+      for (const { nameFirst, change, ...entry } of entries) {
+        // Under "Gold:", anything but gold or plain coins ("Gold: Mira 30") is not the player's money.
+        if (named && !GENERIC_MONEY.test(entry.currency) && !sameCurrency(entry.currency, named)) { dropped.count++; continue; }
+        // "Wealth: -2 silver" is two silver less, never a total of nothing.
+        const op = { op: change ? entry.amount < 0 ? 'wealth-' : sign === 'wealth' ? 'wealth+' : sign : sign, ...entry, amount: Math.abs(entry.amount), currency: named && GENERIC_MONEY.test(entry.currency) ? named : entry.currency, ...extra };
+        if (nameFirst && /^\p{Lu}/u.test(entry.currency) && !KNOWN_MONEY.test(entry.currency)) op.maybePerson = true;
+        ops.push(op);
+      }
+    } else dropped.count++;
+  }
+  return ops;
+}
+
+// What a reply changed, or null when it has no World State or Inventory update.
+// A hidden <World_State> (the preset's own first-fill form) is read as a world update.
+const WORLD_TAGS = new Set(['World_Update', 'World_State']);
+export function parseWorldReply(text) {
+  const located = locateHiddenBlocks(text);
+  const found = located?.found.filter(item => WORLD_TAGS.has(item.name) || item.name === 'Inventory_Update');
+  if (!found?.length) return null;
+  // Each block is its own entry, so a Continue that adds a block leaves the
+  // earlier one, and whether the author took it in, as it was (the host keeps
+  // the reply's dates from before the Continue; see replyStamps).
+  const blocks = [];
+  for (const block of found) {
+    const dropped = { count: 0 }, part = WORLD_TAGS.has(block.name) ? 'world' : 'inventory';
+    const ops = (part === 'world' ? worldOps(block.body, dropped) : inventoryOps(block.body, dropped)).slice(0, WORLD_LIMITS.ops);
+    if (ops.length || dropped.count) blocks.push({ part, ops, dropped: dropped.count, raw: located.source.slice(block.start, block.end) });
+  }
+  if (!blocks.length) return null;
+  return { blocks, ops: blocks.flatMap(block => block.ops), dropped: blocks.reduce((sum, block) => sum + block.dropped, 0), raw: blocks.map(block => block.raw).join('\n') };
+}
+
+// A short, stable key for one block of one reply version (see replyKey).
+export function worldReplyKey(message, raw) {
+  return replyKey('w', message, raw);
+}
+// Every block of a reply with its key; a repeated block gets its own key.
+export function worldReplyEntries(message, parsed, index) {
+  const seen = new Map();
+  return (parsed?.blocks || []).map(block => {
+    const n = seen.get(block.raw) || 0;
+    seen.set(block.raw, n + 1);
+    return { key: worldReplyKey(message, n ? `${block.raw}#${n}` : block.raw), index, part: block.part, ops: block.ops, dropped: block.dropped };
+  });
+}
+
+// ------------------------------------------------------------- projection --
+const PLAYER_WORDS = new Set(['{{user}}', '<user>', 'user', 'player', 'you', 'your', 'yourself', 'the player', 'player character', 'pc', 'mc']);
+export function isPlayerName(name, playerNames = []) {
+  const said = fold(name);
+  if (!said) return false;
+  if (PLAYER_WORDS.has(said) || PLAYER_WORDS.has(squash(name).toLowerCase())) return true;
+  return playerNames.some(item => typeof item === 'string' && item.trim() && fold(item) === said);
+}
+// Exact name first; otherwise a single person whose name contains every word
+// said ("Tomas" finds "Old Tomas"). An ambiguous name finds no one.
+function findPerson(cast, name) {
+  const said = fold(name);
+  const exact = cast.find(person => fold(person.name) === said);
+  if (exact) return exact;
+  const parts = words(name);
+  if (!parts.length) return null;
+  const partial = cast.filter(person => { const have = new Set(words(person.name)); return parts.every(word => have.has(word)); });
+  return partial.length === 1 ? partial[0] : null;
+}
+// loose: "bread" for "loaf of fresh bread", or "tomas's key" for "key", when only one thing
+// fits. Something gained is only added to the same thing, never to one that sounds like it.
+function findItem(items, name, loose = true) {
+  const said = itemFold(name);
+  const exact = items.find(item => itemFold(item.name) === said);
+  if (exact || !loose) return exact ?? null;
+  const parts = said.split(' ').filter(Boolean);
+  for (const fits of [have => parts.every(word => have.includes(word)), have => have.length && have.every(word => parts.includes(word))]) {
+    const partial = parts.length ? items.filter(item => fits(itemFold(item.name).split(' ').filter(Boolean))) : [];
+    if (partial.length === 1) return partial[0];
+    if (partial.length) return null;
+  }
+  return null;
+}
+// Story currencies are matched by name, singular or plural, so "silvers" and
+// "silver coins" both count as silver.
+const currencyBase = name => singular(fold(name).replace(COIN_TAIL, ''));
+export const sameCurrency = (a, b) => currencyBase(a) === currencyBase(b);
+function findCurrency(wealth, currencies, name) {
+  const said = fold(name).replace(COIN_TAIL, '');
+  const same = item => currencyBase(item) === singular(said);
+  const known = wealth.find(item => same(item.currency));
+  if (known) return known.currency;
+  const story = currencies.find(item => same(item)) || currencies.find(item => words(said).map(singular).includes(singular(fold(item))));
+  return story || clip(name, 40);
+}
+const threadFold = text => fold(text).replace(/[.!]+$/, '');
+const sameThread = (a, b) => { const x = threadFold(a), y = threadFold(b); return x === y || (y.length >= 8 && x.includes(y)) || (x.length >= 8 && y.includes(x)); };
+// An exact thread first, then the one a shortened name points to.
+const findThread = (threads, text) => { const exact = threads.findIndex(item => threadFold(item) === threadFold(text)); return exact >= 0 ? exact : threads.findIndex(item => sameThread(item, text)); };
+
+export function emptyPerson(name, present = true) {
+  return { name: clip(name, WORLD_LIMITS.name), present, note: '', outfit: '', position: '', mood: '', agenda: '', hands: '', opinion: '' };
+}
+
+// What the character's own status block says, over the story's own lines.
+// Lines that feed the same part join in the order the author listed them
+// ("Day 417 · June 21"). A value only counts from a message after the
+// author's last edit, so an edit stands until the next reply.
+// Names split on "·", commas, "and" or a slash ("N/A" is not a slash list).
+const PRESENT_SPLIT = /\s*(?:·|•|,|;|&|\/|\band\b)\s*/i;
+const WE = '(?:you|us|them|me)';
+const NOBODY = new RegExp(`^(?:none|nobody|no ?one|no-one|n\\/?a|alone|empty(?: room)?|[-–—]+|(?:just|only) ${WE}|(?:just|only)? ?the two of ${WE}|(?:no ?one|nobody|none|no-one)(?: else)?(?: (?:but|besides|except|other than|apart from) ${WE})?|${WE} alone)$`, 'i');
+// "Only Beatrice" and "her knight Julius" are Beatrice and Julius; "you" is nobody new.
+const nameOf = part => bareName(part.replace(/\([^)]*\)/g, ' ').replace(/^[\s.,;:!?…"“”'‘’*_-]+|[\s.,;:!?…"“”'‘’*_-]+$/g, '').replace(/^(?:only|just)\s+/i, '').replace(/^(?:[a-z][\p{L}'’-]*\s+)+(?=\p{Lu})/u, ''));
+const NOT_A_NAME = /^(?:you|me|us|them|yourself|myself)$/i;
+export function presentNames(value) {
+  const whole = squash(value).replace(/[.!…]+$/, '');
+  if (!whole || NOBODY.test(whole)) return [];
+  return whole.replace(/\bn\/a\b/gi, '').split(PRESENT_SPLIT).map(nameOf).filter(name => name.length >= 2 && /\p{L}/u.test(name) && name.length <= WORLD_LIMITS.name && !NOBODY.test(name) && !NOT_A_NAME.test(name));
+}
+// The status block readings that count, as groups by the part they feed,
+// oldest first. A reading the author already saw at their last save
+// (`savedCard`) does not undo the edit; a new one (a swipe) does. Without a
+// record, readings from before the save do not count.
+function cardGroups(card, { savedAt, savedCard, skipPart }) {
+  const groups = new Map();
+  const seen = Array.isArray(savedCard) ? new Set(savedCard) : null;
+  for (const entry of Array.isArray(card) ? card : []) {
+    if (!entry || !FEED_IDS.has(entry.feeds) || !entry.feeds || typeof entry.value !== 'string' || !entry.value.trim()) continue;
+    if (!Number.isSafeInteger(entry.index)) continue;
+    if (entry.index < savedAt && (!seen || seen.has(entry.sig ?? cardSignature(entry)))) continue;
+    if (skipPart.has(FEED_PART[entry.feeds]) || (entry.feeds === 'condition' && skipPart.has('player'))) continue;
+    // An earlier clock reading, for a block that now says only "Afternoon", stays its own step.
+    const key = entry.backfill ? `${entry.feeds}@${entry.index}` : entry.feeds;
+    const group = groups.get(key) || { feeds: entry.feeds, values: [], index: -1 };
+    group.values.push(entry.value.trim()); group.index = Math.max(group.index, entry.index);
+    groups.set(key, group);
+  }
+  return [...groups.values()].sort((a, b) => a.index - b.index);
+}
+// The story clock never runs backward. A time a reply (or the status block)
+// gives that is earlier than the running clock at that message, on the same
+// day, is a slip: the clock keeps running. A time far earlier (BACKWARD_DAY or
+// more) is the next morning, so the calendar moves on a day unless that same
+// reply already gave a new date. `running` holds what the clock needs to run
+// ({ runs, savedStamp, savedAt, stamps }); without it every time is taken.
+const BACKWARD_DAY = 6 * 60;
+const newDate = (ops, date) => Array.isArray(ops) && ops.some(op => op?.op === 'scene' && op.field === 'date' && typeof op.value === 'string' && op.value.trim() && op.value !== date);
+function clockStep(view, value, index, { running, newDay = false } = {}) {
+  const given = clockMinutes(value);
+  if (!running || given === null || newDay || !Array.isArray(running.stamps)) return 'set';
+  const at = running.stamps[index];
+  if (!Number.isFinite(at)) return 'set';
+  const clock = storyClock(view, { runs: running.runs !== false, savedStamp: running.savedStamp, savedAt: running.savedAt, stamps: running.stamps, now: at });
+  const now = clockMinutes(clock.clock);
+  if (now === null) return 'set';
+  // The clock already ran on to this message: take its date with it.
+  if (clock.date !== view.scene.date) { view.scene.date = clock.date; }
+  const back = now - given;
+  if (back <= 0) return 'set';
+  if (back < BACKWARD_DAY) {
+    // Keep the running time, but from this message on.
+    view.scene.clock = formatClock(now); view.clockIndex = index;
+    return 'keep';
+  }
+  return 'roll';
+}
+function applyCardGroup(view, group, { skipPart, isPlayer, room, running }) {
+  const { feeds } = group, value = group.values.join(' · ');
+  view.fed[feeds] = Math.max(view.fed[feeds] ?? -1, group.index);
+  if (feeds === 'time' || feeds === 'clock' || feeds === 'date') {
+    const split = splitTime(value);
+    const date = feeds === 'clock' ? '' : feeds === 'date' && !split.clock ? value : split.date;
+    const before = view.scene.date;
+    if (date && !skipPart.has('date')) view.scene.date = clip(date, SIZE.date);
+    // "Afternoon" while the clock already reads 15:55 leaves it running.
+    const within = split.part && withinPart(clockMinutes(view.scene.clock), split.part);
+    if (feeds !== 'date' && split.clock && !within && !skipPart.has('clock') && group.index >= (view.clockIndex ?? -1)) {
+      const step = clockStep(view, split.clock, group.index, { running, newDay: Boolean(date) && !skipPart.has('date') && view.scene.date !== before });
+      if (step === 'roll') view.scene.date = rollDate(view.scene.date, 1);
+      if (step !== 'keep') { view.scene.clock = split.clock; view.clockIndex = group.index; }
+    }
+  } else if (feeds === 'condition') {
+    view.player.condition = clip(value, FIELD.condition.size);
+  } else if (feeds === 'present') {
+    // The status block says who is here: they are in the scene, and anyone
+    // else recorded as here has left it. Someone who stepped away stays away.
+    const named = presentNames(value).filter(name => !isPlayer(name));
+    const here = new Set();
+    for (const name of named.slice(0, WORLD_LIMITS.cast)) {
+      let person = findPerson(view.cast, name);
+      if (!person) {
+        if (!room(group.index + 1)) continue;
+        person = { ...emptyPerson(name), addedAt: group.index + 1 };
+        view.cast.push(person);
+      }
+      if (!person.present) { person.present = true; person.note = ''; delete person.awayAt; }
+      here.add(person);
+    }
+    view.cast = view.cast.filter(person => !person.present || here.has(person));
+  } else if (SCENE_FIELDS.some(field => field.id === feeds)) {
+    if (feeds === 'season' && NO_SEASON.test(value.trim())) return;
+    view.scene[feeds] = clip(value, SIZE[feeds]);
+  }
+}
+
+// Item and money lines that count from the current amount.
+const RELATIVE = new Set(['item+', 'item-', 'wealth+', 'wealth-']);
+
+// World State and Inventory are tracked, and paused, each on its own. A chat saved
+// before the Inventory had its own switch follows the one they shared.
+export const partTracked = (values, part) => part === 'inventory' && values && Object.hasOwn(values, 'inventory.tracking') ? values['inventory.tracking'] !== false : values?.['world.tracking'] !== false;
+// Whether replies report the people in the scene, and so the names they turn out to have.
+export const keepsCast = values => partTracked(values, 'world') && !offSet(values?.['world.off']).has('cast');
+export const trackedReplies = (values, replies) => Array.isArray(replies) ? replies.filter(reply => partTracked(values, reply?.part === 'inventory' ? 'inventory' : 'world')) : [];
+
+// Applies each reply's changes, oldest first, on top of the stored world.
+// Reply numbers are counted from 1, as the chat's message numbers are.
+// `tail` is the last reply the author took in ({ index, keys }). When that
+// reply was swiped or regenerated, its new version's scene and people still
+// apply, but its relative item and money lines do not: the old version's are
+// already in the stored inventory, and counting both would double them.
+//
+// `latest` is how many messages the chat has, so someone who stepped away and
+// has not come back within OFFSCREEN_LAPSE messages drops out. `off` lists the
+// parts switched off. `card` holds what the character's own status block
+// last said for each line that feeds a part ({ feeds, value, index, sig }).
+// They apply at their own message, in order with the story lines: a reply's
+// own story lines first, then its block. A reading the author already saw at
+// their last save (`savedAt`, `savedCard`) does not undo the edit.
+export function projectWorld(stored, replies, { absorbed = [], playerNames = [], currencies = [], tail = null, latest = 0, off = [], card = [], savedAt = -1, savedCard = null, running = null } = {}) {
+  const base = isRecord(stored) ? stored : storedWorld({});
+  const view = {
+    scene: { ...(base.scene || {}) }, threads: [...(base.threads || [])],
+    player: { ...normalizePlayer(base.player || {}) },
+    cast: normalizeCast(base.cast || []).map(person => ({ ...person })),
+    items: normalizeItems(base.items || []).map(item => ({ ...item })),
+    wealth: normalizeWealth(base.wealth || []).map(item => ({ ...item })),
+    log: normalizeInventoryLog(base.log || []),
+    events: [], lastUpdate: null, lastWorld: null, lastInventory: null, dropped: 0, droppedWorld: 0, droppedInventory: 0,
+    // The message that last set the clock, so it runs on from there; null when the author set it.
+    clockIndex: null, fed: {},
+  };
+  const skipPart = offSet(off);
+  for (const field of SCENE_FIELDS) view.scene[field.id] = typeof view.scene[field.id] === 'string' ? view.scene[field.id] : '';
+  const list = Array.isArray(replies) ? replies : [];
+  const skip = takenIn(absorbed, list);
+  const storyCurrencies = Array.isArray(currencies) ? currencies.filter(item => typeof item === 'string' && item.trim()) : [];
+  const names = (Array.isArray(playerNames) ? playerNames : []).filter(item => typeof item === 'string' && item.trim());
+  const personaWords = new Set(names.flatMap(words));
+  // The persona's first or last name alone is the player too, unless someone in the scene has it.
+  const isPlayer = name => isPlayerName(name, names) || (personaWords.has(fold(name)) && !view.cast.some(person => fold(person.name) === fold(name)));
+  const present = new Set(list.map(reply => reply?.key));
+  const tailKeys = Array.isArray(tail?.keys) ? tail.keys.filter(key => typeof key === 'string') : [];
+  const replacedAt = Number.isSafeInteger(tail?.index) && tailKeys.length && !tailKeys.some(key => present.has(key)) ? tail.index : -1;
+  const event = (kind, at, name = '') => { if (!view.events.some(item => item.kind === kind && item.at === at)) view.events.push({ kind, at, ...(name ? { name } : {}) }); };
+  const drop = part => { if (part === 'inventory') view.droppedInventory++; else view.droppedWorld++; };
+  const room = at => {
+    if (view.cast.length < WORLD_LIMITS.cast) return true;
+    // Make room by forgetting whoever has been off screen longest.
+    const away = view.cast.filter(person => !person.present).sort((a, b) => (a.awayAt || a.updatedAt || a.addedAt || 0) - (b.awayAt || b.updatedAt || b.addedAt || 0))[0];
+    if (!away) { event('cast-full', at); return false; }
+    view.cast.splice(view.cast.indexOf(away), 1);
+    return true;
+  };
+  // Whether anything was ever recorded; until then a reply is asked for all the player already has.
+  view.inventoryStarted = !!(view.items.length || view.wealth.length || view.log.length || list.some(reply => reply?.part === 'inventory' && reply.ops?.length && !skip.has(reply.key)));
+  // Coins reported as an item are money: "Item+: 12 silver coins", or the story's own currency.
+  const COINS = /^(?:(?:gold|silver|copper|bronze|platinum|electrum)(?:\s+(?:coins?|pieces?))?|[gscp]p|credits?|dollars?|yen|euros?)$/i;
+  const asMoney = op => {
+    if (op.op !== 'item+' && op.op !== 'item-') return op;
+    const own = [...storyCurrencies, ...view.wealth.map(item => item.currency)].some(name => sameCurrency(name, op.name));
+    const amount = op.qty ?? (/\b(?:coin|piece)$/i.test(op.name) ? 1 : null);
+    return amount !== null && (own || COINS.test(op.name)) ? { op: op.op === 'item+' ? 'wealth+' : 'wealth-', currency: op.name.replace(COIN_TAIL, ''), amount, ...(op.why ? { why: op.why } : {}) } : op;
+  };
+  const repeated = new Set();
+  // The open threads as each reply was given them, and whether the story knows they have numbers.
+  let listed = [], listedAt = -1, numbered = false;
+  // Status block readings, applied at their own message.
+  const groups = cardGroups(card, { savedAt, savedCard, skipPart });
+  let nextGroup = 0;
+  // Old names a reply still uses after it gave the new one.
+  const book = nameBook();
+  const blocksBefore = index => { while (nextGroup < groups.length && groups[nextGroup].index < index) applyCardGroup(view, groups[nextGroup++], { skipPart, isPlayer, room, running }); };
+  for (const reply of list) {
+    if (reply && Number.isSafeInteger(reply.index)) blocksBefore(reply.index);
+    if (!reply || skip.has(reply.key) || !Array.isArray(reply.ops) || !Number.isSafeInteger(reply.index) || reply.index < 0) continue;
+    book.open(reply.index);
+    const at = reply.index + 1, part = reply.part === 'inventory' ? 'inventory' : reply.part === 'world' ? 'world' : null;
+    const replacement = reply.index === replacedAt;
+    // Whether this reply gives a new date, wherever its Date line stands.
+    const newDay = newDate(reply.ops, view.scene.date);
+    let world = false, inventory = false;
+    if (Number.isSafeInteger(reply.dropped) && reply.dropped > 0) { if (part === 'inventory') view.droppedInventory += reply.dropped; else view.droppedWorld += reply.dropped; }
+    // The same inventory block twice in one reply counts once.
+    if (part === 'inventory') { const same = `${reply.index}|${JSON.stringify(reply.ops)}`; if (repeated.has(same)) continue; repeated.add(same); }
+    if (reply.index !== listedAt) { listed = [...view.threads]; listedAt = reply.index; }
+    // What a reply settles makes room for what it opens, whichever it wrote first.
+    for (const raw of [...reply.ops.filter(op => op?.op === 'thread-'), ...reply.ops.filter(op => op?.op !== 'thread-')]) {
+      if (!raw || typeof raw.op !== 'string') continue;
+      if (raw.op !== 'set' && raw.who && !isPlayer(raw.who)) { drop('inventory'); continue; }
+      const op = asMoney(raw);
+      if (replacement && part !== 'world' && RELATIVE.has(op.op)) { event('replaced', at); continue; }
+      if (op.op === 'scene' && SCENE_FIELDS.some(field => field.id === op.field)) {
+        if (skipPart.has(SCENE_PART[op.field])) continue;
+        if (op.field === 'clock') {
+          // "Evening" while the clock already shows 19:40 leaves it running.
+          if (op.part && withinPart(clockMinutes(view.scene.clock), op.part)) continue;
+          const step = clockStep(view, op.value, reply.index, { running, newDay });
+          if (step === 'keep') continue;
+          if (step === 'roll') { view.scene.date = rollDate(view.scene.date, 1); world = true; }
+          view.clockIndex = reply.index;
+        }
+        if (view.scene[op.field] !== op.value) { view.scene[op.field] = op.value; world = true; }
+      } else if ((op.op === 'thread+' || op.op === 'thread-') && skipPart.has('threads')) {
+        continue;
+      } else if (op.op === 'thread+') {
+        if (findThread(view.threads, op.text) >= 0) continue;
+        const renewed = op.number ? view.threads.indexOf(listed[op.number - 1]) : -1;
+        if (renewed >= 0) { view.threads[renewed] = op.text; world = true; continue; }
+        if (view.threads.length >= WORLD_LIMITS.threads) { event('threads-full', at); continue; }
+        view.threads.push(op.text); world = true;
+      } else if (op.op === 'thread-') {
+        // Its words say which one it is, then its number in the list the reply was given.
+        // Replies from before the list had numbers counted for themselves: "Thread-: 2" is not read there.
+        if (op.number && !op.bare) numbered = true;
+        const byWords = op.text ? findThread(view.threads, op.text) : -1;
+        const index = byWords >= 0 || !op.number || (op.bare && !numbered) ? byWords : view.threads.indexOf(listed[op.number - 1]);
+        if (index >= 0) { view.threads.splice(index, 1); world = true; }
+      } else if (op.op === 'named') {
+        if (skipPart.has('cast') || isPlayer(op.name) || isPlayer(op.to)) continue;
+        book.add(op.name, op.to);
+        const person = findPerson(view.cast, op.name), other = underName(view.cast, op.to, person);
+        if (!person) continue;
+        // Somebody already here under the name is the same person: what was said last holds.
+        if (other) {
+          const [newer, older] = (other.updatedAt || other.addedAt || 0) >= (person.updatedAt || person.addedAt || 0) ? [other, person] : [person, other];
+          for (const field of NPC_IDS) if (!newer[field] && older[field]) newer[field] = older[field];
+          newer.name = clip(op.to, WORLD_LIMITS.name); newer.present ||= older.present; if (newer.present) { delete newer.awayAt; newer.note = ''; }
+          view.cast.splice(view.cast.indexOf(older), 1);
+        } else person.name = clip(op.to, WORLD_LIMITS.name);
+        world = true;
+      } else if (op.op === 'set') {
+        if (skipPart.has(DETAIL_PART[op.field])) continue;
+        if (isPlayer(op.who)) {
+          if (skipPart.has('player')) continue;
+          if (!PLAYER_IDS.has(op.field)) { drop('world'); continue; }
+          if (view.player[op.field] !== op.value) { view.player[op.field] = op.value; view.player.updatedAt = at; world = true; }
+          continue;
+        }
+        if (skipPart.has('cast')) continue;
+        if (!NPC_IDS.has(op.field)) { drop('world'); continue; }
+        const who = findPerson(view.cast, op.who) ? op.who : book.of(op.who);
+        let person = findPerson(view.cast, who);
+        if (!person) {
+          if (!room(at)) continue;
+          person = { ...emptyPerson(who), addedAt: at };
+          view.cast.push(person);
+        }
+        person[op.field] = op.value; person.present = true; person.note = ''; delete person.awayAt; person.updatedAt = at; world = true;
+      } else if (op.op === 'offscreen') {
+        if (isPlayer(op.name) || skipPart.has('cast')) continue;
+        // Only someone already in the World State can step away; nobody new comes in this way.
+        const person = findPerson(view.cast, op.name) ?? findPerson(view.cast, book.of(op.name));
+        if (!person) continue;
+        // With Stepped away switched off, leaving the scene leaves the World State.
+        if (skipPart.has('offscreen')) { view.cast.splice(view.cast.indexOf(person), 1); world = true; continue; }
+        person.present = false; person.note = op.note || person.note; person.awayAt = at; person.updatedAt = at; world = true;
+      } else if (op.op === 'forget') {
+        if (skipPart.has('cast')) continue;
+        const person = findPerson(view.cast, op.name) ?? findPerson(view.cast, book.of(op.name));
+        if (person) { view.cast.splice(view.cast.indexOf(person), 1); world = true; }
+      } else if (op.op === 'item+' || op.op === 'item') {
+        const item = findItem(view.items, op.name, op.op === 'item');
+        if (item) {
+          // "Item:" sets how many, or only the note when no number is given.
+          const qty = op.op === 'item' ? (op.qty === null ? item.qty : Math.max(0, op.qty)) : Math.min(WORLD_LIMITS.qty, item.qty + (op.qty ?? 1));
+          // Hearing that it is cracked does not say it left the backpack.
+          const like = conditionOf(op.note), place = placeOf(op.note), stays = !op.note || (like && !place);
+          const from = item.qty, moved = !stays && place.toLowerCase() !== placeOf(item.note).toLowerCase();
+          const next = !op.note ? item.note : stays && placeOf(item.note) ? `${placeOf(item.note)}, ${like}` : op.note;
+          const altered = moved || like.toLowerCase() !== conditionOf(item.note).toLowerCase() && !!like;
+          if (qty === from && !altered) continue;
+          item.qty = qty;
+          if (altered) item.note = clip(next, WORLD_LIMITS.note);
+          if (op.why && qty > from) item.why = clip(op.why, WORLD_LIMITS.why);
+          recordChange(view.log, { at, kind: 'item', name: item.name, from, to: qty, why: op.why, where: moved && qty === from ? placeOf(op.note) || op.note : '' });
+          if (item.qty <= 0) view.items.splice(view.items.indexOf(item), 1);
+          inventory = true;
+        } else if ((op.qty ?? 1) > 0) {
+          if (view.items.length >= WORLD_LIMITS.items) { event('items-full', at); continue; }
+          const added = { name: op.name, qty: Math.max(1, Math.min(WORLD_LIMITS.qty, op.qty ?? 1)), note: op.note || '', ...(op.why ? { why: clip(op.why, WORLD_LIMITS.why) } : {}), addedAt: at };
+          view.items.push(added); inventory = true;
+          recordChange(view.log, { at, kind: 'item', name: added.name, from: 0, to: added.qty, why: op.why });
+        }
+      } else if (op.op === 'item-') {
+        const item = findItem(view.items, op.name);
+        if (!item) { event('item-unknown', at, op.name); continue; }
+        // Without a number, "Arrows" are all of them and "Apple" is one.
+        const from = item.qty, gone = op.all ? from : op.qty ?? (singular(words(op.name).at(-1) ?? '') !== (words(op.name).at(-1) ?? '') ? from : 1);
+        if (!gone) continue;
+        item.qty = from - gone;
+        recordChange(view.log, { at, kind: 'item', name: item.name, from, to: Math.max(0, item.qty), why: op.why });
+        if (item.qty <= 0) view.items.splice(view.items.indexOf(item), 1);
+        inventory = true;
+      } else if (op.op === 'wealth' || op.op === 'wealth+' || op.op === 'wealth-') {
+        if (!Number.isFinite(op.amount)) continue;
+        // "Wealth: Mira 30" is someone else's money, not a currency: a person's name, or a word of one,
+        // or a capitalised name before the amount that the player does not already carry or use.
+        const said = fold(op.currency);
+        const familiar = view.wealth.some(item => sameCurrency(item.currency, op.currency)) || storyCurrencies.some(item => sameCurrency(item, op.currency));
+        const partOfName = !familiar && !KNOWN_MONEY.test(op.currency) && view.cast.some(person => words(person.name).includes(said));
+        const someone = isPlayer(op.currency) || view.cast.some(person => fold(person.name) === said) || partOfName;
+        if (someone || (op.maybePerson && !familiar)) { drop('inventory'); continue; }
+        const currency = findCurrency(view.wealth, storyCurrencies, op.currency);
+        let entry = view.wealth.find(item => item.currency === currency);
+        if (!entry) {
+          if (op.op === 'wealth-') continue;
+          if (view.wealth.length >= WORLD_LIMITS.currencies) { event('wealth-full', at); continue; }
+          entry = { currency, amount: 0 };
+          view.wealth.push(entry);
+        }
+        const amount = Math.abs(op.amount);
+        const next = money(op.op === 'wealth' ? op.amount : op.op === 'wealth+' ? entry.amount + amount : entry.amount - amount);
+        if (next !== entry.amount) { recordChange(view.log, { at, kind: 'money', name: entry.currency, from: entry.amount, to: next, why: op.why }); entry.amount = next; inventory = true; }
+      }
+    }
+    if (world) view.lastWorld = at;
+    if (inventory) view.lastInventory = at;
+    if (world || inventory) view.lastUpdate = at;
+  }
+  blocksBefore(Infinity);
+  // Off screen keeps only those coming back soon: the most recent few, and
+  // none who have been away for OFFSCREEN_LAPSE messages or more. In a chat,
+  // someone recorded away before away times were kept has lapsed too. While
+  // Stepped away is switched off, nobody is dropped: they are only not shown.
+  if (!skipPart.has('offscreen')) {
+    const inChat = Number.isSafeInteger(latest) && latest > 0;
+    const away = view.cast.filter(person => !person.present);
+    const lapsed = away.filter(person => inChat && (!person.awayAt || latest - person.awayAt >= OFFSCREEN_LAPSE));
+    const kept = away.filter(person => !lapsed.includes(person)).map((person, order) => ({ person, order })).sort((a, b) => (b.person.awayAt || 0) - (a.person.awayAt || 0) || b.order - a.order);
+    const gone = new Set([...lapsed, ...kept.slice(OFFSCREEN_LIMIT).map(item => item.person)]);
+    if (gone.size) view.cast = view.cast.filter(person => !gone.has(person));
+  }
+  view.dropped = view.droppedWorld + view.droppedInventory;
+  view.events = view.events.slice(-20);
+  return view;
+}
+
+// Every story currency, then any other currency the player carries.
+export function wealthRows(view, currencies = []) {
+  const rows = [], seen = new Set();
+  for (const name of Array.isArray(currencies) ? currencies : []) {
+    if (typeof name !== 'string' || !name.trim() || seen.has(fold(name))) continue;
+    seen.add(fold(name));
+    const entry = view.wealth.find(item => sameCurrency(item.currency, name));
+    if (entry) seen.add(fold(entry.currency));
+    rows.push({ currency: entry?.currency || name, amount: entry?.amount ?? 0, story: true });
+  }
+  for (const entry of view.wealth) if (!seen.has(fold(entry.currency))) { seen.add(fold(entry.currency)); rows.push({ ...entry, story: false }); }
+  return rows;
+}
+export const formatAmount = amount => Number.isInteger(amount) ? amount.toLocaleString('en-US') : amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+// ----------------------------------------------------------------- prompt --
+const PROMPT = Object.freeze({ present: 10, items: 60 });
+const line = (key, value) => `${key}: ${value}`;
+const itemText = item => item.name + (item.qty > 1 ? ` x${item.qty}` : '') + (item.note ? ` (${clip([placeOf(item.note), conditionOf(item.note)].filter(Boolean).join(', ') || squash(item.note), 60)})` : '');
+const listText = items => items.length > 1 ? `${items.slice(0, -1).join(', ')} and ${items.at(-1)}` : items.join('');
+
+// What the story model receives each reply while tracking is on. `off` lists
+// the parts switched off; `card` the lines of the character's own status
+// block. `clockRunning` says whether the clock is already running.
+export function worldPrompt(view, { user = '', world = true, inventory = true, off = [], card = [], cardTitle = '', clockRunning = true, clockRuns = true, known = [] } = {}) {
+  if (!world && !inventory) return '';
+  const name = squash(user) || '{{user}}';
+  const skip = offSet(off);
+  const status = normalizeCard(card);
+  // A part the status block feeds is written there, never in the update block.
+  // A line the character leaves out feeds nothing: the update block asks for that part again.
+  const fed = new Set(status.filter(item => item.feeds && item.show).flatMap(item => item.feeds === 'time' ? ['date', 'clock'] : [FEED_PART[item.feeds]]));
+  const on = id => !skip.has(id);
+  const ask = id => on(id) && !fed.has(id);
+  const parts = [];
+  parts.push(`World state tracking: this keeps ${world ? 'the scene and the people in it' : ''}${world && inventory ? ', and ' : ''}${inventory ? `${name}’s belongings and money` : ''} between replies. It is a continuity record: keep the story consistent with it, and where it disagrees with events the chat has shown, those events win.`);
+  const playerFields = PLAYER_FIELDS.filter(field => on(DETAIL_PART[field.id]));
+  const npcFields = NPC_FIELDS.filter(field => on(DETAIL_PART[field.id]));
+  if (world) {
+    const lines = [];
+    for (const field of SCENE_FIELDS) if (on(SCENE_PART[field.id]) && view.scene[field.id]) lines.push(line(field.line, view.scene[field.id]));
+    if (on('player')) for (const field of playerFields) if (view.player[field.id]) lines.push(line(`${name}.${field.line}`, view.player[field.id]));
+    if (on('cast')) {
+      for (const person of view.cast.filter(item => item.present).slice(-PROMPT.present)) {
+        const known = npcFields.filter(field => person[field.id]);
+        if (!known.length) lines.push(line('In the scene', person.name));
+        for (const field of known) lines.push(line(`${person.name}.${field.line}`, person[field.id]));
+      }
+    }
+    if (on('cast') && on('offscreen')) {
+      const away = view.cast.filter(item => !item.present).sort((a, b) => (b.awayAt || 0) - (a.awayAt || 0)).slice(0, OFFSCREEN_LIMIT);
+      for (const person of away) lines.push(line('Offscreen', `${person.name} = ${person.note || 'stepped away'}`));
+    }
+    if (on('threads')) view.threads.forEach((thread, index) => lines.push(line(`Thread #${index + 1}`, thread)));
+    parts.push('<Current_World_State>\n' + (lines.length ? lines.join('\n') : 'Nothing is recorded yet.') + '\n</Current_World_State>');
+    if (status.length) {
+      const shown = status.filter(item => item.show).map(item => item.path ? `${item.label} (the → line)` : item.label);
+      const hidden = status.filter(item => !item.show).map(item => item.path ? `${item.label} (the → line)` : item.label);
+      const title = squash(cardTitle).slice(0, CARD_LIMITS.title);
+      parts.push(`This character has their own status block${title ? `, “${title}”` : ''}, written in the visible reply as the character card asks. ` +
+        (shown.length ? `It shows these lines, in this order: ${listText(shown)}. ` : '') +
+        (hidden.length ? `Leave ${hidden.length === 1 ? 'this line' : 'these lines'} out of it: ${listText(hidden)}. ` : '') +
+        'Never repeat its lines in the hidden update block, and never write a second status block.');
+    }
+  }
+  // Until anything was recorded, a reply is asked for everything the player already has.
+  const first = inventory && view.inventoryStarted === false;
+  if (inventory) {
+    const money = view.wealth.filter(item => item.amount > 0).map(item => `${formatAmount(item.amount)} ${item.currency}`);
+    const items = view.items.slice(0, PROMPT.items).map(itemText);
+    parts.push('<Current_Inventory>\n' + (first ? 'Nothing is recorded yet.' : line('Wealth', money.join(', ') || 'no money carried') + '\n' + line('Items', items.join('; ') || 'nothing')) + '\n</Current_Inventory>');
+  }
+  // With nothing recorded yet, the reply's block is the preset's bootstrap
+  // form, <World_State>; afterwards it is a <World_Update> of changes only.
+  const empty = world && !view.scene.location && !view.cast.length && !Object.values(view.player).some(value => typeof value === 'string' && value);
+  const tag = empty ? 'World_State' : 'World_Update';
+  const block = [];
+  if (world) {
+    block.push(`<${tag}>`);
+    if (ask('date')) block.push('Date: the full date with day, month and year, only when a new day begins');
+    if (ask('season')) block.push('Season: the new season, only when it turns');
+    if (ask('clock')) block.push('Clock: the new time as HH:MM on a 24-hour clock');
+    if (ask('location')) block.push('Loc: the new place');
+    if (ask('weather')) block.push('Wx: the new weather');
+    if (ask('atmosphere')) block.push('Atmosphere: the scene’s new mood');
+    if (ask('pace')) block.push(`Scene phase: ${SCENE_PACES.slice(0, -1).join(', ')} or ${SCENE_PACES.at(-1)}`);
+    if (ask('arc')) block.push(`Arc: ${ARC_PHASES.slice(0, -1).join(', ')} or ${ARC_PHASES.at(-1)}`);
+    if (on('player')) {
+      if (on('position')) block.push(`${name}.Position: where ${name} is now`);
+      if (on('hands')) block.push(`${name}.Hands: what ${name} holds now`);
+    }
+    if (on('cast')) {
+      if (on('feelings')) block.push('Name.Mood: a word or two');
+      if (on('agenda')) block.push('Name.Agenda: what they want right now');
+      if (on('hands')) block.push('Name.Hands: what they hold');
+      if (on('opinion')) block.push(`Name.Opinion: how they see ${name} now, in a few words`);
+      if (on('offscreen')) block.push('Offscreen: Name = where they went, back soon');
+      block.push('Left: Name');
+    }
+    if (on('threads')) block.push('Thread+: a new open goal', 'Thread-: #number of a goal that is settled or no longer matters');
+    block.push(`</${tag}>`);
+  }
+  if (inventory) block.push('<Inventory_Update>', 'Item+: item name xN (where it is kept) | Why: how they got it', 'Item-: item name xN | Why: where it went', 'Item: item name (the new place it is kept)', 'Wealth: the new total of a currency that changed, such as 12 silver | Why: what it was for', '</Inventory_Update>');
+  const rules = [];
+  if (world) {
+    const fields = [];
+    if (on('player') && playerFields.length) fields.push(`Fields for ${name}: ${playerFields.map(field => field.line).join(', ')}.`);
+    if (on('cast') && npcFields.length) fields.push(`Fields for anyone else: ${npcFields.map(field => field.line).join(', ')}.`);
+    rules.push(...fields);
+    if (ask('clock')) rules.push(clockRuns
+      ? `The clock runs on its own in real time between replies. Write Clock only when this reply moves time on by more than a few minutes, such as travel, a long talk, a time skip or sleep.${clockRunning ? '' : ' The clock is not running yet, so write Clock in this reply.'}`
+      : 'The clock does not run on its own: write Clock whenever this reply moves time on, with the new time.');
+    if (ask('date')) {
+      // The pop-up shows the day, the month and the year: a date without its year asks for it once.
+      const known = dateParts(view.scene.date);
+      rules.push('Date is the full date in the story’s own calendar: the day, the month and the year, such as 1 May, Year 417. Take the year from the lorebook or the story when they give one; otherwise choose one that fits the setting and keep counting from it. When a new day begins, also write Date.' +
+        (view.scene.date && !(known.day && known.month && known.year) ? ` The date recorded now, “${view.scene.date}”, is missing its ${[!known.day && 'day', !known.month && 'month', !known.year && 'year'].filter(Boolean).join(' and ')}: write Date in full in this reply.` : ''));
+    }
+    if (ask('season')) rules.push(`Season is the time of year in the story’s own calendar. Write it ${view.scene.season ? 'only when the season turns' : 'once the story makes it clear'}; one day’s weather never changes it.`);
+    if (ask('pace') || ask('arc')) rules.push(`${ask('pace') ? 'Scene phase is where this scene stands' : ''}${ask('pace') && ask('arc') ? '; ' : ''}${ask('arc') ? `${ask('pace') ? 'Arc' : 'Arc is'} where the larger story stands` : ''}. Write ${ask('pace') && ask('arc') ? 'them' : 'it'} only when that shifts.`);
+    if (on('threads') && view.threads.length >= WORLD_LIMITS.threads) rules.push(`All ${WORLD_LIMITS.threads} open threads are taken: close the ones that are settled or no longer matter, or a new one has no place.`);
+    if (on('hands') && (on('player') || on('cast'))) rules.push('Hands is only what is held in the hands right now: at most one thing per hand, or Empty. Never list pockets, bags, belts, packs or anything stowed or worn.');
+    rules.push(`Never record what anyone else owns or carries beyond their hands: other characters’ belongings stay unknown until the story shows them to ${name}.`);
+    if (on('cast') && on('opinion')) rules.push(`Opinion is how that character sees ${name} right now, in a few words, from what they have seen and heard.`);
+    // known: people other trackers keep, such as somebody from Bonds who is elsewhere now.
+    if (on('cast')) rules.push(namingRule([...view.cast.map(person => person.name), ...known], name));
+    if (on('cast')) rules.push(on('offscreen')
+      ? `A field line brings that person into the scene. Offscreen is only for someone who steps away for a short while and will be back soon, such as to fetch something or use the bathroom, and only for someone already recorded; keep at most ${OFFSCREEN_LIMIT}. Someone who leaves for a long time, or with no return in sight, such as on a long journey, is not off screen: write Left: Name, and they leave the World State until the story brings them back.`
+      : 'A field line brings that person into the scene. When someone leaves the scene, write Left: Name, and they leave the World State until the story brings them back.');
+  }
+  if (inventory) rules.push(
+    `The inventory is ${name}’s alone: every item ${name} owns and has on them, with how many, and what they left in a safe place of their own, with that place. Wealth is only the money ${name} physically carries right now; money in a bank, a house or a chest does not count.`,
+    first ? `Nothing is recorded in it yet, so in this reply write everything ${name} already has: what the persona, the character card, the lore and the story so far put in their pockets, bags and hands, one Item+ line each, and their money as Wealth. If ${name} truly has nothing, write only Items: nothing.`
+      : `Every reply, check: did ${name} pick up, buy, find, make or receive something to keep, use up, eat, sell, give away, lose or put away something listed, or did money change hands? A gift, a quest reward and the price of a purchase count. Write one line for each, with a listed item named exactly as listed and how many of it came or went.`,
+    `Leave out the clothes ${name} is wearing, food and drink finished on the spot, and things only borrowed, used or carried for someone else in passing.`);
+  // The preset's World State modes: a <World_Update> holds only what changed,
+  // and when nothing did its whole body is exactly No changes. OOC replies
+  // carry no HUD, so they carry no block either.
+  const extra = !inventory ? '' : first ? ' <Inventory_Update> is the inventory’s first fill in this reply; later ones report only changes.' : ' Leave out <Inventory_Update> when the inventory did not change.';
+  const when = !world
+    ? `Updates: ${first ? 'write this hidden block in this roleplay reply, as the first fill,' : 'only when the inventory changed in this roleplay reply, write this hidden block'} ${BLOCK_PLACEMENT}. Write one change per line with its complete new value, and leave out every line that did not change:\n`
+    : empty
+      ? `Updates: nothing is recorded yet, so this roleplay reply’s hidden block is the first fill, in <World_State>: record the scene, ${name} and everyone present with what the story has shown, one line per field, ${BLOCK_PLACEMENT}.${extra} Later replies report only changes, in <World_Update>. An OOC reply has no block:\n`
+      : `Updates: write this hidden block in every roleplay reply, ${BLOCK_PLACEMENT}. Write one change per line with its complete new value, and leave out every line that did not change.${extra} When nothing in the World_Update changed, its entire body is exactly No changes. An OOC reply has no block:\n`;
+  return parts.join('\n') + '\n' + when +
+    '<!--\n' + block.join('\n') + '\n-->\n' + rules.filter(Boolean).join(' ') + ' Most replies need only a few lines.';
+}

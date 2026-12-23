@@ -1,0 +1,46 @@
+{
+  "version": "1.19.0",
+  "sources": {
+    "PromptManager.js": "2187424ddf57a4564ef9f312d289bd792ce386746ed5f620676a993434753045",
+    "openai.js": "fa8111da944fac2d3f9f65ff017996f0b890f2a4663b67c3c2de44fa547668d8"
+  },
+  "environment": "Original Prompt Manager and Chat Completion assembly methods in a Node VM. Controlled host macro substitution, approximate token counter and synthetic context; no browser or provider.",
+  "results": [
+    {
+      "type": "normal",
+      "exactReleaseSections": 11,
+      "contextMarkersAndHistory": 7
+    },
+    {
+      "type": "continue",
+      "exactReleaseSections": 11,
+      "contextMarkersAndHistory": 7
+    },
+    {
+      "type": "swipe",
+      "exactReleaseSections": 11,
+      "contextMarkersAndHistory": 7
+    },
+    {
+      "type": "regenerate",
+      "exactReleaseSections": 11,
+      "contextMarkersAndHistory": 7
+    },
+    {
+      "type": "quiet",
+      "exactReleaseSections": 0,
+      "contextMarkersAndHistory": 7
+    },
+    {
+      "type": "impersonate",
+      "exactReleaseSections": 0,
+      "contextMarkersAndHistory": 7
+    },
+    {
+      "type": "unknown",
+      "exactReleaseSections": 0,
+      "contextMarkersAndHistory": 7
+    }
+  ],
+  "insufficientBudgetDetected": true
+}

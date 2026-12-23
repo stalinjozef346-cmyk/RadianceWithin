@@ -1,0 +1,483 @@
+import { badge, card, esc, field, get, icon, toggle } from './ui.js';
+import { currencyHint, currencyList, getCurrencies } from './world-currency.js';
+import { REPUTATION_LIMITS, RECORD_KINDS, SOURCE_KINDS, CHANNELS, normalizeReputationAudiences, normalizeReputationRecords, getReputationAudiences, getReputationRecords, getActiveReputationAudience, reputationView } from './reputation-model.js';
+import { FAME_ABSORBED_MAX, famePrompt, fameValues, projectFame } from './reputation-tracking.js';
+import { bondsTracked } from './bonds-model.js';
+import { rivalNames } from './rivals-tracking.js';
+import { questsTracked } from './quest-tracking.js';
+
+// What groups of people have heard about you. The story reports it, and you can
+// write or correct it here. Every record passes the model's knowledge gate:
+// a group knows only what reached it.
+const tabs = new Map(), drafts = new Map();
+let epoch = 0, contextVersion = 0, draftSequence = 0;
+export function invalidateReputationTransientState() { epoch++; contextVersion++; tabs.clear(); drafts.clear(); }
+const TAB_OPTIONS = [{ id: 'overview', label: 'Overview' }, { id: 'deeds', label: 'Deeds' }, { id: 'reports', label: 'Rumors & news' }, { id: 'bounties', label: 'Bounties' }, { id: 'ties', label: 'Public ties' }];
+const KINDS = { deed: { icon: 'spark', label: 'Known deed', description: 'A confirmed act this audience has heard about.' }, rumor: { icon: 'message', label: 'Rumor', description: 'An unverified, disputed or debunked claim.' }, news: { icon: 'file', label: 'News', description: 'A public report, announcement or correction.' }, bounty: { icon: 'flag', label: 'Bounty notice', description: 'A posted reward or wanted notice, with its issuer.' }, profile: { icon: 'link', label: 'Public tie', description: 'An occupation, family tie or connection people know.' } };
+const AUDIENCE_KINDS = [{ id: 'place', label: 'Place / community' }, { id: 'faction', label: 'Faction / organization' }, { id: 'circle', label: 'Social circle' }];
+const CERTAINTIES = [{ id: 'confirmed', label: 'Confirmed' }, { id: 'unverified', label: 'Unverified' }, { id: 'disputed', label: 'Disputed' }, { id: 'debunked', label: 'Debunked' }];
+const IMPACTS = [{ id: 'positive', label: 'Admired' }, { id: 'negative', label: 'Condemned' }, { id: 'mixed', label: 'Divisive' }, { id: 'neutral', label: 'Neutral' }];
+const SIGNIFICANCE = [{ id: 'minor', label: 'Minor' }, { id: 'notable', label: 'Notable' }, { id: 'major', label: 'Major' }];
+const PROFILE_TYPES = [{ id: 'occupation', label: 'Occupation' }, { id: 'family', label: 'Family' }, { id: 'connection', label: 'Connection' }];
+const BOUNTY_STATUSES = [{ id: 'active', label: 'Active' }, { id: 'paid', label: 'Paid / fulfilled' }, { id: 'withdrawn', label: 'Withdrawn' }, { id: 'expired', label: 'Expired' }];
+const button = (text, action, attrs = '', cls = 'btn btn-sm') => `<button type="button" class="${esc(cls)}" data-action="reputation:${esc(action)}" ${attrs}>${text}</button>`;
+const input = (name, value = '', attrs = '') => `<input name="${esc(name)}" value="${esc(value)}" ${attrs}>`;
+const textarea = (name, value = '', max = 1600, rows = 3, placeholder = '') => `<textarea name="${esc(name)}" maxlength="${max}" rows="${rows}" placeholder="${esc(placeholder)}">${esc(value)}</textarea>`;
+const select = (name, options, value = '') => `<span class="select-wrap"><select name="${esc(name)}">${options.map(option => `<option value="${esc(option.id)}" ${String(option.id) === String(value) ? 'selected' : ''}>${esc(option.label)}</option>`).join('')}</select>${icon('down')}</span>`;
+const cancel = '<button type="button" class="btn" data-action="close-modal">Cancel</button>';
+const clone = value => structuredClone(value);
+const read = (form, name) => String(form?.querySelector(`[name="${name}"]`)?.value ?? '').trim();
+const formFor = (el, kind) => el.closest('dialog')?.querySelector(`[data-reputation-form="${kind}"]`);
+const unique = (prefix, list) => { const base = `${prefix}_${Date.now().toString(36)}`; let id = base, suffix = 1; while (list.some(item => item.id === id)) id = `${base}_${suffix++}`; return id; };
+const subject = state => typeof state?.values?.['reputation.subjectName'] === 'string' ? state.values['reputation.subjectName'].trim().slice(0, 80) || '{user}' : '{user}';
+// '{user}' stays stored so SillyTavern can resolve it; people read "You".
+const displayName = state => subject(state) === '{user}' ? 'You' : subject(state);
+const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
+const ATTENTION_HELP = 'Attention affects Recognition only. Only deeds change Fame and Infamy.';
+// Records that describe the same underlying event, grouped by eventId.
+function eventGroups(records) {
+  const groups = new Map();
+  for (const record of records) groups.set(record.eventId, [...(groups.get(record.eventId) || []), record]);
+  return groups;
+}
+function freshEventId(records) {
+  const used = new Set(records.flatMap(record => [record.id, record.eventId]));
+  const base = `event_${Date.now().toString(36)}`; let id = base, suffix = 1;
+  while (used.has(id)) id = `${base}_${suffix++}`;
+  return id;
+}
+const labelFor = (options, id) => options.find(option => option.id === id)?.label || id;
+const attrs = (audience, record = null) => `data-audience-id="${esc(audience?.id || '')}"${record ? ` data-id="${esc(record.id)}"` : ''}`;
+const money = (amount, currency) => `${Number(amount).toLocaleString('en-US', { maximumFractionDigits: 2 })} ${currency}`;
+const tabFor = audience => tabs.get(audience?.id || '') || 'overview';
+const certaintyLabel = record => record.certainty === 'confirmed' && record.kind === 'bounty' ? 'Notice confirmed' : labelFor(CERTAINTIES, record.certainty);
+const certaintyBadge = record => `<span class="rp-certainty is-${esc(record.certainty)}">${icon(record.certainty === 'confirmed' ? 'check' : record.certainty === 'debunked' ? 'close' : 'help')}${esc(certaintyLabel(record))}</span>`;
+
+// ------------------------------------------------------- the story's part --
+const enabled = state => get(state, 'reputation.enabled', true) !== false;
+const tracking = state => get(state, 'reputation.tracking', true) !== false;
+const list = value => Array.isArray(value) ? value : [];
+const userName = state => { const name = state.host?.reputation?.user; return typeof name === 'string' ? name.trim() : ''; };
+const alias = state => subject(state) === '{user}' ? '' : subject(state);
+const fameReplies = state => state.nativeMode && enabled(state) && tracking(state) ? list(state.host?.reputation?.replies) : [];
+// The records as shown: stored ones plus this chat's story reports.
+export function fameView(state, replies = fameReplies(state)) {
+  const times = state.host?.reputation?.times;
+  const people = [...list(get(state, 'world.cast', [])), ...list(get(state, 'bonds.people', []))].map(person => person?.name).concat(rivalNames(state.values), list(state.host?.reputation?.people)).filter(name => typeof name === 'string');
+  return projectFame({ audiences: get(state, 'reputation.audiences', []), records: get(state, 'reputation.records', []) }, replies, {
+    absorbed: get(state, 'reputation.absorbed', []), tail: { index: get(state, 'reputation.tailIndex', -1), keys: get(state, 'reputation.tailKeys', []) },
+    playerNames: [userName(state), alias(state)], people, currencies: getCurrencies(state), filled: get(state, 'reputation.filled', null),
+    timeAt: index => times && typeof times === 'object' && typeof times[index] === 'string' ? times[index] : '' });
+}
+// The same state with those reports counted in, for everything that only reads.
+function withStory(state, view = fameView(state)) {
+  return { ...state, values: { ...state.values, 'reputation.audiences': view.audiences, 'reputation.records': view.records } };
+}
+// What an own edit starts from: everything the story reported so far is taken
+// into the stored records. Those replies then count once, even after a swipe.
+function takenIn(state) {
+  const replies = fameReplies(state), patch = fameValues(fameView(state, replies));
+  if (!replies.length) return patch;
+  const last = Math.max(...replies.map(reply => reply.index));
+  return { ...patch, 'reputation.absorbed': [...new Set([...get(state, 'reputation.absorbed', []), ...replies.map(reply => reply.key)])].slice(-FAME_ABSORBED_MAX),
+    'reputation.tailIndex': last, 'reputation.tailKeys': replies.filter(reply => reply.index === last).map(reply => reply.key).slice(-16) };
+}
+// Once you write something down yourself, no reply is asked for everything again on its own.
+const keep = (host, patch) => Object.assign(host.state.values, takenIn(host.state), { 'reputation.filled': true }, patch);
+
+const EVENT_TEXT = {
+  added: (at, name) => `Reply ${at} added “${name}”.`,
+  unknown: (at, name) => `Reply ${at} mentioned “${name}”, which is not recorded here, so it was left out.`,
+  full: (at, name) => `Reply ${at} tried to add “${name}” while ${REPUTATION_LIMITS.records} records were already kept. Remove some you no longer need.`,
+  groups: (at, name) => `Reply ${at} named ${name} while ${REPUTATION_LIMITS.audiences} audiences were already kept. Remove one you no longer need.`,
+  replaced: at => `Reply ${at} changed after your last edit. Its reports were already counted, so they are not counted again.`,
+};
+const note = text => `<p class="rp-preview-note">${icon('info')}<span>${text}</span></p>`;
+function storyStatus(state, view) {
+  if (!state.host) return note('In a chat with the Radiance Within preset selected, each story reply receives this. This page shows sample records.');
+  if (state.host.releaseStatus?.state === 'not-selected') return note('Fame & Infamy is on, but the Radiance Within preset is not selected in SillyTavern, so story replies do not receive it yet.');
+  const asks = tracking(state) && view.started === false ? ' The next one writes down what people already know about you.' : '';
+  const lines = [tracking(state) ? `Story replies receive this and may report changes${view.lastUpdate != null ? `: the last one in reply ${view.lastUpdate}` : ''}.${asks}` : 'Story replies receive this. Only you change it.'];
+  const last = view.events.at(-1);
+  // Said while it is news: not once a later reply changed something else.
+  if (last && last.at >= (view.lastUpdate ?? 0)) lines.push(EVENT_TEXT[last.kind](last.at, last.name));
+  if (view.dropped) lines.push(`${view.dropped} ${view.dropped === 1 ? 'line was' : 'lines were'} left out: about something not recorded here, without a group that heard it, or unreadable.`);
+  return note(esc(lines.join(' ')));
+}
+function storyCard(state, view) {
+  const on = enabled(state), told = tracking(state);
+  const trackingRow = `<div class="setting-row"><div class="setting-copy"><span class="setting-label">Let the story spread word of you</span><p>Deeds that get around, rumors, news, bounties and public roles are added here, with who told it and who heard it. Word reaches another group only when someone in the story carries it there. How one person feels about you stays in Bonds.</p></div><button type="button" class="switch ${told ? 'on' : ''}" role="switch" aria-checked="${told}" aria-label="Let the story spread word of you" data-action="reputation:tracking"><span></span></button></div>`;
+  return card('Fame & Infamy in this chat', 'Switch it off to stop sending your reputation to the AI. Your records are kept.',
+    toggle('reputation.enabled', 'Use Fame & Infamy', 'Each story reply receives what groups of people have heard about you, so strangers treat you by what reached them.', state, true) +
+    (on ? trackingRow + storyStatus(state, view) + `<div class="s-card-actions">${button(`${icon('eye')} See what the AI receives`, 'prompt', '', 'btn secondary')}${told && view.started !== false ? button(`${icon('refresh')} Let the story fill in what is missing`, 'refill', '', 'btn') : ''}</div>`
+      : note('Fame & Infamy is off for this chat. Story replies receive nothing about your reputation, and the story cannot change it.')), 'rp-story-card');
+}
+// Who wrote a record down, and everything that changed since, newest first.
+const origin = record => record.by === 'story' ? `From the story${Number.isSafeInteger(record.at) ? `, reply ${record.at}` : ''}` : 'Added by you';
+function recordHistory(record) {
+  if (!record.log?.length) return '';
+  const rows = [...record.log].reverse().map(entry => `<li><span>${esc(entry.text)}</span><small>${Number.isSafeInteger(entry.at) ? `Reply ${entry.at}` : 'Changed by you'}${entry.reason ? ` · ${esc(entry.reason.charAt(0).toUpperCase() + entry.reason.slice(1))}` : ''}</small></li>`).join('');
+  return `<section class="rp-detail-history"><h3>What changed</h3><ul class="w-log">${rows}<li><span>${esc(origin(record))}</span></li></ul></section>`;
+}
+const logged = (record, text, reason = '') => [...(record.log ?? []), { text, ...(reason ? { reason: reason.slice(0, 200) } : {}) }].slice(-REPUTATION_LIMITS.log);
+
+// What an open editor depends on. News about anything else, such as a story
+// reply that arrives meanwhile, does not cost you what you typed.
+function snapshot(api, type, target = {}) {
+  const audiences = getReputationAudiences(api.state), records = getReputationRecords(api.state), group = type.startsWith('audience');
+  return JSON.stringify([
+    audiences.find(item => item.id === (group ? target.id : getActiveReputationAudience(api.state)?.id)) ?? null,
+    group ? type === 'audience-remove' && records.filter(item => item.audienceIds.includes(target.id)).map(item => item.id) : records.find(item => item.id === target.id) ?? null,
+    type === 'subject' ? subject(api.state) : '',
+  ]);
+}
+function draftStamp(api, type, target = {}) {
+  drafts.clear();
+  const token = `rp_draft_${++draftSequence}`;
+  drafts.set(token, { type, target: clone(target), epoch, contextVersion, audienceId: getActiveReputationAudience(api.state)?.id || '', snapshot: snapshot(api, type, target) });
+  return `data-reputation-form="${esc(type)}" data-draft="${token}"`;
+}
+function checkedDraft(api, el, type) {
+  const form = formFor(el, type), draft = drafts.get(form?.dataset?.draft);
+  if (!form || !draft || draft.type !== type || draft.epoch !== epoch || draft.contextVersion !== contextVersion || draft.audienceId !== (getActiveReputationAudience(api.state)?.id || '') || draft.snapshot !== snapshot(api, type, draft.target)) {
+    throw new TypeError('This view changed while the editor was open. Open it again to keep the latest public records.');
+  }
+  return { form, draft };
+}
+function finish(api, message = '', close = true) {
+  drafts.clear();
+  if (close) api.closeModal();
+  api.changed(); api.render(); if (message) api.toast(message);
+}
+function activeAudience(api, requestedId = '') {
+  const audience = getActiveReputationAudience(api.state);
+  if (!audience || requestedId && audience.id !== requestedId) { api.toast('Choose this audience again before making changes.'); return null; }
+  return audience;
+}
+function activeRecord(api, id, audienceId = '') {
+  const audience = activeAudience(api, audienceId);
+  if (!audience) return null;
+  const record = reputationView(api.state, audience.id).records.find(item => item.id === id);
+  if (!record) api.toast('That public record is not available for the selected audience.');
+  return record || null;
+}
+// Event IDs shared by more than one record, refreshed on every page render.
+let renderLinks = new Set();
+function sourceMeta(record, audiences) {
+  const reach = audiences.filter(audience => record.audienceIds.includes(audience.id)).map(audience => audience.name);
+  return `<div class="rp-record-meta"><span>${icon('users')}${esc(record.source.name)}</span>${record.storyDate ? `<span>${icon('clock')}${esc(record.storyDate)}</span>` : ''}${renderLinks.has(record.eventId) ? `<span class="rp-linked-chip">${icon('link')}Same event as another record</span>` : ''}</div><div class="rp-reach" title="${esc(reach.join(', '))}">${icon('globe')}Known to ${esc(reach.slice(0, 2).join(' · '))}${reach.length > 2 ? ` <span>+${reach.length - 2} more</span>` : ''}</div>`;
+}
+function recordCard(record, audience, audiences, compact = false) {
+  const kind = KINDS[record.kind], bounty = record.kind === 'bounty' ? record.bounty : null;
+  return `<article class="rp-record ${compact ? 'is-compact' : ''} rp-kind-${esc(record.kind)} ${record.certainty === 'debunked' ? 'is-debunked' : ''}"><div class="rp-record-top"><span class="rp-kind-label">${icon(kind.icon)}${esc(kind.label)}</span>${certaintyBadge(record)}</div><h3>${button(esc(record.title), 'record-detail', attrs(audience, record), 'rp-record-title')}</h3>${bounty ? `<div class="rp-bounty-value"><strong>${esc(money(bounty.amount, bounty.currency))}</strong><span class="rp-status is-${esc(bounty.status)}">${esc(labelFor(BOUNTY_STATUSES, bounty.status))}</span></div>` : ''}${record.summary ? `<p class="rp-record-summary">${esc(record.summary)}</p>` : ''}${record.kind === 'deed' ? `<span class="rp-impact is-${esc(record.impact)}">${esc(labelFor(IMPACTS, record.impact))} · ${esc(labelFor(SIGNIFICANCE, record.significance))}</span>` : ''}${sourceMeta(record, audiences)}<div class="rp-record-foot">${button('Source & reach', 'record-detail', `${attrs(audience, record)} aria-label="Source and reach: ${esc(record.title)}"`, 'rp-text-button')}<span>${bounty ? 'Notice ≠ proof of guilt · ' : record.attribution === 'alleged' ? 'Identity alleged · ' : ''}${esc(origin(record))}${record.log?.length ? ` · ${plural(record.log.length, 'change')}` : ''}</span></div></article>`;
+}
+function emptyState(symbol, title, copy, action = '', compact = false) {
+  return `<div class="rp-empty ${compact ? 'is-compact' : ''}"><span>${icon(symbol)}</span><h3>${esc(title)}</h3><p>${esc(copy)}</p>${action}</div>`;
+}
+function sectionHeading(title, subtitle = '', action = '') {
+  return `<header class="rp-section-heading"><div><h2>${esc(title)}</h2>${subtitle ? `<p>${esc(subtitle)}</p>` : ''}</div>${action}</header>`;
+}
+// Fame and Infamy read as titles. The preview weights still choose the title;
+// the help explains what earns each one, so no number or bar is shown.
+function titleCard(title, label, basis, tone, symbol, earned) {
+  return `<article class="rp-score-card rp-title-card is-${tone} ${earned ? 'is-earned' : ''}"><div class="rp-score-label">${icon(symbol)}${title}<span>Title here</span></div><strong class="rp-title-value">${esc(label)}</strong><p class="rp-title-basis">${esc(basis)}</p></article>`;
+}
+const deedBasis = (count, word) => count ? `From ${plural(count, 'confirmed deed')} known here` : `No ${word} deeds known here`;
+function summaryCards(view, audience) {
+  const total = view.bountyTotals.length ? view.bountyTotals.map(item => money(item.amount, item.currency)).join(' · ') : 'No confirmed active notices';
+  return `<div class="rp-summary-grid">${titleCard('Fame', view.fameLabel, deedBasis(view.fameDeeds, 'admired'), 'fame', 'spark', view.fameScore > 0)}${titleCard('Infamy', view.infamyLabel, deedBasis(view.infamyDeeds, 'condemned'), 'infamy', 'moon', view.infamyScore > 0)}<article class="rp-score-card rp-bounty-summary ${view.activeBounties.length ? 'has-bounty' : ''}"><div class="rp-score-label">${icon('flag')}Bounties<span>Confirmed notices</span></div><div class="rp-bounty-count"><strong>${view.activeBounties.length}</strong><span>active</span></div><p class="rp-bounty-total">${esc(total)}</p>${button('View notices', 'tab', `${attrs(audience)} data-panel="bounties"`, 'rp-text-button')}</article></div>`;
+}
+function publicTie(record, audience) {
+  const profile = record.profile, symbol = profile.type === 'family' ? 'heart' : profile.type === 'occupation' ? 'book' : 'link';
+  return `<article class="rp-public-tie"><span class="rp-tie-symbol">${icon(symbol)}</span><div><span class="rp-eyebrow">${esc(labelFor(PROFILE_TYPES, profile.type))}</span><h3>${button(esc(profile.name), 'record-detail', attrs(audience, record), 'rp-record-title')}</h3><p>${esc(profile.relation)}</p><span class="rp-tie-source">${record.source.name === 'Common knowledge' ? 'Common knowledge' : `Known through ${esc(record.source.name)}`}</span><div class="rp-tie-proof">${certaintyBadge(record)}${button('Source & reach', 'record-detail', `${attrs(audience, record)} aria-label="Source and reach: ${esc(record.title)}"`, 'rp-text-button')}</div></div></article>`;
+}
+function renderOverview(view, audiences) {
+  const audience = view.audience, feats = view.knownFeats.slice(0, 3), reports = view.records.filter(record => ['rumor', 'news'].includes(record.kind)).slice().reverse().slice(0, 3);
+  return `${summaryCards(view, audience)}<div class="rp-overview-columns"><section class="reputation-panel">${sectionHeading('What you’re known for', 'Confirmed deeds that reached this audience.', button('All deeds', 'tab', `${attrs(audience)} data-panel="deeds"`, 'rp-text-button'))}<div class="rp-record-list">${feats.length ? feats.map(record => recordCard(record, audience, audiences, true)).join('') : emptyState('spark', 'No confirmed feats here', 'A deed becomes part of your reputation only when it can be attributed and reported.', '', true)}</div></section><aside class="rp-overview-side"><section class="reputation-panel">${sectionHeading('Your public ties', 'Only the connections known here.', button('View all', 'tab', `${attrs(audience)} data-panel="ties"`, 'rp-text-button'))}<div class="rp-tie-list">${view.publicProfile.length ? view.publicProfile.slice(0, 3).map(record => publicTie(record, audience)).join('') : '<p class="rp-inline-empty">No occupation, family ties or connections have been established publicly.</p>'}</div></section><section class="rp-knowledge-card">${icon('eye')}<h3>Known here, not everywhere</h3><p>Reputation follows reports, witnesses and evidence. Other places may know a different story.</p>${button('How knowledge spreads', 'knowledge', '', 'rp-text-button')}</section></aside></div><section class="reputation-panel rp-circulating">${sectionHeading('What people are saying', 'News and uncertain claims stay distinct.', button('All reports', 'tab', `${attrs(audience)} data-panel="reports"`, 'rp-text-button'))}<div class="rp-report-grid">${reports.length ? reports.map(record => recordCard(record, audience, audiences, true)).join('') : emptyState('message', 'Nothing circulating here', 'No public rumors or news have reached this audience.', '', true)}</div></section>`;
+}
+function renderTab(tab, view, audiences) {
+  const audience = view.audience;
+  if (tab === 'overview') return renderOverview(view, audiences);
+  if (tab === 'deeds') return `<section class="reputation-panel">${sectionHeading('Known deeds', 'How this audience regards your confirmed actions.', button(icon('plus') + ' Record deed', 'record-new', `${attrs(audience)} data-kind="deed"`, 'btn btn-sm'))}<div class="rp-feed-grid">${view.byKind.deed.length ? view.byKind.deed.slice().reverse().map(record => recordCard(record, audience, audiences)).join('') : emptyState('spark', 'A reputation still unwritten', 'Unwitnessed or unshared actions do not appear in this list.')}</div></section>`;
+  if (tab === 'reports') {
+    const reports = view.records.filter(record => ['rumor', 'news'].includes(record.kind)).slice().reverse();
+    return `<section class="reputation-panel">${sectionHeading('Rumors & news', 'What is circulating, what is disputed, and what has been corrected.', button(icon('plus') + ' Add report', 'add-menu', attrs(audience), 'btn btn-sm'))}<div class="rp-feed-grid">${reports.length ? reports.map(record => recordCard(record, audience, audiences)).join('') : emptyState('message', 'No reports here yet', 'Rumors need a source and a path to this audience, just like other public information.')}</div></section>`;
+  }
+  if (tab === 'bounties') return `<section class="reputation-panel">${sectionHeading('Bounty notices', 'A posted accusation is not proof that the deed happened.', button(icon('plus') + ' Add notice', 'record-new', `${attrs(audience)} data-kind="bounty"`, 'btn btn-sm'))}<div class="rp-bounty-rule">${icon('info')}Only confirmed, active notices are included in the overview. Different currencies stay separate.</div><div class="rp-feed-grid">${view.byKind.bounty.length ? view.byKind.bounty.slice().reverse().map(record => recordCard(record, audience, audiences)).join('') : emptyState('shield', 'No bounty notices known here', 'No active or historical notice has been recorded for this audience.')}</div></section>`;
+  return `<section class="reputation-panel">${sectionHeading('Public occupation & connections', 'What people can reasonably know about your place in the world.', button(icon('plus') + ' Add public tie', 'record-new', `${attrs(audience)} data-kind="profile"`, 'btn btn-sm'))}<div class="rp-public-groups">${PROFILE_TYPES.map(type => { const records = view.publicProfile.filter(record => record.profile.type === type.id); return `<section><h3 class="rp-profile-group-title">${esc(type.label)}</h3>${records.length ? records.map(record => publicTie(record, audience)).join('') : '<p class="rp-inline-empty">Not publicly established here.</p>'}</section>`; }).join('')}</div><p class="rp-profile-note">${icon('lock')}Private family, character-card and Notebook details are not copied into this view.</p></section>`;
+}
+function audienceMenu(state, audiences, audience) {
+  const label = `Audience: ${audience.name}. Change audience`;
+  const items = audiences.map(item => button(`<span><strong>${esc(item.name)}</strong><small>${esc(reputationView(state, item.id).recognitionLabel)}</small></span>${item.id === audience.id ? icon('check') : ''}`, 'audience-select', `data-audience-id="${esc(item.id)}" aria-pressed="${item.id === audience.id}"`, 'rp-menu-item')).join('');
+  return `<details class="rp-audience-menu"><summary class="rp-audience-picker" aria-label="${esc(label)}" title="${esc(audience.name)}"><span class="rp-picker-name">${esc(audience.name)}</span>${icon('down')}</summary><div class="rp-menu" role="group" aria-label="Audiences">${items}${button(`${icon('settings')}<span>Manage audiences</span>`, 'audiences', 'aria-haspopup="dialog"', 'rp-menu-item rp-menu-manage')}</div></details>`;
+}
+// Every audience at a glance, so a reader sees at once who knows nothing.
+function acrossAudiences(state, audiences, active) {
+  if (audiences.length < 2) return '';
+  const items = audiences.map(item => {
+    const view = reputationView(state, item.id);
+    const titles = [view.fameScore > 0 ? `<span class="is-fame">${esc(view.fameLabel)}</span>` : '', view.infamyScore > 0 ? `<span class="is-infamy">${esc(view.infamyLabel)}</span>` : ''].join('');
+    return button(`<strong>${esc(item.name)}</strong><small>${esc(view.recognitionLabel)}</small><span class="rp-across-titles">${titles || '<span>No fame or infamy yet</span>'}</span>`, 'audience-select', `data-audience-id="${esc(item.id)}" aria-pressed="${item.id === active.id}"`, `rp-across-item ${item.id === active.id ? 'is-active' : ''}`);
+  }).join('');
+  return `<section class="rp-across" aria-labelledby="rp-across-heading"><h2 id="rp-across-heading" class="rp-across-heading">${icon('globe')}Across audiences</h2><div class="rp-across-list">${items}</div></section>`;
+}
+function recognitionBasis(view) {
+  if (view.recognitionEvents) return `From ${plural(view.recognitionEvents, 'confirmed public event')}`;
+  return view.recognitionLabel === 'Only unconfirmed reports' ? 'Rumors only, nothing confirmed' : 'No confirmed public events';
+}
+export function renderReputation(stored) {
+  const told = fameView(stored), state = withStory(stored, told), settings = storyCard(stored, told);
+  const audiences = getReputationAudiences(state), view = reputationView(state), audience = view.audience;
+  renderLinks = new Set([...eventGroups(getReputationRecords(state))].filter(([, members]) => members.length > 1).map(([eventId]) => eventId));
+  const actions = `<div class="rp-toolbar-actions">${button(icon('help'), 'knowledge', 'aria-label="How reputation knowledge works" title="Knowledge rules"', 'rp-square-button')}${button(icon('plus') + ' <span>Record <span class="rp-wide-only">public </span>update</span>', 'add-menu', `${attrs(audience)} ${audience ? '' : 'disabled'}`, 'btn btn-sm btn-primary')}</div>`;
+  const recognition = audience ? `<div class="rp-recognition"><span>Recognition here</span><strong>${esc(view.recognitionLabel)}</strong><small>${esc(recognitionBasis(view))}</small></div>` : '';
+  const header = `<div class="rp-toolbar rp-header"><div class="rp-audience-heading"><span class="rp-person-symbol">${icon('user')}</span><div><div class="rp-header-name-row"><h2 class="rp-header-name">${esc(displayName(state))}</h2>${button(icon('pen'), 'subject-edit', 'aria-label="Edit your public name" title="Edit public name"', 'rp-identity-edit')}${badge(state.nativeMode ? 'Active chat' : 'Local preview')}</div><div class="rp-seen-by"><span>as seen by</span>${audience ? audienceMenu(state, audiences, audience) : `<span class="rp-no-audience-label">no audience yet</span>`}</div></div></div>${recognition}${actions}</div>${audience?.description ? `<p class="rp-audience-desc">${icon('info')}<span>${esc(audience.description)}</span></p>` : ''}`;
+  if (!enabled(stored)) return `<div class="rp-workspace">${settings}</div>`;
+  const waiting = !!stored.host && tracking(stored) && told.started === false;
+  if (!audience) return `<div class="rp-workspace">${settings}${header}<section class="reputation-panel rp-no-audience">${emptyState('users', 'Who knows your story?', waiting ? 'The next story reply writes down what people already know about you. You can also add a community, faction or social circle yourself.' : tracking(stored) && stored.host ? 'No group has heard of you yet. The story adds one when word of you gets around, or you can add a community, faction or social circle yourself.' : 'Add a community, faction or social circle to begin. Reputation stays with the audiences that actually receive it.', button(icon('plus') + ' Add audience', 'audience-new', '', 'btn btn-primary'))}</section></div>`;
+  const active = tabFor(audience), prefix = `reputation-${audience.id}`;
+  const counts = { deeds: view.byKind.deed.length, reports: view.byKind.rumor.length + view.byKind.news.length, bounties: view.byKind.bounty.length, ties: view.byKind.profile.length };
+  const tabLabel = tab => `${esc(tab.label)}${Object.hasOwn(counts, tab.id) ? `<span class="rp-tab-count" aria-label="${counts[tab.id]} ${counts[tab.id] === 1 ? 'record' : 'records'}">${counts[tab.id]}</span>` : ''}`;
+  return `<div class="rp-workspace">${settings}${header}${acrossAudiences(state, audiences, audience)}<div class="reputation-tabs" role="tablist" aria-label="Reputation sections">${TAB_OPTIONS.map(tab => button(tabLabel(tab), 'tab', `${attrs(audience)} data-panel="${tab.id}" role="tab" id="${prefix}-tab-${tab.id}" aria-controls="${prefix}-panel-${tab.id}" aria-selected="${active === tab.id}" tabindex="${active === tab.id ? '0' : '-1'}"`, 'reputation-tab')).join('')}</div><div class="rp-tab-content">${TAB_OPTIONS.map(tab => `<div id="${prefix}-panel-${tab.id}" role="tabpanel" aria-labelledby="${prefix}-tab-${tab.id}" tabindex="0" ${active === tab.id ? '' : 'hidden'}>${active === tab.id ? renderTab(tab.id, view, audiences) : ''}</div>`).join('')}</div><footer class="rp-footer"><span>${icon('eye')}Only information that reached this audience</span></footer></div>`;
+}
+
+// The audience menu is a native disclosure; close it on an outside click.
+globalThis.document?.addEventListener?.('click', event => {
+  for (const menu of globalThis.document.querySelectorAll('.rp-audience-menu[open]')) if (!menu.contains(event.target)) menu.open = false;
+});
+
+function openKnowledge(api) {
+  drafts.clear();
+  api.modal({ title: 'How reputation becomes known', body: `<div class="rp-knowledge-guide"><p>The story reports what gets around, and you can add or correct it. Either way, an audience knows something only when a source vouches for it and someone carried it there.</p><ol><li><strong>Someone can know it.</strong> An identified witness, verified evidence or an official record establishes an account. Your own claim starts as a claim.</li><li><strong>The account reaches people.</strong> A conversation, notice, news report or other established channel carries it to specific audiences.</li><li><strong>Those people form a view.</strong> Different communities may admire or condemn the same action. Knowing a story locally does not make it world knowledge.</li></ol><div class="rp-knowledge-example">${icon('lock')}<p>Slaying a dragon alone is not automatically a famous feat. A later discovery or verified trophy can become evidence, but it still needs attribution and a reported path to an audience.</p></div><p><strong>Rumors stay uncertain.</strong> Disputed and debunked claims stay labeled. A confirmed bounty only confirms the notice exists, not guilt. Private family ties and Notebook secrets do not become public automatically.</p><details><summary>How titles are earned</summary><p>Each confirmed deed counts 4, 12 or 25 points for minor, notable or major significance, up to 100. Admired deeds count toward Fame, condemned deeds toward Infamy, and divisive deeds count half toward each. The two never cancel out. Rumors, bounties, public ties and repeated news never add Fame or Infamy.</p><dl class="rp-title-ladder"><div><dt>Fame</dt><dd>Appreciated (1+), Respected (15+), Celebrated (40+), Renowned (70+)</dd></div><div><dt>Infamy</dt><dd>Questioned (1+), Distrusted (15+), Notorious (40+), Widely condemned (70+)</dd></div><div><dt>Recognition</dt><dd>Known to a few (1+), Known locally (15+), Well known (40+), Famous here (70+)</dd></div></dl><p>One notable admired deed makes you Appreciated; two make you Respected. Recognition counts each confirmed public event once, using its attention level, whether it is a deed, a news story, a notice or a public tie. It is not a share of the world's population. These rules check the source that is named; they can't tell whether the account is true.</p></details></div>`, footer: '<button class="btn btn-primary" data-action="close-modal">Understood</button>' });
+}
+function openAudiences(api) {
+  drafts.clear();
+  const audiences = getReputationAudiences(api.state), current = getActiveReputationAudience(api.state);
+  api.modal({ title: 'Whose view are you seeing?', body: `<p class="rp-modal-intro">Choose a place, faction or circle. Each audience knows only the reports that reached it.</p><div class="rp-audience-list">${audiences.map(audience => `<article class="rp-audience-card"><div>${button(`<span class="rp-audience-card-icon">${icon(audience.kind === 'place' ? 'home' : audience.kind === 'faction' ? 'shield' : 'users')}</span><span><strong>${esc(audience.name)}</strong><small>${esc(labelFor(AUDIENCE_KINDS, audience.kind))}</small></span>${current?.id === audience.id ? icon('check') : ''}`, 'audience-select', `data-audience-id="${esc(audience.id)}" aria-pressed="${current?.id === audience.id}"`, 'rp-audience-select')}${button(icon('pen'), 'audience-edit', `data-id="${esc(audience.id)}" aria-label="Edit ${esc(audience.name)}"`, 'rp-square-button')}</div>${audience.description ? `<p>${esc(audience.description)}</p>` : ''}</article>`).join('') || '<p class="rp-inline-empty">No audiences yet.</p>'}</div>`, footer: `${button(icon('plus') + ' Add audience', 'audience-new', '', 'btn btn-primary')}<button class="btn" data-action="close-modal">Done</button>` });
+}
+function openAudienceEditor(api, audience = null) {
+  api.modal({ title: audience ? 'Edit audience' : 'Add an audience', body: `<div class="rp-editor" ${draftStamp(api, 'audience', { id: audience?.id || '' })}>${field('Audience name', input('name', audience?.name || '', 'maxlength="80" required placeholder="e.g. Northbridge residents"'))}${field('Audience type', select('kind', AUDIENCE_KINDS, audience?.kind || 'place'))}${field('Description (optional)', textarea('description', audience?.description || '', 400, 3, 'Who belongs to this group?'))}<p class="rp-editor-help">Adding an audience does not spread existing news to it. It hears of something when the story carries word there, or when you add it.</p></div>`, footer: `${audience ? button('Remove audience', 'audience-remove', `data-id="${esc(audience.id)}"`, 'btn btn-danger rp-modal-secondary') : ''}${cancel}${button(audience ? 'Save audience' : 'Add audience', 'audience-save', '', 'btn btn-primary')}` });
+}
+function openSubjectEditor(api) {
+  api.modal({ title: 'Your public name', body: `<div class="rp-editor" ${draftStamp(api, 'subject')}>${field('Name or known alias', input('name', subject(api.state) === '{user}' ? '' : subject(api.state), 'maxlength="80" placeholder="You"'))}<p class="rp-editor-help">Leave it blank to show “You”. A known alias labels this page only. It does not reveal secret identities or rename people in other tools.</p></div>`, footer: cancel + button('Save name', 'subject-save', '', 'btn btn-primary') });
+}
+function openAddMenu(api, audience) {
+  drafts.clear();
+  api.modal({ title: 'Record a public update', body: `<p class="rp-modal-intro">What has reached <strong>${esc(audience.name)}</strong>? Choose the kind of public information.</p><div class="rp-add-options">${RECORD_KINDS.map(kind => { const info = KINDS[kind.id]; return button(`<span>${icon(info.icon)}</span><span><strong>${esc(info.label)}</strong><small>${esc(info.description)}</small></span>`, 'record-new', `${attrs(audience)} data-kind="${kind.id}"`, 'rp-add-option'); }).join('')}</div><p class="rp-editor-help">An unshared action stays out of reputation. Unverified claims belong in rumors, even if the player knows the truth.</p>`, footer: cancel });
+}
+function eventOptions(records, record) {
+  const options = [{ id: '', label: 'Its own event' }];
+  let selected = '';
+  for (const [eventId, members] of eventGroups(records)) {
+    const others = members.filter(item => item.id !== record?.id);
+    if (!others.length) continue;
+    const lead = others.find(item => item.kind === 'deed') || others[0];
+    const title = lead.title.length > 60 ? `${lead.title.slice(0, 59)}…` : lead.title;
+    options.push({ id: eventId, label: `${title} · ${KINDS[lead.kind].label}${others.length > 1 ? ` and ${others.length - 1} more` : ''}` });
+    if (record?.eventId === eventId) selected = eventId;
+  }
+  return { options, selected };
+}
+function openRecordEditor(api, audience, kind, record = null) {
+  const audiences = getReputationAudiences(api.state), records = getReputationRecords(api.state), info = KINDS[kind];
+  if (!info) return;
+  const confirmedOnly = ['deed', 'profile'].includes(kind), source = record?.source || {}, bounty = record?.bounty || {}, profile = record?.profile || {};
+  const certainty = record?.certainty || (kind === 'rumor' ? 'unverified' : 'confirmed');
+  const knowledgeOptions = kind === 'rumor' ? CERTAINTIES.filter(option => option.id !== 'confirmed') : confirmedOnly ? CERTAINTIES.filter(option => option.id === 'confirmed') : CERTAINTIES;
+  const attributionOptions = confirmedOnly ? [{ id: 'identified', label: 'Identified as you' }] : [{ id: 'identified', label: 'Identified as you' }, { id: 'alleged', label: 'Only alleged to be you' }];
+  const recipients = record?.audienceIds || [audience.id];
+  const shared = !!record && record.audienceIds.length > 1 && record.audienceIds.includes(audience.id);
+  const sharedNote = shared ? `<section class="rp-shared-note">${icon('users')}<div><p>Known to ${esc(plural(record.audienceIds.length, 'audience'))}. Changes apply to all of them unless you save a separate copy for ${esc(audience.name)}.</p>${field('Apply these changes to', select('scope', [{ id: 'all', label: `All ${record.audienceIds.length} audiences that know it` }, { id: 'only', label: `Only ${audience.name} (a separate copy of the same event)` }], 'all'))}<p class="rp-editor-help rp-scope-hint" hidden>The copy stays linked to the same event and is known only to ${esc(audience.name)}, so “Who heard it” and “Same event as” are locked.</p></div></section>` : '';
+  const significance = kind === 'deed'
+    ? `<div class="form-grid">${field('How this audience sees it', select('impact', IMPACTS, record?.impact || 'positive'))}${field('Significance', select('significance', SIGNIFICANCE, record?.significance || 'notable'))}</div>`
+    : `<div class="form-grid">${field('How much attention it drew', select('significance', SIGNIFICANCE, record?.significance || 'minor'))}</div><p class="rp-editor-help">${ATTENTION_HELP}</p>`;
+  const typeFields = kind === 'bounty' ? `<section class="rp-editor-section"><h3>Notice details</h3><div class="form-grid">${field('Reward amount', input('amount', bounty.amount ?? 0, 'type="number" min="0" max="1000000000" step="0.01" required'))}${field('Currency', input('currency', bounty.currency || (record ? '' : getCurrencies(api.state)[0] || ''), `maxlength="40" required list="rp-currency-options" placeholder="e.g. ${esc(getCurrencies(api.state)[0] || 'silver')}"`) + currencyList(api.state, 'rp-currency-options'), currencyHint(api.state))}${field('Issuer', input('issuer', bounty.issuer || '', 'maxlength="120" required'))}${field('Jurisdiction', input('jurisdiction', bounty.jurisdiction || audience.name, 'maxlength="120" required'))}${field('Notice status', select('bountyStatus', BOUNTY_STATUSES, bounty.status || 'active'))}</div>${field('Terms / stated accusation', textarea('terms', bounty.terms || '', 600, 2, 'What does the notice actually ask for?'))}<p class="rp-editor-help">Confirming a notice does not confirm its accusation or add Infamy.</p></section>` : kind === 'profile' ? `<section class="rp-editor-section"><h3>The publicly known tie</h3><div class="form-grid">${field('Type', select('profileType', PROFILE_TYPES, profile.type || 'occupation'))}${field('Person, group or role', input('profileName', profile.name || '', 'maxlength="80" required placeholder="e.g. Caravan guide"'))}</div>${field('Public relationship / role', input('relation', profile.relation || '', 'maxlength="240" required placeholder="e.g. Licensed escort, partner, guild contact"'))}<p class="rp-editor-help">Use only ties this audience has learned about. Private family records are not imported here.</p></section>` : '';
+  const events = eventOptions(records, record);
+  api.modal({ title: record ? `Edit ${info.label.toLowerCase()}` : `Add ${info.label.toLowerCase()}`, size: 'wide', body: `<div class="rp-editor" ${draftStamp(api, 'record', { id: record?.id || '', kind })}><div class="rp-editor-context">${icon(info.icon)}<span>${esc(info.label)} · ${esc(audience.name)}</span></div>${sharedNote}<section class="rp-editor-group"><h3>${icon(info.icon)}What happened</h3>${field('Headline', input('title', record?.title || '', 'maxlength="140" required placeholder="A short, clear title"'))}${field('What people know or claim', textarea('summary', record?.summary || '', 1600, 3, 'Describe the public account, without adding private facts.'))}<div class="form-grid">${field('Story date / time (optional)', input('storyDate', record?.storyDate || '', 'maxlength="80" placeholder="e.g. Day 12, morning"'))}${field('Certainty', select('certainty', knowledgeOptions, certainty))}</div>${significance}${typeFields}</section><section class="rp-editor-group"><h3>${icon('eye')}Who says so<span>Required</span></h3><div class="form-grid">${field('Source type', select('sourceKind', [{ id: '', label: 'Choose a source type' }, ...SOURCE_KINDS], source.kind || ''))}${field('Named source', input('sourceName', source.name || '', 'maxlength="80" required placeholder="Who witnessed, verified or reported it?"'))}</div>${field('What establishes this account?', textarea('sourceDetail', source.detail || '', 1200, 3, 'Describe the witness account, evidence, record or origin of the rumor.'))}<div class="form-grid">${field('How it spread', select('channel', [{ id: '', label: 'Choose how it spread' }, ...CHANNELS], source.channel || ''))}${field('Attribution', select('attribution', attributionOptions, record?.attribution || 'identified'))}</div><p class="rp-editor-help">A name, evidence and a communication route are required. No source, no public update. Hearsay or self-claims cannot confirm themselves.</p></section><section class="rp-editor-group"><h3>${icon('users')}Who heard it</h3><fieldset class="rp-recipient-options"><legend>Who has heard this?</legend><div>${audiences.map(item => `<label><input type="checkbox" name="audienceIds" value="${esc(item.id)}" ${recipients.includes(item.id) ? 'checked' : ''}><span>${esc(item.name)}</span></label>`).join('')}</div></fieldset>${field('Same event as', select('eventId', events.options, events.selected), 'Link repeated reports of one event, such as a news story about a known deed, so it is only counted once.')}</section></div>`, footer: `${record ? button('Remove record', 'record-remove', attrs(audience, record), 'btn btn-danger rp-modal-secondary') : ''}${cancel}${button(record ? 'Save public record' : 'Add public record', 'record-save', '', 'btn btn-primary')}` });
+}
+function openRecordDetails(api, audience, record) {
+  drafts.clear();
+  const audiences = getReputationAudiences(api.state).filter(item => record.audienceIds.includes(item.id));
+  const linked = getReputationRecords(api.state).filter(item => item.eventId === record.eventId && item.id !== record.id);
+  const extra = record.kind === 'bounty' ? `<section class="rp-detail-bounty"><strong>${esc(money(record.bounty.amount, record.bounty.currency))}</strong><span class="rp-status is-${esc(record.bounty.status)}">${esc(labelFor(BOUNTY_STATUSES, record.bounty.status))}</span><p>${esc(record.bounty.terms)}</p><dl><div><dt>Issued by</dt><dd>${esc(record.bounty.issuer)}</dd></div><div><dt>Jurisdiction</dt><dd>${esc(record.bounty.jurisdiction)}</dd></div></dl><p class="rp-editor-help">This records the notice. It does not establish guilt.</p></section>` : record.kind === 'profile' ? `<div class="rp-detail-tie"><span>${esc(labelFor(PROFILE_TYPES, record.profile.type))}</span><strong>${esc(record.profile.name)}</strong><p>${esc(record.profile.relation)}</p></div>` : '';
+  const linkedHtml = linked.length ? `<div class="rp-detail-audiences rp-detail-linked"><span>Same event as</span>${linked.map(item => `<span class="rp-audience-chip">${esc(item.title)} · ${esc(KINDS[item.kind].label)}</span>`).join('')}</div>` : '';
+  const correct = record.kind === 'deed' ? button('Dispute or debunk', 'record-correct', attrs(audience, record), 'btn') : '';
+  api.modal({ title: record.title, body: `<div class="rp-record-details"><div class="rp-detail-badges"><span class="rp-kind-label">${icon(KINDS[record.kind].icon)}${esc(KINDS[record.kind].label)}</span>${certaintyBadge(record)}${record.kind === 'deed' ? `<span class="rp-impact is-${esc(record.impact)}">${esc(labelFor(IMPACTS, record.impact))}</span>` : ''}</div>${record.summary ? `<p class="rp-detail-summary">${esc(record.summary)}</p>` : ''}${extra}<section class="rp-detail-source"><h3>Why this audience knows</h3><dl><div><dt>Source</dt><dd>${esc(record.source.name)}<small>${esc(labelFor(SOURCE_KINDS, record.source.kind))}</small></dd></div><div><dt>How it spread</dt><dd>${esc(labelFor(CHANNELS, record.source.channel))}</dd></div><div><dt>Attribution</dt><dd>${record.attribution === 'identified' ? 'Identified as you' : 'Alleged identity'}</dd></div>${record.storyDate ? `<div><dt>Story date</dt><dd>${esc(record.storyDate)}</dd></div>` : ''}<div><dt>Written down</dt><dd>${esc(origin(record))}</dd></div></dl><p>${esc(record.source.detail)}</p><div class="rp-detail-audiences"><span>Known to</span>${audiences.map(item => `<span class="rp-audience-chip">${esc(item.name)}</span>`).join('')}</div>${linkedHtml}</section>${recordHistory(record)}</div>`, footer: `${button('Remove', 'record-remove', attrs(audience, record), 'btn btn-danger rp-modal-secondary')}${correct}${button(icon('pen') + ' Edit record', 'record-edit', attrs(audience, record), 'btn')}<button class="btn btn-primary" data-action="close-modal">Done</button>` });
+}
+function openCorrection(api, audience, record) {
+  const names = getReputationAudiences(api.state).filter(item => record.audienceIds.includes(item.id)).map(item => item.name).join(', ');
+  api.modal({ title: 'Dispute or debunk this deed', body: `<div class="rp-editor" ${draftStamp(api, 'correct', { id: record.id })}><p class="rp-modal-intro"><strong>${esc(record.title)}</strong> moves to Rumors &amp; news with a label. Its source history stays, and it stops adding Fame or Infamy.</p>${field('What is the story now?', select('certainty', [{ id: 'disputed', label: 'Disputed: the account is challenged' }, { id: 'debunked', label: 'Debunked: shown to be false' }], 'disputed'))}${field('What changed (optional)', textarea('note', '', 400, 2, 'e.g. A second witness says the rescuer was someone else.'))}<p class="rp-editor-help">This changes the record for every audience that knew it: ${esc(names)}.</p></div>`, footer: cancel + button('Record correction', 'record-correct-confirm', attrs(audience, record), 'btn btn-primary') });
+}
+function openRemoval(api, type, target, title, body, buttonText) {
+  api.modal({ title, body: `<div ${draftStamp(api, type, target)}><p>${body}</p></div>`, footer: cancel + button(buttonText, `${type}-confirm`, '', 'btn btn-danger') });
+}
+export async function handleReputationAction(name, el, host) {
+  if (!name.startsWith('reputation:')) return false;
+  const action = name.slice(11);
+  if (!enabled(host.state) && action !== 'prompt') { host.toast('Fame & Infamy is off for this chat. Switch it on first.'); return true; }
+  // Everything below reads what the page shows; only `keep` and `host` write.
+  const api = { ...host, state: withStory(host.state) };
+  try {
+    if (action === 'tracking') {
+      // What the story already reported is kept when its updates are paused.
+      const on = tracking(host.state);
+      if (on) Object.assign(host.state.values, takenIn(host.state));
+      host.state.values['reputation.tracking'] = !on;
+      // Replies written while the story could not change it count for nothing.
+      const missed = on ? [] : fameReplies(host.state).map(reply => reply.key);
+      if (missed.length) host.state.values['reputation.absorbed'] = [...new Set([...get(host.state, 'reputation.absorbed', []), ...missed])].slice(-FAME_ABSORBED_MAX);
+      finish(host, on ? 'Only you change Fame & Infamy now.' : 'The story can spread word of you again.', false); return true;
+    }
+    if (action === 'refill') {
+      // Everything so far is taken in, so only the next reply's answer counts as the new fill.
+      Object.assign(host.state.values, takenIn(host.state), { 'reputation.filled': false, 'reputation.tailIndex': -1, 'reputation.tailKeys': [] });
+      finish(host, 'The next story reply adds what people already know about you and is missing here. Nothing is removed.', false); return true;
+    }
+    if (action === 'prompt') {
+      const v = host.state.values, text = famePrompt(fameView(host.state), { user: userName(host.state), tracking: tracking(host.state), bonds: bondsTracked(v), quests: questsTracked(v), abilities: v['abilities.enabled'] !== false && v['abilities.tracking'] !== false, alias: alias(host.state), currencies: getCurrencies(host.state) });
+      host.modal({ title: 'What the AI receives', size: 'wide', body: `${host.state.host ? '' : note('In a chat, each story reply receives this text. {{user}} becomes your persona’s name.')}${enabled(host.state) ? '' : note('Fame & Infamy is off, so replies receive nothing now. This is what they would receive.')}${text ? `<pre class="s-notebook-prompt">${esc(text)}</pre>` : note('No group has heard of you yet, and the story may not add any, so replies receive nothing.')}`, footer: '<button class="btn btn-primary" data-action="close-modal">Close</button>' });
+      return true;
+    }
+    if (action === 'knowledge') { openKnowledge(api); return true; }
+    if (action === 'audiences') { openAudiences(api); return true; }
+    if (action === 'audience-new') { openAudienceEditor(api); return true; }
+    if (action === 'audience-edit') { const audience = getReputationAudiences(api.state).find(item => item.id === el.dataset.id); if (audience) openAudienceEditor(api, audience); return true; }
+    if (action === 'audience-select') {
+      const audience = getReputationAudiences(api.state).find(item => item.id === el.dataset.audienceId);
+      if (audience) { contextVersion++; host.state.values['reputation.activeAudienceId'] = audience.id; finish(host, `Viewing reputation among ${audience.name}.`); }
+      return true;
+    }
+    if (action === 'audience-save') {
+      const { form, draft } = checkedDraft(api, el, 'audience'), audiences = getReputationAudiences(api.state), id = draft.target.id || unique('audience', audiences);
+      if (draft.target.id && !audiences.some(item => item.id === id)) throw new TypeError('That audience was removed.');
+      const record = { id, name: read(form, 'name'), kind: read(form, 'kind'), description: read(form, 'description') };
+      const next = normalizeReputationAudiences(draft.target.id ? audiences.map(item => item.id === id ? record : item) : [...audiences, record], { strict: true });
+      keep(host, { 'reputation.audiences': next, ...(draft.target.id ? {} : { 'reputation.activeAudienceId': id }) });
+      if (!draft.target.id) contextVersion++;
+      finish(host, draft.target.id ? 'Audience updated.' : 'Audience added. No reports have reached it yet.'); return true;
+    }
+    if (action === 'audience-remove') {
+      const audience = getReputationAudiences(api.state).find(item => item.id === el.dataset.id);
+      if (audience) openRemoval(api, 'audience-remove', { id: audience.id }, 'Remove this audience?', `Remove <strong>${esc(audience.name)}</strong>? Reports shared with other audiences stay in place. Records known only to this audience will be removed.`, 'Remove audience');
+      return true;
+    }
+    if (action === 'audience-remove-confirm') {
+      const { draft } = checkedDraft(api, el, 'audience-remove'), id = draft.target.id;
+      const audiences = getReputationAudiences(api.state).filter(item => item.id !== id);
+      const records = getReputationRecords(api.state).map(record => ({ ...record, audienceIds: record.audienceIds.filter(audienceId => audienceId !== id) })).filter(record => record.audienceIds.length);
+      const next = normalizeReputationRecords(records, audiences, { strict: true });
+      keep(host, { 'reputation.audiences': audiences, 'reputation.records': next });
+      if (host.state.values['reputation.activeAudienceId'] === id) host.state.values['reputation.activeAudienceId'] = audiences[0]?.id || '';
+      tabs.delete(id); contextVersion++; finish(host, 'Audience removed. Other public records were kept.'); return true;
+    }
+    if (action === 'subject-edit') { openSubjectEditor(api); return true; }
+    if (action === 'subject-save') {
+      const { form } = checkedDraft(api, el, 'subject'), value = read(form, 'name');
+      if (value.length > 80) throw new TypeError('Use a public name of up to 80 characters.');
+      host.state.values['reputation.subjectName'] = value || '{user}'; finish(host, value ? 'Public name updated.' : 'Your public name shows as “You”.'); return true;
+    }
+    const audience = activeAudience(api, el.dataset.audienceId); if (!audience) return true;
+    if (action === 'tab') {
+      if (TAB_OPTIONS.some(tab => tab.id === el.dataset.panel)) { tabs.set(audience.id, el.dataset.panel); api.render(); }
+    } else if (action === 'add-menu') openAddMenu(api, audience);
+    else if (action === 'record-new') openRecordEditor(api, audience, el.dataset.kind);
+    else if (action === 'record-edit' || action === 'record-detail') {
+      const record = activeRecord(api, el.dataset.id, audience.id);
+      if (record) action === 'record-edit' ? openRecordEditor(api, audience, record.kind, record) : openRecordDetails(api, audience, record);
+    } else if (action === 'record-save') {
+      const { form, draft } = checkedDraft(api, el, 'record'), records = getReputationRecords(api.state), existing = records.find(record => record.id === draft.target.id);
+      if (draft.target.id && !existing) throw new TypeError('That public record was removed.');
+      const kind = draft.target.kind, nothing = existing ? 'Nothing was changed.' : 'Nothing was added.';
+      // A separate copy for this audience keeps the same event, so a different
+      // reaction never counts the event twice.
+      const split = !!existing && read(form, 'scope') === 'only' && existing.audienceIds.length > 1 && existing.audienceIds.includes(audience.id);
+      const id = existing && !split ? existing.id : unique('report', records);
+      const chosenEvent = read(form, 'eventId');
+      if (chosenEvent && !records.some(item => item.eventId === chosenEvent && item.id !== existing?.id)) throw new TypeError(`${nothing} That linked event no longer exists. Open the editor again.`);
+      // "Its own event" keeps a record's eventId unless it is leaving a shared
+      // group, so a reviewed report can never be recorded a second time.
+      const linkedOthers = existing ? records.filter(item => item.id !== existing.id && item.eventId === existing.eventId) : [];
+      let eventId = chosenEvent;
+      if (split) eventId = existing.eventId;
+      else if (!eventId && existing && !linkedOthers.length) eventId = existing.eventId;
+      else if (!eventId) eventId = records.some(item => item.eventId === id && item.id !== id) ? freshEventId(records) : id;
+      const audienceIds = split ? [audience.id] : [...form.querySelectorAll('[name="audienceIds"]:checked')].map(control => control.value);
+      const sourceKind = read(form, 'sourceKind'), channel = read(form, 'channel');
+      if (!sourceKind) throw new TypeError(`${nothing} A private or unwitnessed action is not public knowledge. Choose who or what established this account.`);
+      if (!channel) throw new TypeError(`${nothing} Even a witnessed event needs a reporting path. Choose how it reached these audiences.`);
+      const record = {
+        id, eventId, kind,
+        title: read(form, 'title'), summary: read(form, 'summary'), storyDate: read(form, 'storyDate'), audienceIds,
+        reported: true, attribution: read(form, 'attribution'), certainty: read(form, 'certainty'),
+        impact: kind === 'deed' ? read(form, 'impact') : existing?.impact || 'neutral',
+        significance: read(form, 'significance') || existing?.significance || 'minor',
+        source: { kind: sourceKind, name: read(form, 'sourceName'), detail: read(form, 'sourceDetail'), channel },
+        // Where it came from and what changed since stay with it.
+        ...(existing ? { ...(existing.by ? { by: existing.by } : {}), ...(existing.at ? { at: existing.at } : {}), log: logged(existing, split ? `Separate copy for ${audience.name}` : 'Edited by you') } : {}),
+      };
+      if (kind === 'bounty') {
+        const rawAmount = read(form, 'amount'), amount = Number(rawAmount);
+        if (!rawAmount || !Number.isFinite(amount)) throw new TypeError(`${nothing} Enter a valid bounty amount.`);
+        record.bounty = { amount, currency: read(form, 'currency'), issuer: read(form, 'issuer'), jurisdiction: read(form, 'jurisdiction'), terms: read(form, 'terms'), status: read(form, 'bountyStatus') };
+      }
+      if (kind === 'profile') record.profile = { type: read(form, 'profileType'), name: read(form, 'profileName'), relation: read(form, 'relation') };
+      const candidate = split
+        ? [...records.map(item => item.id === existing.id ? { ...item, audienceIds: item.audienceIds.filter(audienceId => audienceId !== audience.id) } : item), record]
+        : existing ? records.map(item => item.id === id ? record : item) : [...records, record];
+      const next = normalizeReputationRecords(candidate, getReputationAudiences(api.state), { strict: true });
+      keep(host, { 'reputation.records': next });
+      finish(host, split ? `Saved a separate copy for ${audience.name}. The other audiences keep the original.` : record.audienceIds.includes(audience.id) ? 'Public record saved.' : 'Public record saved for the selected recipient audiences.');
+    } else if (action === 'record-correct') {
+      const record = activeRecord(api, el.dataset.id, audience.id);
+      if (record?.kind === 'deed') openCorrection(api, audience, record);
+    } else if (action === 'record-correct-confirm') {
+      const { form, draft } = checkedDraft(api, el, 'correct'), records = getReputationRecords(api.state), existing = records.find(item => item.id === draft.target.id);
+      if (!existing || existing.kind !== 'deed') throw new TypeError('That deed was changed or removed. Open it again.');
+      const certainty = read(form, 'certainty'), note = read(form, 'note');
+      if (!['disputed', 'debunked'].includes(certainty)) throw new TypeError('Choose whether the deed is disputed or debunked.');
+      const label = certainty === 'debunked' ? 'Debunked' : 'Disputed';
+      // The note always fits: the older summary is shortened if needed.
+      const addition = `${label}: ${note}`, room = 1600 - addition.length - 2;
+      const base = existing.summary.length > room ? `${existing.summary.slice(0, Math.max(0, room - 1)).trimEnd()}…` : existing.summary;
+      const summary = note ? `${base}${base ? '\n\n' : ''}${addition}` : existing.summary;
+      const corrected = { ...existing, kind: 'news', certainty, summary, log: logged(existing, label, note) };
+      keep(host, { 'reputation.records': normalizeReputationRecords(records.map(item => item.id === existing.id ? corrected : item), getReputationAudiences(api.state), { strict: true }) });
+      tabs.set(audience.id, 'reports');
+      finish(host, `${label}. It now sits under Rumors & news and no longer adds Fame or Infamy.`);
+    } else if (action === 'record-remove') {
+      const record = activeRecord(api, el.dataset.id, audience.id);
+      if (record) openRemoval(api, 'record-remove', { id: record.id }, 'Remove this public record?', `Remove <strong>${esc(record.title)}</strong> from its recipient audiences? Reputation indices will be recalculated from the remaining records.`, 'Remove record');
+    } else if (action === 'record-remove-confirm') {
+      const { draft } = checkedDraft(api, el, 'record-remove'), records = getReputationRecords(api.state).filter(record => record.id !== draft.target.id);
+      keep(host, { 'reputation.records': normalizeReputationRecords(records, getReputationAudiences(api.state), { strict: true }) });
+      finish(host, 'Public record removed. Reputation updated.');
+    } else return false;
+  } catch (error) { host.toast(error.message || 'This public update could not be saved.'); }
+  return true;
+}
+// A separate copy keeps its event and its single audience, so those controls lock.
+export function handleReputationChange(event) {
+  const el = event.target;
+  if (!el?.matches?.('select[name="scope"]')) return false;
+  const form = el.closest('[data-reputation-form="record"]');
+  if (!form) return false;
+  const only = el.value === 'only';
+  form.querySelectorAll('[name="audienceIds"], [name="eventId"]').forEach(control => { control.disabled = only; });
+  const hint = form.querySelector('.rp-scope-hint');
+  if (hint) hint.hidden = !only;
+  return true;
+}
+export function handleReputationKeydown(event, api) {
+  const menu = event.key === 'Escape' ? event.target.closest?.('.rp-audience-menu[open]') : null;
+  if (menu) { event.preventDefault(); menu.open = false; menu.querySelector('summary')?.focus(); return true; }
+  const target = event.target.closest?.('[data-action="reputation:tab"][role="tab"]');
+  if (!target || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return false;
+  const audience = getActiveReputationAudience(withStory(api.state));
+  if (!audience || target.dataset.audienceId !== audience.id) return false;
+  event.preventDefault();
+  const current = Math.max(0, TAB_OPTIONS.findIndex(tab => tab.id === target.dataset.panel));
+  const index = event.key === 'Home' ? 0 : event.key === 'End' ? TAB_OPTIONS.length - 1 : (current + (event.key === 'ArrowRight' ? 1 : -1) + TAB_OPTIONS.length) % TAB_OPTIONS.length;
+  tabs.set(audience.id, TAB_OPTIONS[index].id); api.render();
+  globalThis.document?.querySelector?.(`[data-action="reputation:tab"][data-audience-id="${audience.id}"][data-panel="${TAB_OPTIONS[index].id}"]`)?.focus({ preventScroll: true });
+  return true;
+}

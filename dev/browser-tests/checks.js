@@ -1,0 +1,460 @@
+// Run only inside the ephemeral, same-origin fixture served by serve.mjs.
+const frame = document.querySelector('#workspace');
+const variant = document.body.dataset.variant;
+const baseline = variant === 'baseline';
+const checks = [];
+const errors = [];
+const storageKey = 'radiance-within:workspace:v' + (baseline ? '2' : '3');
+const routeGroups = {
+  preset: baseline ? ['preset','style','addons','lorebooks'] : ['preset','addons','writing','devmode'],
+  extension: baseline ? ['preview','blocks','world','quests','body','family','layout','reputation','rivals','relationships','notebook'] : ['blocks','world','inventory','bonds','abilities','quests','body','family','layout','reputation','rivals','relationships','notebook'],
+  settings: ['settings']
+};
+// The Response preview was removed; the Blocks page shows the reply panels' layout.
+const panelsPage = baseline ? 'preview' : 'blocks';
+const pause = ms => new Promise(done => setTimeout(done, ms));
+const ready = async predicate => {
+  const start = Date.now();
+  while (!predicate()) {
+    if (Date.now() - start > 5000) throw new Error('Timed out waiting for rendered UI.');
+    await pause(25);
+  }
+};
+const page = () => frame.contentDocument;
+const win = () => frame.contentWindow;
+const all = selector => [...page().querySelectorAll(selector)];
+function one(selector) {
+  const element = page().querySelector(selector);
+  if (!element) throw new Error('Missing ' + selector);
+  return element;
+}
+function expect(value, message) { if (!value) throw new Error(message); }
+async function click(selector) {
+  const el = one(selector);
+  expect(!el.disabled && el.getBoundingClientRect().width > 0, 'Control unavailable: ' + selector);
+  if (typeof el.click === 'function') el.click();
+  else el.dispatchEvent(new (win().MouseEvent)('click', { bubbles: true }));
+  await pause(15);
+}
+const act = action => click('[data-action="' + action + '"]');
+async function check(name, operation) {
+  try {
+    const evidence = await operation();
+    checks.push({name, pass:true, ...(evidence === undefined ? {} : {evidence})});
+  } catch (error) {
+    checks.push({name, pass:false, error:String(error.message || error)});
+  }
+  document.querySelector('#status').textContent = checks.length + ' checks recorded. ' + name;
+}
+async function openDrawer() {
+  if (win().innerWidth <= 960 && !page().querySelector('.navigation-shell.open')) await act('mobile-nav');
+}
+async function nav(group, route) {
+  await openDrawer();
+  if (!page().querySelector('.nav-link[data-nav="' + route + '"]')) {
+    await click('[data-category="' + group + '"]');
+    await openDrawer();
+  }
+  await click('.nav-link[data-nav="' + route + '"]');
+}
+function setValue(selector, value) {
+  const el = one(selector);
+  el.value = value;
+  el.dispatchEvent(new (win().Event)('input', {bubbles:true}));
+  el.dispatchEvent(new (win().Event)('change', {bubbles:true}));
+}
+async function resize(width, height) {
+  frame.style.width = width + 'px';
+  frame.style.height = height + 'px';
+  await ready(() => win().innerWidth === width);
+  await pause(80);
+}
+async function artwork() {
+  const mascot = one('.sidebar-cat img');
+  await mascot.decode();
+  const hero = one('.preset-hero-art');
+  const background = win().getComputedStyle(hero).backgroundImage;
+  expect(background.includes('radiance-background-clean.png'), 'Hero is missing approved image.');
+  const asset = new (win().Image)();
+  asset.src = new URL('assets/radiance-background-clean.png', win().location.href);
+  await asset.decode();
+  const heroBox = hero.getBoundingClientRect(), titleBox = one('.preset-hero-heading').getBoundingClientRect();
+  expect(heroBox.width > 0 && heroBox.height > 0 && heroBox.bottom <= titleBox.top + 2, 'Hero overlaps copy.');
+  expect(mascot.src.endsWith('radiance-sidebar-cat-doodle.png') && mascot.naturalWidth > 0, 'Wrong or unreadable mascot.');
+  return {background:[asset.naturalWidth, asset.naturalHeight], mascot:[mascot.naturalWidth, mascot.naturalHeight], artBottom:heroBox.bottom, copyTop:titleBox.top};
+}
+async function routes(width) {
+  await resize(width, width === 390 ? 844 : 900);
+  for (const [group, routes] of Object.entries(routeGroups)) {
+    await check(width + 'px ' + group + ' sidebar order', async () => {
+      await openDrawer();
+      await click('[data-category="' + group + '"]');
+      const ids = all('.nav-link').map(el=>el.dataset.nav);
+      expect(JSON.stringify(ids) === JSON.stringify(routes), 'Rendered: ' + ids.join(', '));
+      return ids;
+    });
+    for (const route of routes) {
+      await check(width + 'px route ' + route, async () => {
+        await nav(group, route);
+        expect(page().body.dataset.view === route, 'Landed on ' + page().body.dataset.view);
+        const selected = one('.nav-link[aria-current="page"]');
+        expect(selected.dataset.nav === route && one('h1').textContent.trim(), 'Missing selected link or heading.');
+        expect(page().activeElement === one('#page-content'), 'Route did not focus main content.');
+        const overflow = page().documentElement.scrollWidth - page().documentElement.clientWidth;
+        expect(overflow <= 2, 'Page overflows horizontally by ' + overflow + 'px.');
+        return one('h1').textContent.trim();
+      });
+    }
+  }
+}
+async function captureExport() {
+  // The application constructs its real Blob. Suppress the final OS download click.
+  const proto = win().HTMLAnchorElement.prototype;
+  const original = proto.click;
+  let payload;
+  proto.click = function() {
+    if (this.download && this.href.startsWith('blob:')) payload = fetch(this.href).then(r=>r.json());
+    else original.call(this);
+  };
+  try {
+    const button = page().querySelector('dialog[open] [data-action="export"]') || one('[data-action="export"]');
+    button.click();
+    await ready(()=>payload);
+    return await payload;
+  } finally { proto.click = original; }
+}
+async function pickSettings(file) {
+  // The real change handler receives a browser File via DataTransfer. No OS chooser is involved.
+  const proto = win().HTMLInputElement.prototype, original = proto.click;
+  let dispatched = false;
+  proto.click = function() {
+    if (this.type !== 'file') return original.call(this);
+    const transfer = new (win().DataTransfer)();
+    transfer.items.add(file);
+    this.files = transfer.files;
+    dispatched = true;
+    this.dispatchEvent(new (win().Event)('change', {bubbles:true}));
+  };
+  try { await act('import'); expect(dispatched, 'Picker did not receive fixture.'); }
+  finally { proto.click = original; }
+}
+async function importPayload(payload) {
+  const initial = new Set(all('#toasts .toast'));
+  const file = new (win().File)([JSON.stringify(payload)], 'workspace.json', {type:'application/json'});
+  await pickSettings(file);
+  await ready(()=>all('#toasts .toast').some(el=>!initial.has(el) && /imported/i.test(el.textContent)));
+}
+async function run() {
+  // Refuse to overwrite any prior workspace. Restart the server for a new origin on each run.
+  if (localStorage.length) throw new Error('This local origin already has data. Restart the fixture server.');
+  frame.src = 'ui/index.html';
+  await ready(() => page()?.querySelector('.nav-link'));
+  win().addEventListener('error', event=>errors.push(event.message));
+  win().addEventListener('unhandledrejection', event=>errors.push(String(event.reason)));
+  await check('Three category buttons and exact tagline', () => {
+    expect(all('[data-category]').length === 3, 'Wrong category count.');
+    expect(one('.brand-sub').textContent.trim() === 'You Make my Day Brighter', 'Tagline mismatch.');
+  });
+  await check('Desktop approved artwork decodes and clears heading', artwork);
+  await routes(1440);
+  await check('Settings attribution and local download targets', async () => {
+    const about = one('.settings-about');
+    expect(about.textContent.includes('KazumaONIISAN') && about.textContent.includes('Arif-salah'), 'Missing credit.');
+    const downloads = [...about.querySelectorAll('a[download]')];
+    for (const a of downloads) {
+      const response = await fetch(a.href);
+      expect(response.ok, 'Missing ' + a.getAttribute('href') + ' (HTTP ' + response.status + ')');
+    }
+    return downloads.map(a=>a.getAttribute('href'));
+  });
+  await check('Search lists current routes and keyboard selects Writing Check', async () => {
+    await act('search');
+    const expected = Object.values(routeGroups).flat();
+    const ids = all('.search-result').map(el=>el.dataset.page);
+    expect(ids.length === expected.length && expected.every(id=>ids.includes(id)), 'Search results: ' + ids.join(', '));
+    expect(page().activeElement.id === 'setting-search', 'Search input did not receive focus.');
+    setValue('#setting-search', baseline ? 'Lorebook Context' : 'Writing Check');
+    one('#setting-search').dispatchEvent(new (win().KeyboardEvent)('keydown',{key:'Enter', bubbles:true}));
+    expect(!one('dialog').open && page().body.dataset.view === (baseline ? 'lorebooks' : 'writing'), 'Keyboard route failed.');
+  });
+  await check('Preset route exposes requested pages and controls', async () => {
+    await nav('preset','preset');
+    const tabs = all('[data-subtab="preset"]').map(el=>el.dataset.value);
+    if (baseline) expect(JSON.stringify(tabs) === '["preset","thinking"]', 'Unexpected baseline tabs: ' + tabs);
+    else {
+      expect(!tabs.includes('thinking'), 'Thinking tab still available.');
+      expect(!all('#page-content [data-setting],#page-content [data-choice],#page-content [data-toggle],#page-content textarea,#page-content select,#page-content input').length, 'Preset contains an editable preference.');
+      expect(!all('#page-content [data-action]').some(el=>/^(?:style|engine|thinking)(?::|$)/.test(el.dataset.action)), 'Preset editor action is available.');
+      const preset = one('#page-content a[download][href*="Holo"]');
+      const response = await fetch(preset.href);
+      expect(response.ok && (await response.json()).prompts?.length, 'Missing downloadable preset prompts.');
+    }
+    return {title:one('h1').textContent.trim(), subtabs:tabs};
+  });
+  if (!baseline) await check('Dev mode lists the built-in version and reads it in send order', async () => {
+    await nav('preset','devmode');
+    await ready(() => page().querySelector('.dm-version') || page().querySelector('.callout.warning'));
+    expect(!page().querySelector('.dm-page .callout.warning'), 'Dev mode reported: ' + page().querySelector('.dm-page .callout.warning')?.textContent);
+    expect(all('.dm-version').length === 2 && /Holo Alpha 1/.test(one('.dm-inuse-label').textContent), 'Built-in version missing: ' + one('.dm-inuse-label')?.textContent);
+    expect(/12 sections/.test(one('.dm-inuse-meta').textContent), 'Unexpected section count: ' + one('.dm-inuse-meta').textContent);
+    await click('[data-action="dev:view"][data-view="reader"]');
+    await ready(() => page().querySelector('.dm-document'));
+    const labels = all('.dm-document .dm-section strong').map(el => el.textContent);
+    expect(JSON.stringify(labels) === JSON.stringify(['Core Engine 1','Core Engine 3','Core Engine 4','Core Engine 5','Core Engine 6','Writing Style','Roleplay Planning','Dialogue Colors','Formatting Rules','Release Prose Rules','Final Checks','Player Agency']), 'Reader order: ' + labels);
+    await click('[data-action="dev:toggle-section"][data-key="p1"]');
+    expect(one('#dm-text-p1').textContent.includes('Critical Rules'), 'Section text missing.');
+    await click('[data-action="dev:view"][data-view="versions"]');
+    return {sections: labels.length};
+  });
+  if (!baseline) await check('Writing Check lists habits with their preset rule, ignores one, and its switches work', async () => {
+    await nav('preset','writing');
+    await ready(() => page().querySelector('.wk-finding'));
+    const titles = all('.wk-finding h3').map(el => el.textContent);
+    expect(titles.includes('Stock closing handoff') && titles.includes('The same action tell again'), 'Findings: ' + titles);
+    expect(all('.wk-finding footer span').some(el => /Preset rule: Conversation Completion & Ownership/.test(el.textContent)), 'Preset rule missing.');
+    expect(all('.wk-finding .badge').some(el => el.textContent === 'In the reminder'), 'Reminder badge missing.');
+    await click('.wk-note summary');
+    expect(/Writing check for this roleplay reply/.test(one('.wk-note pre').textContent), 'Reminder text missing.');
+    const count = titles.length;
+    await click('[data-writing-finding="tell:raises an eyebrow"] [data-action="writing:ignore"]');
+    expect(all('.wk-finding').length === count - 1 && all('.wk-ignored li').length === 1, 'Ignore did not remove the finding.');
+    await click('.wk-ignored [data-action="writing:unignore"]');
+    expect(all('.wk-finding').length === count && !page().querySelector('.wk-ignored'), 'Check again did not restore it.');
+    await click('[data-toggle="writing.note"]');
+    expect(!all('.wk-finding .badge').some(el => el.textContent === 'In the reminder') && !page().querySelector('.wk-note'), 'Reminder still shown while off.');
+    await click('[data-toggle="writing.note"]');
+    await click('[data-choice="writing.window"][data-value="20"]');
+    expect(one('[data-choice="writing.window"][data-value="20"]').getAttribute('aria-pressed') === 'true', 'Window choice not kept.');
+    await click('[data-choice="writing.window"][data-value="10"]');
+    await click('[data-toggle="writing.enabled"]');
+    expect(!page().querySelector('.wk-finding') && /The writing check is off/.test(one('#page-content').innerText), 'Findings shown while off.');
+    await click('[data-toggle="writing.enabled"]');
+    const overflow = page().documentElement.scrollWidth - page().documentElement.clientWidth;
+    expect(overflow <= 2, 'Page overflows horizontally by ' + overflow + 'px.');
+    return {findings: count};
+  });
+  await check('Reply panels page renders without editing story records', async () => {
+    const before = await captureFromSettings();
+    await nav('extension',panelsPage);
+    await nav('settings','settings');
+    const after = await captureExport();
+    expect(JSON.stringify(before.state.values) === JSON.stringify(after.state.values), 'Opening preview changed settings or records.');
+  });
+  await check('Body keyboard selection, opt-out and preserved resources', async () => {
+    await nav('extension','body');
+    await click('[data-action="body:layer"][data-layer="organs"]');
+    const target = one('[data-action="body:select"][data-id="heart"]');
+    target.focus();
+    target.dispatchEvent(new (win().KeyboardEvent)('keydown',{key:'Enter',bubbles:true}));
+    expect(one('[data-action="body:select"][data-id="heart"]').getAttribute('aria-pressed') === 'true', 'Heart keyboard selection failed.');
+    const before = all('.bs-resource').map(el=>el.getAttribute('aria-label'));
+    await click('[data-toggle="bodyState.enabled"]');
+    expect(!all('.bs-resource').length, 'Body HUD remained after opt-out.');
+    await click('[data-toggle="bodyState.enabled"]');
+    expect(JSON.stringify(all('.bs-resource').map(el=>el.getAttribute('aria-label'))) === JSON.stringify(before), 'Resource changed on opt-out.');
+    return before;
+  });
+  await check('Family SVG node selection and room inspection', async () => {
+    await nav('extension','family');
+    const family = all('svg [data-action="family:select"]');
+    expect(family.length > 1, 'Missing family nodes.');
+    const member = family.find(el=>el.getAttribute('aria-pressed') !== 'true');
+    member.dispatchEvent(new (win().KeyboardEvent)('keydown',{key:'Enter',bubbles:true}));
+    expect(one('svg [data-action="family:select"][aria-pressed="true"]').dataset.id === member.dataset.id, 'Family keyboard selection failed.');
+    await nav('extension','layout');
+    const room = one('.bd-room-control:not(.is-current)');
+    const current = one('.bd-room-control.is-current').dataset.id;
+    room.dispatchEvent(new (win().KeyboardEvent)('keydown',{key:'Enter',bubbles:true}));
+    expect(one('.bd-room-control.is-current').dataset.id === current && one('.bd-room-control.is-selected').dataset.id === room.dataset.id, 'Inspection changed location or failed to select room.');
+    return {familyNodes:family.length, rooms:all('.bd-room-control').length};
+  });
+  await check('Modal cancellation keeps settings and restores focus', async () => {
+    await nav('settings','settings');
+    const opener = one('[data-action="reset"]');
+    opener.focus();
+    await act('reset');
+    expect(one('dialog').open && one('dialog').contains(page().activeElement), 'Focus escaped open dialog.');
+    await click('dialog footer [data-action="close-modal"]');
+    expect(!one('dialog').open && page().activeElement === opener, 'Focus failed to return to reset button.');
+  });
+  await check('Workspace JSON export and import migrate removed settings', async () => {
+    await nav('settings','settings');
+    const payload = await captureExport();
+    expect(payload.state?.values && payload.format, 'Malformed export.');
+    Object.assign(payload.state.values, {'addons.color':true, modelSetup:true, storySettings:{tone:'old'}});
+    if (!baseline) Object.assign(payload.state.values,{activeStyleId:'old-style',thinkEffort:'450',customModeText:'old-engine'});
+    payload.state.activeTab = 'style';
+    await importPayload(payload);
+    const restored = await captureExport();
+    expect(restored.state.values['addons.color'] === true, 'Retained display preference was lost.');
+    for (const key of baseline ? ['modelSetup','storySettings'] : ['modelSetup','storySettings','activeStyleId','thinkEffort','customModeText']) {
+      expect(!(key in restored.state.values), 'Retired key persisted: ' + key);
+    }
+  });
+  await check('Undisclosed Notebook record cannot affect the reply panels page or sidebar count', async () => {
+    const payload = await captureFromSettings();
+    await nav('extension',panelsPage);
+    const navBefore = one('.nav-link[data-nav="notebook"]').outerHTML;
+    const previewBefore = one('#page-content').innerText;
+    await nav('settings','settings');
+    const source = payload.state.values['demo.notebook'].find(row=>!row.past);
+    expect(source, 'Missing sample hidden Notebook record.');
+    payload.state.values['demo.notebook'].push({...source, id:'T90', truth:'Hidden fixture message 731', clues:[]});
+    await importPayload(payload);
+    await nav('extension',panelsPage);
+    expect(!page().body.innerHTML.includes('Hidden fixture message 731'), 'Private text appeared in preview DOM.');
+    expect(one('.nav-link[data-nav="notebook"]').outerHTML === navBefore, 'Private record changed sidebar badge or attributes.');
+    const scrub = text => text.replace(/Saving changes…|Saved in this browser/g,'');
+    expect(scrub(one('#page-content').innerText) === scrub(previewBefore), 'Private record changed visible response preview.');
+  });
+  await check('Bad settings file preserves current workspace', async () => {
+    await nav('settings','settings');
+    const before = await captureExport();
+    const file = new (win().File)(['{bad'], 'broken.json', {type:'application/json'});
+    await pickSettings(file);
+    await pause(50);
+    const after = await captureExport();
+    expect(JSON.stringify(before.state.values) === JSON.stringify(after.state.values), 'Bad import replaced state.');
+  });
+  await check('Pending settings import cannot overwrite later reset', async () => {
+    await nav('settings','settings');
+    const payload = await captureExport();
+    payload.state.values['addons.color'] = true;
+    const text = JSON.stringify(payload);
+    const file = new (win().File)([text], 'delayed.json', {type:'application/json'});
+    let release;
+    const proto = win().File.prototype;
+    const descriptor = Object.getOwnPropertyDescriptor(proto,'text');
+    Object.defineProperty(proto, 'text', {configurable:true, value() {
+      if (this.name === 'delayed.json') return new Promise(done=>{release=()=>done(text);});
+      return win().Blob.prototype.text.call(this);
+    }});
+    try {
+      await pickSettings(file);
+      await ready(()=>release);
+      await act('reset');
+      await act('confirm-reset');
+      release();
+      await pause(100);
+      const recovered = await captureFromSettings();
+      expect(recovered.state.values['addons.color'] === false, 'Late read restored color preference after reset.');
+    } finally {
+      release?.();
+      if (descriptor) Object.defineProperty(proto,'text',descriptor); else delete proto.text;
+    }
+  });
+  await check('Save failure keeps draft exportable and leaves Save & Close open', async () => {
+    await nav('settings','settings');
+    await act('save');
+    const originalState = await captureExport();
+    const target = !originalState.state.values['addons.color'];
+    // Apply quota failure only to the isolated frame's local test data.
+    const proto = win().Storage.prototype, original = proto.setItem;
+    proto.setItem = function() { throw new DOMException('Fixture quota reached','QuotaExceededError'); };
+    try {
+      await nav('preset','addons');
+      await click('[data-toggle="addons.color"]');
+      await nav('settings','settings');
+      await act('toolbar-more');
+      await act('save-close');
+      expect(page().body.dataset.view === 'settings' && one('dialog').open, 'Save & Close discarded unsaved editor.');
+      const retained = await captureExport();
+      expect(retained.state.values['addons.color'] === target, 'Draft unavailable for export.');
+      expect(retained.state.lastSaved === originalState.state.lastSaved, 'Failed write advanced lastSaved timestamp.');
+    } finally {
+      proto.setItem = original;
+      if (one('dialog').open) await act('close-modal');
+    }
+  });
+  await check('Saved preference survives full browser frame reload', async () => {
+    await nav('preset','addons');
+    const target = one('[data-toggle="addons.color"]').getAttribute('aria-checked') !== 'true';
+    await click('[data-toggle="addons.color"]');
+    await act('save');
+    expect(JSON.parse(localStorage.getItem(storageKey))?.values['addons.color'] === target, 'Wrong persistence key or value.');
+    const oldDoc = page();
+    win().location.reload();
+    await ready(()=>page() !== oldDoc && page()?.querySelector('.nav-link'));
+    const recovered = await captureFromSettings();
+    expect(recovered.state.values['addons.color'] === target, 'Saved choice did not survive reload.');
+  });
+  await routes(390);
+  await check('Narrow approved artwork stacks above heading', async () => {
+    await nav('preset','preset');
+    return artwork();
+  });
+  await check('Mobile drawer traps focus and Escape restores menu button', async () => {
+    await openDrawer();
+    expect(one('.main-shell').inert, 'Main workspace is interactive with drawer open.');
+    const buttons = all('.navigation-shell button:not([disabled]),.navigation-shell a[href]');
+    buttons.at(-1).focus();
+    buttons.at(-1).dispatchEvent(new (win().KeyboardEvent)('keydown',{key:'Tab',bubbles:true,cancelable:true}));
+    expect(page().activeElement === buttons[0], 'Focus did not wrap.');
+    buttons[0].dispatchEvent(new (win().KeyboardEvent)('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+    expect(!one('.main-shell').inert && page().activeElement.dataset.action === 'mobile-nav', 'Escape did not restore menu focus.');
+  });
+  if (!baseline) await check('Empty host-bridge fixture has no standalone sample story records', async () => {
+    await resize(1440,900);
+    window.radianceWorkspaceFor = source => source === win() ? {load:()=>null,save:()=>{},presetName:'Fixture'} : null;
+    const oldDoc = page();
+    frame.src = 'ui/index.html?host=1';
+    await ready(()=>page() !== oldDoc && page()?.querySelector('.nav-link'));
+    const fresh = await captureFromSettings();
+    const fields = ['demo.notebook','questState.records','reputation.records','buildingLayout.locations','familyTree.bots','bodyState.armor','bodyState.trackers'];
+    for (const field of fields) expect(fresh.state.values[field]?.length === 0, 'Standalone sample entered new host workspace: ' + field);
+    await nav('extension',panelsPage);
+    expect(!one('#page-content').innerText.includes('The archive keeper has been moving'), 'Standalone Notebook text entered host preview.');
+    return fields;
+  });
+  if (!baseline) await check('Quick access opens the workspace on the page it names, and ignores an unknown one', async () => {
+    window.radianceWorkspaceFor = source => source === win() ? {load:()=>null,save:()=>{},presetName:'Fixture'} : null;
+    let oldDoc = page();
+    frame.src = 'ui/index.html?host=1&page=rivals';
+    await ready(()=>page() !== oldDoc && page()?.querySelector('.nav-link'));
+    const opened = one('.channel-name')?.textContent;
+    expect(opened === 'Rivals', 'Opened on ' + opened + ' instead of Rivals.');
+    oldDoc = page();
+    frame.src = 'ui/index.html?host=1&page=nowhere';
+    await ready(()=>page() !== oldDoc && page()?.querySelector('.nav-link'));
+    const fallback = one('.channel-name')?.textContent;
+    expect(fallback && fallback !== 'nowhere', 'Unknown page was opened.');
+    return [opened, fallback];
+  });
+  if (!baseline) await check('Hidden blocks of a reply stay unread while it streams in and when it was cut off', async () => {
+    const { attachReplyVeil } = await import('./ui/reply-veil.js');
+    const area = document.createElement('div'), messages = [];
+    document.body.append(area);
+    let hook;
+    const stop = attachReplyVeil({ getContext: () => ({ chat: messages }), purifier: { addHook: (name, fn) => { hook = fn; } }, chatArea: area });
+    const show = async (mes, html, user = false) => {
+      messages[0] = { mes };
+      area.innerHTML = '<div class="mes" mesid="0" is_user="' + user + '"><div class="mes_text"></div></div>';
+      area.querySelector('.mes_text').innerHTML = html;
+      await null;
+      return area.querySelector('.mes_text').innerHTML;
+    };
+    const block = '\n<Notebook_Update>\nTruth+: T1 she did it\n</Notebook_Update>\n<World_Update>\nLoc: the h';
+    const shown = '<p><q>Hello.</q></p>\n<p>&lt;!--<br>\nTruth+: T1 she did it<br>\nLoc: the h</p><p>more</p>';
+    expect((await show('"Hello."\n\n<!--' + block, shown)).trim() === '<p><q>Hello.</q></p>', 'An open block was shown: ' + area.innerHTML);
+    // Faded in word by word, the mark is spread over several elements.
+    expect((await show('Hi. <!--' + block, '<p><span>Hi.</span><span>&lt;</span><span>!</span><span>-</span><span>-</span><span>Truth</span></p>')) === '<p><span>Hi.</span></p>', 'A faded-in block was shown: ' + area.innerHTML);
+    // Story after an open comment, a code sample and the player's own words stay.
+    for (const [mes, html, user] of [['<!--' + block + '\n</World_Update>\nShe smiles.', '<p>&lt;!--She smiles.</p>'], ['`<!--`', '<p><code>&lt;!--</code></p>'], ['<!-- <A>', '<p>&lt;!-- x</p>', true], ['Done.<!--x-->', '<p>Done.</p>']])
+      expect((await show(mes, html, user)) === html, 'Shown text was changed: ' + area.innerHTML);
+    // Outside a comment, only the update blocks lose their lines.
+    const node = (tag, text) => { const item = document.createElement(tag); item.textContent = text; hook(item, { tagName: tag }, { MESSAGE_SANITIZE: true }); return item.textContent; };
+    expect(node('notebook_update', 'Truth+: T1 x') === '' && node('em', 'word') === 'word' && node('world_update', '[["a"]]') !== '', 'The wrong element was emptied.');
+    stop();
+    expect((await show('<!--' + block, shown)) === shown && node('notebook_update', 'x') === 'x', 'It still ran after it was switched off.');
+    area.remove();
+  });
+  await check('Browser did not throw an uncaught app error', () => expect(!errors.length, errors.join('; ')));
+}
+async function captureFromSettings() { await nav('settings','settings'); return captureExport(); }
+try { await run(); } catch (error) { checks.push({name:'Harness completion',pass:false,error:String(error.message || error)}); }
+const report = {variant, completedAt:new Date().toISOString(), browser:navigator.userAgent, widths:[1440,390], checks};
+const count = checks.filter(result=>result.pass).length;
+document.querySelector('#status').textContent = count + ' of ' + checks.length + ' checks passed (' + variant + ').';
+document.querySelector('#output').textContent = checks.filter(result=>!result.pass).map(result=>result.name + ' — ' + result.error).join('\n');
+const saved = await fetch('result',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(report)});
+if (!saved.ok) document.querySelector('#status').textContent += ' Report write failed.';

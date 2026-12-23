@@ -1,0 +1,56 @@
+/* Bonds page, the Bonds field editor's pace column, and the Bonds reply panel. */
+.b-people{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr));gap:14px}
+.b-person{display:flex;flex-direction:column;gap:14px;border:1px solid var(--border);border-radius:10px;background:var(--surface2);padding:16px 18px;min-width:0}
+.b-person>header{display:flex;align-items:center;gap:11px;min-width:0}
+.b-person>header>div{flex:1;min-width:0}
+.b-person h4{font-size:.9375rem;color:var(--text);overflow-wrap:anywhere;margin:0}
+.b-here{display:inline-block;margin-top:3px;font-size:.75rem;color:var(--green);border:1px solid var(--border);border-radius:20px;padding:2px 9px}
+.b-meters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr));gap:10px 16px}
+.b-meter{display:grid;gap:6px;min-width:0}
+.b-meter-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:.8125rem;color:var(--muted)}
+.b-meter-head>span{overflow-wrap:anywhere}
+.b-meter-head strong{font-size:.9375rem;color:var(--text);font-variant-numeric:tabular-nums;white-space:nowrap}
+.b-meter-head small{font-size:.75rem;color:var(--subtle);font-weight:500}
+.b-track{height:6px;border-radius:6px;background:var(--surface3);overflow:hidden}
+.b-track>span{display:block;height:100%;border-radius:6px;background:linear-gradient(90deg,var(--accent-soft),var(--accent))}
+.b-recent>span{display:block;font-size:.75rem;text-transform:uppercase;letter-spacing:.05em;color:var(--subtle);margin-bottom:8px}
+.b-recent ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.b-change{display:grid;grid-template-columns:62px minmax(0,1fr);gap:10px;margin:0;font-size:.8125rem;line-height:1.55;border-left:2px solid var(--border);padding-left:10px}
+.b-change.is-up{border-left-color:var(--green)}
+.b-change.is-down{border-left-color:var(--amber)}
+.b-change.is-info{border-left-color:var(--blue)}
+.b-at{color:var(--subtle);white-space:nowrap;font-size:.75rem;padding-top:1px}
+.b-change>div{display:grid;gap:2px;min-width:0}
+.b-change strong{color:var(--text);font-weight:600;overflow-wrap:anywhere}
+.b-change span{color:var(--muted);overflow-wrap:anywhere}
+.b-held{color:var(--amber);font-size:.75rem}
+.b-quiet{margin:0;font-size:.8125rem;color:var(--subtle)}
+.b-person>.w-actions{margin-top:auto}
+.b-paces{display:grid;gap:10px}
+.b-pace-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 18px;border:1px solid var(--border-subtle);border-radius:8px;background:var(--surface2);padding:11px 14px}
+.b-pace-row>div:first-child{display:grid;gap:3px;flex:1;min-width:min(260px,100%)}
+.b-pace-row strong{font-size:.875rem;color:var(--text)}
+.b-pace-row span{font-size:.8125rem;color:var(--muted);line-height:1.55}
+.b-pace-choice{display:inline-flex;border:1px solid var(--border);border-radius:8px;overflow:hidden;flex-shrink:0}
+.b-pace-button{min-height:34px;padding:6px 12px;font-size:.8125rem;color:var(--muted);background:transparent;border:0;border-right:1px solid var(--border);cursor:pointer}
+.b-pace-button:last-child{border-right:0}
+.b-pace-button:hover{color:var(--text);background:var(--surface3)}
+.b-pace-button.is-on{color:var(--accent-bright,var(--accent));background:var(--accent-soft);font-weight:600}
+.b-pace-button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+/* The Bonds field editor adds a Pace column. */
+.s-stat-edit-row.has-pace,.s-stat-labels.has-pace{grid-template-columns:minmax(85px,1.3fr) minmax(70px,1fr) 56px 58px minmax(74px,.9fr) 28px}
+/* Bonds reply panel. */
+.rp-bonds{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:12px}
+.rp-bond{border:1px solid #dce6ef22;border-radius:9px;background:linear-gradient(150deg,#dce9ef05,transparent),#0c1a26;min-width:0;padding:0 0 14px}
+.rp-bond>header{display:flex;flex-wrap:wrap;align-items:center;gap:9px;padding:12px;border-bottom:1px solid #dce6ef13}
+.rp-bond h3{flex:1;min-width:100px;font-size:.8125rem;color:#e2e5df;overflow-wrap:anywhere}
+.rp-bond-meters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px;padding:13px 13px 4px}
+.rp-bond-meter{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px 8px;align-items:baseline;min-width:0}
+.rp-bond-meter>span{font-size:.75rem;color:#9eb3c3;overflow-wrap:anywhere}
+.rp-bond-meter>strong{font-size:.8125rem;color:#e6ece9;font-variant-numeric:tabular-nums}
+.rp-bond-meter>.rp-meter-track{grid-column:1/-1}
+.rp-bond-last{display:grid;gap:3px;margin:10px 13px 0;padding-top:10px;border-top:1px solid #dce6ef13;font-size:.75rem;line-height:1.6;color:#aebfce}
+.rp-bond-last strong{color:#e0e7eb;font-weight:600;overflow-wrap:anywhere}
+.rp-bond-last span{overflow-wrap:anywhere}
+.rp-bond-last.is-quiet{color:#8fa6b7}
+.rp-bond-last small{color:#e7c47a;font-size:.75rem}
