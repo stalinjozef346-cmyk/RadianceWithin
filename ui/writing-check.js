@@ -42,6 +42,7 @@ export function renderWritingCheck(state) {
     toggle('writing.note', 'Quiet reminder for the next reply', 'When a habit keeps coming back, the next roleplay reply receives a short note that points to the preset’s own rule. It is never shown in the chat, and an OOC reply ignores it.', state, true) +
     `<div class="setting-row"><div class="setting-copy"><span class="setting-label">Replies checked</span><p>How far back the check reads. Most habits count only when they return across these replies.</p></div>${choice('writing.window', WRITING_WINDOWS.map(value => ({ value: String(value), label: `Last ${value}` })), state, '10')}</div></div>`);
   if (!on(state)) return `<div class="wk-page">${settings}<div class="s-note">${icon('info')}<span>The writing check is off for this chat. Nothing is read and no reminder is sent.</span></div>${scope()}</div>`;
+  if (state.host?.hasChat === false) return `<div class="wk-page">${settings}<div class="s-note">${icon('info')}<span>Open a chat to see what the check finds in its replies.</span></div></div>`;
   const found = result(state);
   const list = found.findings ?? [];
   const note = noteOn(state) ? writingNote(list) : '';

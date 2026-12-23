@@ -24,7 +24,7 @@ import { attachReplyVeil } from './ui/reply-veil.js';
 import { attachHostButtons } from './host-buttons.js';
 import { freshChatState, normalizeState } from './ui/workspace-state.js';
 import { isStoryReply, replyStamps, stamp } from './ui/reply-blocks.js';
-import { PREFERENCES_KEY, preferencesKey, preferencesOf, withPreferences } from './preferences.js';
+import { PREFERENCES_KEY, preferencesKey, preferencesOf, shareSettings, withPreferences } from './preferences.js';
 import { branchValues } from './chat-branch.js';
 import { createPublicContext } from './story-runtime-context.js';
 import { createHostVersionStore, frameStatus, installFrame } from './engine-versions.js';
@@ -32,6 +32,10 @@ import { createLiveAssembly } from './live-assembly.js';
 import { createMeguminSource, followingStore } from './megumin-source.js';
 
 const instanceKey = Symbol.for('radiance-within.host.instance.v1');
+// What the workspace asks of the open chat.
+const CHAT_READERS = ['readStoryUpdates', 'requestStoryUpdate', 'queuePublicContext', 'publicContextStatus', 'currentSpeaker', 'inspectDialogue',
+  'readNotebook', 'readWorldState', 'readBonds', 'readAbilities', 'readReputation', 'readRivals', 'readFamily', 'readRelations', 'readSeeds',
+  'readBody', 'readQuests', 'readColors', 'readBlocks', 'readWriting', 'readActiveLore'];
 const editorUrl = new URL('./ui/index.html?host=1', import.meta.url);
 
 // getContext exposes a character array index but no active persona filename.
@@ -198,18 +202,71 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
     if (parentValues && key === currentScope() && Array.isArray(chat) && chat.length && storage.getItem(key) === null) try { storage.setItem(key, text); } catch { /* Read again next time. */ }
     return text;
   };
+  // Without a chat the workspace opens on the settings new chats start from. Its key is never
+  // stored: a save there keeps the carried settings only, and its text lasts while it is open.
+  let homeText = null;
+  const isHome = key => scopeParts(key)?.[1] === 'home';
+  // One set of settings for every bot and chat, chosen on the Settings page and kept with the
+  // extension's SillyTavern settings.
+  const sharing = () => getContext()?.extensionSettings?.radianceWithin?.sharedSettings === true;
+  let sharedTexts = new Map();
+  function sharedText(key, text) {
+    if (typeof text !== 'string' || !sharing() || !scopeParts(key)) return text;
+    const prefs = ownPreferences(key), known = sharedTexts.get(key);
+    if (prefs === null) return text;
+    if (known?.from === text && known.prefs === prefs) return known.text;
+    let result = shareSettings(text, prefs);
+    if (result !== text) try { normalizeState(JSON.parse(result), {strict: true, nativeMode: true}); } catch { result = text; }
+    if (sharedTexts.size > 20) sharedTexts.clear();
+    sharedTexts.set(key, {from: text, prefs, text: result});
+    return result;
+  }
   const settled = {
     getItem: key => {
+      if (isHome(key)) return homeText ??= freshState(key, true);
       const stored = storage.getItem(key);
-      return stored === null && typeof key === 'string' && key === currentScope() ? freshState(key) : stored;
+      return sharedText(key, stored === null && typeof key === 'string' && key === currentScope() ? freshState(key) : stored);
     },
     setItem: (key, value) => {
+      const prefs = preferencesOf(value), own = ownPreferencesKey(key);
+      if (isHome(key)) {
+        if (prefs && own) storage.setItem(own, prefs);
+        homeText = value;
+        freshTexts = new Map();
+        return;
+      }
+      if (prefs && own && sharing()) {
+        // Every chat reads these, so the chat is saved only once they are.
+        const before = storage.getItem(own);
+        storage.setItem(own, prefs);
+        try { storage.setItem(key, value); } catch (error) {
+          if (before !== null) try { storage.setItem(own, before); } catch { /* The newer settings stay. */ }
+          throw error;
+        }
+        freshTexts = new Map();
+        return;
+      }
+      // Only a changed setting reaches new chats: opening a page in an older chat saves it too.
+      const last = prefs && own ? preferencesOf(settled.getItem(key)) : null;
       storage.setItem(key, value);
       freshTexts = new Map();
-      const prefs = preferencesOf(value), own = ownPreferencesKey(key);
-      if (prefs && own) try { storage.setItem(own, prefs); } catch { /* The chat itself was saved. */ }
+      if (prefs && own && prefs !== last) try { storage.setItem(own, prefs); } catch { /* The chat itself was saved. */ }
     },
   };
+  // On: what this chat uses becomes everyone's. Off: this chat keeps what it shows, and the
+  // others go back to their own.
+  function setSharing(on, key) {
+    const ctx = getContext(), own = ownPreferencesKey(key);
+    if (!ctx?.extensionSettings || !own) return false;
+    if (on === sharing()) return true;
+    const text = settled.getItem(key);
+    if (on) { const prefs = preferencesOf(text); if (prefs) storage.setItem(own, prefs); }
+    else if (!isHome(key) && storage.getItem(key) !== null) storage.setItem(key, text);
+    (ctx.extensionSettings.radianceWithin ??= {}).sharedSettings = on;
+    freshTexts = new Map(); sharedTexts = new Map();
+    ctx.saveSettingsDebounced?.();
+    return true;
+  }
   const listeners = [];
   const context = getContext();
   const types = context.eventTypes ?? context.event_types ?? {};
@@ -235,8 +292,16 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
     const ids = identity?.();
     return ids ? scopeKey(getContext(), ids.account, ids.persona) : null;
   }
+  // What the workspace window works on: the open chat, or, with no chat open, the settings new
+  // chats start from. Only the window uses this one, so nothing is ever tracked without a chat.
+  function workspaceScope() {
+    const scope = currentScope();
+    if (scope) return scope;
+    const ctx = getContext(), account = currentAccount();
+    return account && (ctx?.chatId ?? '') === '' ? keyFromParts([account, 'home', '', '', '']) : null;
+  }
   function workspaceFor(frameWindow) {
-    return active && frameWindow === active.frame.contentWindow && active.scope === currentScope()
+    return active && frameWindow === active.frame.contentWindow && active.scope === workspaceScope()
       && active.frame.isConnected && !disposed ? active.bridge : null;
   }
   if ('radianceWorkspaceFor' in hostWindow) throw new Error('Radiance workspace bridge already in use.');
@@ -271,11 +336,13 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
   }
   function addFrame(scope, page = null) {
     freshTexts = new Map();
+    homeText = null;
+    const home = isHome(scope);
     const frame = document.createElement('iframe');
     frame.title = 'Radiance Within workspace';
     frame.setAttribute('referrerpolicy', 'no-referrer');
     const session = {scope, frame, bridge: null};
-    const frameCurrent = () => !disposed && active === session && frame.isConnected && currentScope() === scope;
+    const frameCurrent = () => !disposed && active === session && frame.isConnected && workspaceScope() === scope;
     session.bridge = openWorkspace({
       key: scope,
       storage: settled,
@@ -313,6 +380,10 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
       closeWorkspace: () => setTimeout(() => { if (active?.scope === scope) dismiss(); }, 0),
       didSave: () => {dialogue?.refresh(); sounds?.refresh(); notebook?.refresh(); worldState?.refresh(); bonds?.refresh(); abilities?.refresh(); fame?.refresh(); rivals?.refresh(); family?.refresh(); relations?.refresh(); quests?.refresh(); seeds?.refresh(); writing?.refresh(); buttons?.refresh?.();},
       dev,
+      hasChat: !home,
+      sharing, setSharing: on => { const done = setSharing(on === true, scope); if (done) { notifyFrame(); buttons?.refresh?.(); } return done; },
+      // Without a chat there are no replies, records or speakers to read.
+      ...(home ? Object.fromEntries(CHAT_READERS.map(name => [name, () => null])) : {}),
     });
     active = session;
     // Quick access opens the workspace on the page picked there.
@@ -349,14 +420,14 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
     try {
       if (!identity) identity = await identityLoader();
       if (disposed || request !== opening) return;
-      const scope = currentScope();
+      const scope = workspaceScope();
       if (!scope) {
         status.textContent = 'Open a SillyTavern chat with an active persona to use this workspace.';
         return;
       }
       if (hostWindow.navigator?.locks?.request) {
         await hostWindow.navigator.locks.request(scope, {ifAvailable: true}, async lock => {
-          if (disposed || request !== opening || scope !== currentScope()) return;
+          if (disposed || request !== opening || scope !== workspaceScope()) return;
           if (!lock) {
             status.textContent = 'This workspace is open in another tab. Close it there and reopen here.';
             return;

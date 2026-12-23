@@ -138,7 +138,8 @@ test('The Preset page says what is really sent for each kind of preset', () => {
   assert.match(megumin, /fills its \[\[tags\]\]/);
   assert.match(megumin, /Last story request<\/dt><dd>It carried every part/);
   const fixed = page({ presetName: 'Radiance Within Holo Alpha 1', presetMode: 'release', releaseStatus: { state: 'selected-awaiting-request' } });
-  assert.match(fixed, /The fixed v3\.2\.1 preset/);
+  assert.match(fixed, /using the fixed <strong>Radiance Within Holo Alpha 1<\/strong>/);
+  assert.doesNotMatch(megumin + fixed, /\$\{/);
   assert.match(fixed, /Versions from Dev mode do not reach it/);
   assert.doesNotMatch(megumin + fixed, /attributable|Reported host|Request inspection|observed/);
 });

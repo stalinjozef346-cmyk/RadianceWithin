@@ -9,9 +9,9 @@ const state = () => ({ values: structuredClone(storyDefaults), subtabs: {} });
 test('release reference and escaped host selection have separate read-only labels', () => {
   const current = state();
   let html = renderStory('preset', current);
-  assert.match(html, /<dd>Radiance Within V 3\.2\.1<\/dd>/);
-  assert.match(html, /Radiance Within V 3\.2\.1 - Writing Style\.txt/);
-  assert.match(html, /href="\.\.\/release\/Radiance%20Within%20v3\.2\.1\.json" download/);
+  assert.match(html, /<dd>Radiance Within Holo Alpha 1<\/dd>/);
+  assert.match(html, /Radiance Within Holo Alpha 1 - Writing Style\.txt/);
+  assert.match(html, /href="\.\.\/release\/Radiance%20Within%20Holo%20Alpha%201\.json" download/);
   assert.match(html, /only engine, writing style and reasoning/);
   assert.doesNotMatch(html, /3\.1\.16/);
   assert.match(html, /import and select it in SillyTavern’s Chat Completion preset menu/);

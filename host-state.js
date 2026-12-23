@@ -34,7 +34,7 @@ function validateState(value) {
 }
 
 // One atomic value per scope; an open panel refuses to overwrite an intervening edit.
-export function openWorkspace({key, storage, rawStorage = storage, isCurrent, parseForFrame = JSON.parse, readPresetName, readPresetMode, readReleaseStatus,
+export function openWorkspace({key, storage, rawStorage = storage, isCurrent, hasChat = true, sharing, setSharing, parseForFrame = JSON.parse, readPresetName, readPresetMode, readReleaseStatus,
   readStoryUpdates, requestStoryUpdate,
   lookupFamilyCards,
   currentSpeaker, inspectDialogue, didSave, queuePublicContext, publicContextStatus, readNotebook, readWorldState, readBonds, readAbilities, readReputation, readRivals, readFamily, readRelations, readSeeds, readBody, readQuests, readColors, readBlocks, readWriting, useRelease, presetEdited, readActiveLore, dev, freshState, closeWorkspace}) {
@@ -58,6 +58,17 @@ export function openWorkspace({key, storage, rawStorage = storage, isCurrent, pa
     return dev;
   }
   return Object.freeze({
+    // false while the workspace shows the settings of new chats, with no chat open.
+    get hasChat() { assertCurrent(); return hasChat === true; },
+    // One set of settings for every bot and chat.
+    get sharing() { assertCurrent(); return sharing?.() === true; },
+    setSharing(on) {
+      assertCurrent();
+      if (!read || damaged) return false;
+      const done = setSharing?.(on === true) === true;
+      if (done) previous = storage.getItem(key);
+      return done;
+    },
     get presetName() {
       assertCurrent();
       return readPresetName?.();

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0 (2026-12-23)
+
+- The extension opens without a chat. Pages that belong to a story show only their settings until a chat is open.
+- Settings has a new switch, "Use the same settings with every bot and chat". It is off by default. What a story has tracked, its character colors and its currencies stay with each chat.
+- With the switch off, opening an old chat no longer changes the settings that new chats start with, unless a setting is changed there.
+- The Preset page showed the text `${selection}` instead of the preset's name when a fixed preset was selected.
+- The notice about a different or edited Radiance Within preset names the current version.
+
+All tests passed on this version, including the new preset from 0.1.0. It has not been tried in a live SillyTavern yet.
+
 ## 0.1.0 (2026-12-23)
 
 First version kept on GitHub.

@@ -1,5 +1,5 @@
 // Settings that belong to you rather than to one story. Every chat keeps its own
-// copy, and a chat that was never saved starts from the copy saved last in your
+// copy, and a chat that was never saved starts from the settings you changed last in your
 // SillyTavern account, so the blocks, fields, switches, story currencies and
 // Writing Check options you chose carry over to new chats. What the check ignores does
 // not, for it names the phrasings of one story, and tracked story data never does.
@@ -43,4 +43,32 @@ export function withPreferences(state, serialized) {
     if (Object.hasOwn(values, key) ? kind(values[key]) === kind(value) : /^blockStack\.overrides\./.test(key) && typeof value === 'string') values[key] = value;
   }
   return state;
+}
+
+// The same settings in every chat, when you ask for that: a chat's saved text is read with your
+// account's settings laid over its own. Story currencies stay with the chat, for each world has
+// its own money. Nothing is written, so switching it off gives every chat its own settings back.
+const shared = key => carried(key) && key !== 'world.currencies';
+const OVERRIDE = /^blockStack\.overrides\./;
+export function shareSettings(serialized, preferences) {
+  let state, prefs;
+  try { state = JSON.parse(serialized); prefs = JSON.parse(preferences); } catch { return serialized; }
+  const record = value => !!value && typeof value === 'object' && !Array.isArray(value);
+  if (!record(state?.values) || !record(prefs)) return serialized;
+  const values = state.values, same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const tags = list => (Array.isArray(list) ? list : []).map(block => block?.tag).filter(tag => typeof tag === 'string' && tag);
+  const kind = value => Array.isArray(value) ? 'array' : value === null ? 'null' : typeof value;
+  const before = tags(values['blockStack.custom']);
+  let changed = false;
+  for (const key of Object.keys(values)) if (OVERRIDE.test(key) && shared(key) && !Object.hasOwn(prefs, key)) { delete values[key]; changed = true; }
+  for (const [key, value] of Object.entries(prefs)) {
+    if (!shared(key) || Object.hasOwn(values, key) && (same(values[key], value) || kind(values[key]) !== kind(value))) continue;
+    if (OVERRIDE.test(key) && typeof value !== 'string') continue;
+    values[key] = value; changed = true;
+  }
+  if (!changed) return serialized;
+  // A block of your own that this chat had and the shared set does not: its tag stays hidden in older replies.
+  const now = new Set(tags(values['blockStack.custom'])), gone = before.filter(tag => !now.has(tag));
+  if (gone.length) values['blockStack.oldTags'] = [...new Set([...(values['blockStack.oldTags'] ?? []), ...gone])].slice(-60);
+  return JSON.stringify(state);
 }
