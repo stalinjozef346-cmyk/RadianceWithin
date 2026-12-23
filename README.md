@@ -21,7 +21,7 @@ The version you choose reaches the story through a Megumin Suite Chat Completion
 
 ## Update
 
-Replace the files in that folder with the newer ones and reload SillyTavern. Your stories are kept by SillyTavern and the browser, not in this folder. `CHANGELOG.md` lists what changed in each version, and each version has a tag such as `v0.1.0`.
+Replace the files in that folder with the newer ones and reload SillyTavern. Your stories are kept by SillyTavern and the browser, not in this folder. `CHANGELOG.md` lists what changed in each version, and the version number is in `manifest.json`.
 
 ## Report a problem
 
