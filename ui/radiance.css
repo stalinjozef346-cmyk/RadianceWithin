@@ -235,7 +235,25 @@ dialog.is-confirming>:not(.modal-confirm){display:none}
 .sys-switch > .panel-body { padding: 15px 24px; }
 .sys-switch .sys-row { padding: 0; }
 .sys-switch .setting-label { font-size: 1rem; }
+/* "Open in the Background" right under the World State's own switch, with its size and side. */
+.sys-switch .dock-row { margin-top: 13px; padding-top: 13px; border: 0; border-top: 1px solid var(--border-subtle); }
+.sys-switch .sys-row:has(+ .dock-row) { border-bottom: 0; }
+.dock-choices { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 40px; margin-top: 13px; }
+.dock-choice { display: flex; align-items: center; gap: 12px; min-height: 36px; color: var(--muted); font-size: .875rem; }
+.dock-choice input[type="range"] { width: 220px; }
+.dock-choice output { min-width: 3.2em; color: var(--text); font-variant-numeric: tabular-nums; }
+.dock-note { flex-basis: 100%; color: var(--muted); font-size: .8125rem; line-height: 1.6; }
 .sys-off .s-empty { padding: 26px 22px; }
 .sys-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 44px; }
 .sys-list .sys-row { padding: 11px 0; border-bottom: 1px solid var(--border-subtle); }
 .sys-list .sys-row:nth-last-child(-n+2) { border-bottom: 0; }
+/* The same for the workspace's own pages and dialogs (see live-panels.css), and for what is typed. */
+body{text-align:left}
+:is(#page-content,#modal) :is(dd,blockquote,strong,h3,h4),
+input:is([type="text"],[type="search"],:not([type])),textarea,
+.ab-does,.ab-tag,.ab-trade-col :is(p,li),.b-change span,.sd-what,.wc-chip,.w-status-value,.w-said,
+.ft-member-heading>p,.ft-timeline p,.qt-detail-notes>p,
+.nr-map-person>span,.nr-current-summary,.nr-event-state,.nr-event-card>p,.nr-event-why>span,.nr-latest>p,.nr-person-card header p,.nr-actor-heading p,
+.rp-record-title,.rp-record-summary,.rp-detail-summary,.rp-audience-chip,.rp-picker-name,.rp-audience-desc>span,.rp-audience-card p,.rp-detail-tie p,
+.rv-fit-summary>p,.rv-review-lead>p,.rv-source-reference,.rv-last-seen>span,.rv-history-changes>span{unicode-bidi:plaintext}
+:is(#page-content,#modal) blockquote,.sd-what,.rp-record-summary,.rp-detail-summary,.nr-current-summary,.nr-event-card>p{text-align:start}

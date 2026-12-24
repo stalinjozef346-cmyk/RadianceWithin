@@ -7,7 +7,9 @@
 // Pure except for the projector at the end, which reads state.host.quests.
 import { QUEST_LIMITS, cleanQuestText, normalizeQuests, setQuestProjector } from './quest-model.js';
 import { findPerson } from './bonds-model.js';
-import { BLOCK_PLACEMENT, locateHiddenBlocks, replyKey, takenIn } from './reply-blocks.js';
+import { BLOCK_PLACEMENT, locateHiddenBlocks, plainWidth, replyKey, takenIn } from './reply-blocks.js';
+import { dayName, dueStands, pointOf, seedDue, spanText } from './story-due.js';
+import { formatClock } from './world-clock.js';
 import { isPlayerName } from './world-model.js';
 import { namedBlocks } from './story-names.js';
 
@@ -19,8 +21,20 @@ export const OWN_GOAL = 'Your own goal';
 const squash = value => cleanQuestText(value).replace(/\s+/g, ' ').trim();
 const clip = (value, max) => { const text = squash(value); return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text; };
 const unmark = value => String(value ?? '').replace(/<[^<>]*>/g, '').replace(/\*\*+|__+|`+/g, '');
-const unquote = value => squash(value).replace(/^["“”«]+|["“”»]+$/g, '').trim();
-const fold = value => unquote(value).toLowerCase().replace(/[’`]/g, "'").replace(/^(?:the|a|an)\s+/, '').replace(/[.!]+$/, '');
+// The quotation marks round a whole title go; the ones inside it stay, as in 'The "Old Gate"'.
+const QUOTES = { '"': '"', '“': '”“', '”': '”', '„': '“”', '«': '»', '»': '«', '「': '」', '『': '』', '《': '》' };
+const QUOTE = /["“”„«»「」『』《》]/g;
+function unquote(value) {
+  const text = squash(value);
+  if (/^[‚‘][^‚‘]+[‘’]$/.test(text)) return text.slice(1, -1).trim();
+  // One mark alone at an end: the other one got lost.
+  if (text.match(QUOTE)?.length === 1) return text.replace(/^["“”„«»「」『』《》]|["“”„«»「」『』《》]$/, '').trim();
+  if (text.length < 3 || !QUOTES[text[0]]?.includes(text.at(-1))) return text;
+  // In '"Old Gate" and "New Gate"' the first mark closes before the end: one that opens stands after a space.
+  const inside = text.slice(1, -1).trim(), next = inside.search(QUOTE);
+  return next <= 0 || /[\s(\[]/.test(inside[next - 1]) || '„「『《'.includes(inside[next]) ? inside : text;
+}
+const fold = value => plainWidth(value).replace(QUOTE, '').replace(/\s+/g, ' ').trim().toLowerCase().replace(/[’`]/g, "'").replace(/^(?:the|a|an)\s+/, '').replace(/[.!]+$/, '');
 const STOP = new Set(['the', 'a', 'an', 'to', 'for', 'of', 'with', 'in', 'on', 'at', 'from', 'by', 'and', 'his', 'her', 'their', 'your', 'my', 'some', 'is', 'are']);
 const keyWords = value => [...new Set(fold(value).split(/[^\p{L}\p{N}']+/u).map(word => word.replace(/'s$|'+$/, '')).filter(word => word && !STOP.has(word)))];
 const overlap = (a, b) => { const shared = a.filter(word => b.includes(word)).length; return shared ? shared / (a.length + b.length - shared) : 0; };
@@ -96,6 +110,8 @@ function kindOf(raw) {
   return /\b(?:task|errand|favou?r|promise|goal|job|request|plan)\b/.test(value) ? 'task' : '';
 }
 const FIELD_MAX = { giver: QUEST_LIMITS.giverName, location: QUEST_LIMITS.location, deadline: QUEST_LIMITS.deadline, description: 600, info: 600, status: 40 };
+// What the journal itself adds to a deadline ("within 5 days (said on 1 May; 2 days left)") is not part of it.
+const DUE_NOTE = /\s*\((?:said on|its time has passed|due (?:by|today|now)|\d+ days? left)\b.*\)\.?$/i;
 const moves = op => op.op === 'progress' || op.op === 'completed';
 function readField(op, key, raw) {
   const value = squash(raw);
@@ -108,7 +124,7 @@ function readField(op, key, raw) {
   } else if (key === 'reward') { const reward = rewardOf(value); if (reward) op.reward = reward; }
   else if (key === 'kind') { const kind = kindOf(value); if (kind) op.kind = kind; }
   else if (key === 'why') op.reason = clip(value, QUEST_TRACK_LIMITS.reason);
-  else if (!UNSAID.test(value) && !/^none\.?$/i.test(value) && !PLACEHOLDER.test(value)) op[key] = clip(value, FIELD_MAX[key]);
+  else if (!UNSAID.test(value) && !/^none\.?$/i.test(value) && !PLACEHOLDER.test(value)) op[key] = clip(key === 'deadline' ? value.replace(DUE_NOTE, '') || value : value, FIELD_MAX[key]);
 }
 function readPart(op, raw) {
   const part = squash(raw);
@@ -122,7 +138,7 @@ function readPart(op, raw) {
 }
 function questOps(body, dropped) {
   const ops = [];
-  for (const raw of unmark(body).replace(/\r\n?/g, '\n').split('\n')) {
+  for (const raw of plainWidth(unmark(body)).replace(/\r\n?/g, '\n').split('\n')) {
     const line = squash(raw).replace(/^(?:[-*•]|\d{1,2}[.)])\s+/, '');
     if (!line || EMPTY_LINE.test(line)) continue;
     const match = VERB.exec(line);
@@ -186,19 +202,31 @@ function storyQuestId(seed, taken) {
   return id;
 }
 const sameGiver = (quest, giver) => !giver || fold(quest.giver.name) === fold(giver) || overlap(keyWords(quest.giver.name), keyWords(giver)) >= 0.5;
+// "Part 1" and "Part 2", "the second trial": what tells two quests of one name apart.
+const COUNTING = /^(?:\d+|[ivx]+|first|second|third|fourth|fifth|sixth|next|another|again|final|last)$/;
+const numbersIn = value => keyWords(value).filter(word => COUNTING.test(word)).sort().join(' ');
+// The goals of a new request speak of what the quest is already about.
+const goalsFit = (quest, goals) => !goals.length || goals.some(goal => {
+  const said = stems(goal.text || quest.title);
+  return [quest.title, ...quest.objectives.map(item => item.text)].some(text => { const words = stems(text); return fold(text) === fold(goal.text) || holds(words, said) || holds(said, words) || overlap(words, said) >= 0.5; });
+});
 // The quest a reply means: the same title, an open one first; then the only one
-// whose title says the same. A new request joins an open one only when the
-// titles nearly match and it comes from the same person.
-export function findQuest(records, title, { define = false, giver = '' } = {}) {
+// whose title says the same. A new request (define) joins an open one only when it is
+// surely the same: one title holds every word of the other, the numbers agree, the goals
+// fit and it comes from the same person. A quest that is only much like it stays apart,
+// and so does one that is taken on (taking) while the similar one is already under way.
+export function findQuest(records, title, { define = false, taking = false, giver = '', goals = [] } = {}) {
   const exact = records.filter(quest => fold(quest.title) === fold(title));
   if (exact.length) return exact.find(isOpen) ?? exact[0];
   const said = keyWords(title);
   if (!said.length) return null;
-  const open = records.filter(isOpen);
-  if (define) return onlyOne(open.filter(quest => sameGiver(quest, giver) && overlap(keyWords(quest.title), said) >= 0.6));
+  const open = records.filter(isOpen), holding = quest => { const words = keyWords(quest.title); return holds(words, said) || holds(said, words); };
+  if (define) return onlyOne(open.filter(quest => sameGiver(quest, giver) && holding(quest) && numbersIn(quest.title) === numbersIn(title) && goalsFit(quest, goals)));
+  const number = numbersIn(title), sameNumber = quest => { const own = numbersIn(quest.title); return !number || own === number || !own && !taking; };
   for (const pool of [open, records.filter(quest => !isOpen(quest))]) {
-    const found = onlyOne(pool.filter(quest => { const words = keyWords(quest.title); return holds(words, said) || holds(said, words); }))
-      ?? onlyOne(pool.filter(quest => overlap(keyWords(quest.title), said) >= 0.5));
+    const like = pool.filter(sameNumber);
+    const found = onlyOne(like.filter(holding))
+      ?? onlyOne(like.filter(quest => (!taking || quest.status === 'offered') && overlap(keyWords(quest.title), said) >= 0.5));
     if (found) return found;
   }
   return null;
@@ -220,7 +248,8 @@ export function findObjective(objectives, goal) {
 }
 const goalText = item => item.target === 1 ? item.text : `${item.text} ${item.current}/${item.target}`;
 
-export function projectQuests(records, replies, { absorbed = [], tail = null, playerNames = [] } = {}) {
+// timeAt: the story time at a message, from which a deadline counts.
+export function projectQuests(records, replies, { absorbed = [], tail = null, playerNames = [], timeAt = null } = {}) {
   const view = { records: normalizeQuests(Array.isArray(records) ? records : []), events: [], lastUpdate: null, dropped: 0 };
   const list = Array.isArray(replies) ? replies : [];
   const skip = takenIn(absorbed, list);
@@ -232,6 +261,7 @@ export function projectQuests(records, replies, { absorbed = [], tail = null, pl
   // version. Its counts are already in the journal, so only what it starts or ends still counts.
   const replacedAt = Number.isSafeInteger(tail?.index) && tailKeys.length && !tailKeys.some(key => present.has(key)) ? tail.index : -1;
   const event = (kind, at, name = '') => view.events.push({ kind, at, name });
+  const dueFrom = index => { try { return typeof timeAt === 'function' ? clip(timeAt(index) || '', QUEST_LIMITS.dueFrom) : ''; } catch { return ''; } };
   const giverOf = raw => {
     const name = clip(squash(raw).replace(/\s*\((?:npc|guild|other)\)\s*$/i, ''), QUEST_LIMITS.giverName);
     if (!name) return { kind: 'other', name: 'Not said' };
@@ -273,8 +303,8 @@ export function projectQuests(records, replies, { absorbed = [], tail = null, pl
       if (!op || typeof op.title !== 'string' || !op.title) continue;
       if (reply.index === replacedAt && op.op === 'progress') { event('replaced', at); continue; }
       const goals = Array.isArray(op.goals) ? op.goals : [], defines = op.op === 'offered' || op.op === 'accepted';
-      const complete = goals.length > 0 || !!op.giver;
-      let quest = findQuest(view.records, op.title, { define: op.op === 'offered' || op.op === 'accepted' && complete, giver: op.giver });
+      const complete = goals.length > 0 || !!op.giver, request = complete || !!(op.description || op.reward || op.location || op.deadline);
+      let quest = findQuest(view.records, op.title, { define: op.op === 'offered' || op.op === 'accepted' && request, taking: op.op === 'accepted', giver: op.giver, goals });
       // The same job again after it was done once is a new entry; a bare "Accepted" of a done one says nothing.
       if (quest?.status === 'completed' && defines) { if (!complete) { view.dropped++; continue; } quest = null; }
       const lines = [];
@@ -286,7 +316,7 @@ export function projectQuests(records, replies, { absorbed = [], tail = null, pl
         const kind = op.kind || (giver.kind === 'guild' ? 'quest' : 'task');
         next = {
           id: storyQuestId(`${reply.key}|${fold(op.title)}`, view.records), kind, title: op.title,
-          description: op.description || '', additionalInfo: op.info || '', giver, location: op.location || '', deadline: op.deadline || '',
+          description: op.description || '', additionalInfo: op.info || '', giver, location: op.location || '', deadline: op.deadline || '', dueFrom: op.deadline ? dueFrom(reply.index) : '',
           status: op.op === 'accepted' ? 'active' : 'offered', objectives: objectivesOf(goals, op.title),
           // A chore pays nothing unless something was promised for it.
           reward: rewardFor(op.reward, { mode: kind === 'chore' ? 'none' : 'unspecified', text: '', received: false }), notes: '', log: [],
@@ -300,7 +330,7 @@ export function projectQuests(records, replies, { absorbed = [], tail = null, pl
         // What the story says about a quest: a new request fills what is still empty, an update replaces it.
         if (defines || overwrite) {
           const filled = [];
-          for (const [key, name, said] of FACTS) if (op[key] && (overwrite ? next[name] !== op[key] : !next[name])) { next[name] = op[key]; if (said) filled.push(said); else reworded = true; }
+          for (const [key, name, said] of FACTS) if (op[key] && (overwrite ? fold(next[name]) !== fold(op[key]) : !next[name])) { next[name] = op[key]; if (key === 'deadline') next.dueFrom = dueFrom(reply.index); if (said) filled.push(said); else reworded = true; }
           if (overwrite && op.kind && op.kind !== before.kind) { next.kind = op.kind; filled.push('type'); if (op.kind === 'chore' && before.reward.mode === 'unspecified') next.reward = { mode: 'none', text: '', received: false }; }
           if (op.reward && (overwrite || before.reward.mode === 'unspecified' || before.kind === 'chore' && before.reward.mode === 'none')) {
             const reward = rewardFor(op.reward, before.reward, { settle: op.reward.received === true });
@@ -399,13 +429,40 @@ export function questBond(quest, people) {
   return fields.length ? { name: person.name, fields, reasons: [...new Set(moved.map(entry => entry.reason).filter(Boolean))] } : null;
 }
 
+// --------------------------------------------------------------- deadline --
+// How the deadline of an open quest stands now, or null when nothing says so.
+function dueOf(quest, now) {
+  const due = quest.deadline && now && isOpen(quest) ? seedDue({ when: quest.deadline, plantedTime: quest.dueFrom }) : null, stands = dueStands(due, due && pointOf(now));
+  return stands.left === null ? null : { ...stands, exact: due.exact, day: dayName(due.from, due.days), clock: due.minutes === null ? '' : formatClock(due.minutes) };
+}
+const daysText = count => `${count} ${count === 1 ? 'day' : 'days'}`;
+// For the player: "Due 6 May · 3 days left", or the deadline as it was said.
+export function dueShown(quest, now) {
+  const due = dueOf(quest, now);
+  if (!due) return { text: quest.deadline, passed: false };
+  if (due.passed) return { text: due.left < 0 ? due.day ? `Overdue since ${due.day}` : `Overdue by ${daysText(-due.left)}` : `Overdue since ${due.clock}`, passed: true };
+  if (due.night) return { text: 'Due tonight', passed: false };
+  if (due.left === 0) return { text: `Due today${due.clock && `${due.exact ? ' at' : ' by'} ${due.clock}`}`, passed: false };
+  return { text: due.day ? `Due ${due.day}${due.clock && `, ${due.clock}`} · ${daysText(due.left)} left` : `${quest.deadline} · ${daysText(due.left)} left`, passed: false };
+}
+// For the story: the deadline as it was said, when that was, and what is left of it.
+function dueNote(quest, now) {
+  const due = dueOf(quest, now), notes = [quest.dueFrom ? `said on ${quest.dueFrom}` : ''], at = due?.clock && `, ${due.clock}`;
+  if (due?.passed) notes.push(`its time has passed: it was due by ${due.day || 'then'}${at}${due.left < 0 ? `, ${daysText(-due.left)} ago` : ''}`);
+  else if (due?.night) notes.push('due now, in this night');
+  else if (due?.left === 0) notes.push(`due today${due.clock && `${due.exact ? ' at' : ' by'} ${due.clock}`}${due.minutes === null ? '' : `, in ${spanText(due.minutes)}`}`);
+  else if (due) notes.push(`${due.day ? `due by ${due.day}${at}, ` : ''}${daysText(due.left)} left`);
+  const said = notes.filter(Boolean).join('; ');
+  return `Due: ${squash(quest.deadline)}${said ? ` (${said})` : ''}`;
+}
+
 // ----------------------------------------------------------------- prompt --
 const STATUS_TEXT = { offered: 'offered, not accepted yet', active: 'in progress', ready: 'goals met, not reported or handed in yet' };
-function questLines(quest, who) {
+function questLines(quest, who, now) {
   const own = quest.giver.name === OWN_GOAL;
   const facts = [
     quest.reward.mode === 'specified' ? `Reward: ${squash(quest.reward.text)}${quest.reward.received ? ' (received)' : ''}` : quest.reward.mode === 'none' ? 'Reward: none' : '',
-    quest.location ? `Where: ${squash(quest.location)}` : '', quest.deadline ? `Due: ${squash(quest.deadline)}` : '',
+    quest.location ? `Where: ${squash(quest.location)}` : '', quest.deadline ? dueNote(quest, now) : '',
   ].filter(Boolean);
   const about = clip([quest.description, quest.additionalInfo].filter(Boolean).join(' '), 260);
   return [`- ${squash(quest.title)} [${STATUS_TEXT[quest.status]}${quest.kind === 'chore' ? ', chore' : ''}]${own ? ` ${who}'s own goal` : ` from ${squash(quest.giver.name)}`}`,
@@ -413,14 +470,14 @@ function questLines(quest, who) {
     facts.length ? `  ${facts.join(' | ')}` : '', about ? `  About: ${about}` : ''].filter(Boolean).join('\n');
 }
 // What the story model receives each reply while quest tracking is on.
-// bonds: the chat tracks Bonds too, so feelings are reported there.
-export function questsPrompt(view, { user = '', bonds = false } = {}) {
+// bonds: the chat tracks Bonds too, so feelings are reported there. now: the story time.
+export function questsPrompt(view, { user = '', bonds = false, now = '' } = {}) {
   const who = squash(user) || '{{user}}', records = view?.records || [];
   const open = records.filter(isOpen).sort((a, b) => Number(a.status === 'offered') - Number(b.status === 'offered')), closed = records.filter(quest => !isOpen(quest));
   const out = [`Quest journal: what ${who} has been asked to do, has taken on or has promised, carried between replies.`, '<Current_Quests>'];
   let used = 0, short = 0;
   for (const [index, quest] of open.entries()) {
-    const full = questLines(quest, who);
+    const full = questLines(quest, who, now);
     if (index < QUEST_TRACK_LIMITS.full && used + full.length < QUEST_TRACK_LIMITS.prompt) { out.push(full); used += full.length; }
     else if (short < 40) { out.push(`- ${squash(quest.title)} [${STATUS_TEXT[quest.status]}]`); short++; }
   }
@@ -435,7 +492,7 @@ export function questsPrompt(view, { user = '', bonds = false } = {}) {
     '- Goals are short and can be checked off, each with a count: "Goblins defeated 0/5", or 0/1 for a single thing. Progress gives the new total, only as far as the story showed.',
     '- Updated: only when the terms themselves change, not when they are repeated.',
     '- Write only what was said: never invent a reward, a deadline or a place. One entry per request: use a listed title exactly as written, and never list the same request twice.',
-    `- When every goal is met but someone still has to hear of it, only report the goals. Completed: it is over and nothing is left to report. Failed: it can no longer be done. Abandoned: ${who} gives it up or turns it down.`,
+    `- When every goal is met but someone still has to hear of it, only report the goals. Completed: it is over and nothing is left to report. Failed: it can no longer be done, or its time ran out and that ends it. Abandoned: ${who} gives it up or turns it down.`,
     ...(bonds ? [`- What ${who} does for someone, or lets slide, can change how that person feels. When something asked for is completed, failed or dropped, consider the person who asked and report what moved in Bonds_Update as well, naming what was done in the reason. A chore done properly is worth about +1, more only for real effort, risk or a kept promise that mattered; letting someone down costs. A polite no usually costs nothing.`] : []),
     '- The people in the story remember what they asked for. Let an open quest come up when it fits, without pushing it, and never as a reminder of a promise the player gave.',
     `When the journal changes in this reply, report it ${BLOCK_PLACEMENT}, inside an HTML comment, one line for each change:`,
@@ -458,21 +515,21 @@ export const questsTracked = values => !!values && Array.isArray(values['blockSt
 // Quests in the workspace: the stored journal with this chat's reports applied.
 let fetched = null, memo = null;
 export function questsHost(state) {
-  if (!state?.nativeMode || !state.host) return { replies: [], user: '' };
+  if (!state?.nativeMode || !state.host) return { replies: [], user: '', times: {} };
   // The host is asked once for everything drawn in one go.
   if (fetched?.host !== state.host) {
     let read = null;
     try { read = state.host.quests ?? null; } catch { read = null; }
-    fetched = { host: state.host, replies: Array.isArray(read?.replies) ? read.replies : [], user: typeof read?.user === 'string' ? read.user.trim() : '' };
+    fetched = { host: state.host, replies: Array.isArray(read?.replies) ? read.replies : [], user: typeof read?.user === 'string' ? read.user.trim() : '', times: read?.times && typeof read.times === 'object' ? read.times : {} };
     queueMicrotask(() => { fetched = null; });
   }
   return fetched;
 }
 export function questsProjection(state) {
-  const v = state?.values || {}, { replies, user } = questsHost(state), used = questsTracked(state?.values) ? replies : [];
+  const v = state?.values || {}, { replies, user, times } = questsHost(state), used = questsTracked(state?.values) ? replies : [];
   const parts = [v['questState.records'], v['questState.absorbed'], v['questState.tailIndex'], v['questState.tailKeys'], used.length ? used : null, user];
   if (memo && memo.parts.every((part, index) => part === parts[index])) return memo.view;
-  const view = projectQuests(v['questState.records'], used, { absorbed: v['questState.absorbed'], playerNames: user ? [user] : [], tail: { index: v['questState.tailIndex'], keys: v['questState.tailKeys'] } });
+  const view = projectQuests(v['questState.records'], used, { absorbed: v['questState.absorbed'], playerNames: user ? [user] : [], tail: { index: v['questState.tailIndex'], keys: v['questState.tailKeys'] }, timeAt: index => times[index] });
   memo = { parts, view };
   return view;
 }

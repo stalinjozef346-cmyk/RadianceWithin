@@ -278,7 +278,7 @@
 .nr-map-canvas.is-columns .nr-map-person{width:128px}
 .nr-map-canvas.is-columns .nr-map-bond.is-center{max-width:132px;border-radius:12px}
 .nr-map-canvas.is-columns .nr-map-bond.is-center>span{white-space:normal;text-align:center;line-height:1.2}
-@media(min-width:1280px){.nr-workbench{grid-template-columns:minmax(600px,1.15fr) minmax(285px,.85fr)}}
+@media(min-width:1280px){/* Whole shares: once the map has its 600px, a share below 1 would leave a gap on the right. */.nr-workbench{grid-template-columns:minmax(600px,23fr) minmax(285px,17fr)}}
 /* December 2026: kept by the story, with fewer boxes. */
 .nr-workspace>.nr-perspectives{margin-bottom:24px}
 .nr-workspace>.nr-story-card{margin-top:28px}

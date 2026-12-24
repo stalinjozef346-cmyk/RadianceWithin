@@ -80,7 +80,7 @@ function openEditor(api, item = null) {
   const speaker = api.state.host?.currentSpeaker?.();
   api.modal({
     title: item?.id ? 'Edit character color' : 'Add character color',
-    body: `<div class="dc-editor" data-color-id="${esc(item?.id || '')}">
+    body: `<div class="dc-editor" data-guard-changes data-color-id="${esc(item?.id || '')}">
       ${field('Character name', `<input name="color-name" maxlength="100" value="${esc(item?.name || '')}" placeholder="e.g. The traveler">`)}
       ${speaker ? field('Character card', `<label><input type="checkbox" name="color-card" value="${esc(speaker.avatar)}" ${item?.sourceAvatar===speaker.avatar?'checked':''}> Use for ${esc(speaker.name)} in this chat</label>`) : ''}
       ${field('Personality & color guidance', `<textarea name="color-traits" rows="3" maxlength="1000" placeholder="Describe their voice and the feeling their color should have.">${esc(item?.traits || '')}</textarea>`, 'These are your notes; no personality is inferred automatically.')}

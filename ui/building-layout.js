@@ -1,4 +1,4 @@
-import { badge, esc, field, icon } from './ui.js';
+import { badge, esc, bdi, field, icon } from './ui.js';
 import { BUILDING_LIMITS, FURNITURE_TYPES, FLOOR_TYPES, ROOM_KINDS, normalizeBuildingLocations, normalizeBuildingScene, getBuildingLocations, getBuildingScene, getActiveBuilding, createBuildingLocation, makeLocationPack, readLocationPack, mergeLocationPack, levelName, levelOf, levelsOf, LEVEL_RANGE, settleOccupants, findFreeSpot, checkNewOpeningConflicts, PERSON_SPACING, placeFurniture, resizeFurniture, turnFurniture, slideOpening } from './building-model.js';
 import { renderBuildingDiagram, markerLabels, markerInk, zoomLimit, ZOOM_OUT_FLOOR, FIT_ZOOM_FLOOR } from './building-diagram.js';
 import { trackPlaces, savedFor, savedRoomFor, sketchBuilding, sketchRoomId, addRoomTo, redrawBuilding, furnishEmptyRooms, placePeople, placeKey } from './building-track.js';
@@ -82,6 +82,11 @@ function renderKeepingPosition(api, ratio = 1) {
 // After each render: a plan taller than its panel opens on the room you are in.
 // The same room again keeps the place you scrolled to.
 let planView = { key: '', left: 0, top: 0 };
+// Why a place has no floor plan although the story is not in the open air.
+const NOT_PLACED = {
+  room: 'The location names a room but not its building, so it can’t be placed on a plan yet.',
+  elsewhere: 'No building is recognized in this location, so there is no floor plan to show.',
+};
 export function showCurrentRoom(root) {
   const region = root?.querySelector?.(':is(.bl-workspace, .bl-panel) .bd-scroll-region'), room = region?.querySelector('.bd-room-control.is-current');
   if (!region) return;
@@ -247,7 +252,7 @@ function roomsSection(story, building, plan, currentId, selectedId, compact = fa
       : `<div class="bl-item-row is-missing"><span>${esc(room.name)}<small>Not on your saved plan · ${esc(meta)}</small></span>${compact ? '' : trackButton(icon('plus') + 'Add', 'track-add-room', story, `data-building="${esc(building.key)}" data-room="${esc(room.key)}" aria-label="Add ${esc(room.name)} to the plan"`, 'btn btn-sm btn-subtle')}</div>`;
     return action;
   });
-  return `<section class="bl-inspector-section"><header class="bl-section-heading"><div><span class="bl-eyebrow">Rooms the story visited</span><h2>${building.rooms.length} in ${esc(building.name)}</h2></div></header>${rows.length ? `<div class="bl-item-list">${rows.join('')}</div>` : '<p class="bl-empty-copy">No room has been named here yet.</p>'}</section>`;
+  return `<section class="bl-inspector-section"><header class="bl-section-heading"><div><span class="bl-eyebrow">Rooms the story visited</span><h2>${building.rooms.length} in ${bdi(building.name)}</h2></div></header>${rows.length ? `<div class="bl-item-list">${rows.join('')}</div>` : '<p class="bl-empty-copy">No room has been named here yet.</p>'}</section>`;
 }
 function otherBuildings(story, except = '') {
   const others = story.buildings.filter(item => item.key !== except).reverse();
@@ -302,17 +307,15 @@ function trackedBuildingView(state) {
       : 'World State is off, so the Building Layout can’t see where the story is. Switch World State on to see the floor plan. Your saved layouts can still be edited.';
     body = storyMessage('compass', 'Building Layout', 'The story’s location isn’t tracked', esc(why), `<button type="button" class="btn" data-nav="world">${icon('globe')}Open World State</button>`);
   } else if (place.status === 'inside') {
-    heading = `<span class="bl-eyebrow">Where the story is now</span><strong>${place.room ? `${esc(place.room.name)} · ` : ''}${esc(place.building.name)}</strong>${source}`;
+    heading = `<span class="bl-eyebrow">Where the story is now</span><strong>${place.room ? `${bdi(place.room.name)} · ` : ''}${bdi(place.building.name)}</strong>${source}`;
     actions = saveOrEdit(place.building);
     body = planPanel(view, place.building, place.room);
   } else {
     const titles = { none: 'No location yet', outside: place.near ? `Outside ${place.near}` : 'Outdoors', room: place.room || 'A room', elsewhere: place.text || 'Somewhere else' };
     heading = `<span class="bl-eyebrow">Where the story is now</span><strong>${esc(titles[place.status] || place.text)}</strong>${source}`;
-    const texts = {
+    const texts = { ...NOT_PLACED,
       none: 'The Building Layout follows the World State’s location. It shows a floor plan once a reply says which building and room the story is in.',
       outside: 'The story is in the open air, so there is no floor plan to show. It appears again when the story goes inside a building.',
-      room: 'The location names a room but not its building, so it can’t be placed on a plan yet.',
-      elsewhere: 'This place isn’t a building with rooms, so there is no floor plan to show.',
     };
     body = `<div class="bl-workbench bl-track-away">${storyMessage(place.status === 'outside' ? 'sun' : 'compass', 'Building Layout', titles[place.status] || place.text, esc(texts[place.status] || texts.elsewhere))}<aside class="bl-inspector" aria-label="People and buildings">${peopleSection(world)}${otherBuildings(story)}</aside></div>`;
   }
@@ -328,7 +331,7 @@ export function renderBuildingPanel(state) {
   const story = trackStory(state), { world, place } = story, foot = '<button type="button" class="btn btn-sm btn-subtle" data-nav="layout">' + icon('home') + 'Open Building Layout</button>';
   const note = (title, text) => `<div class="bl-panel is-away"><div class="bl-panel-note"><span aria-hidden="true">${icon(place.status === 'outside' ? 'sun' : 'compass')}</span><h3>${esc(title)}</h3><p>${esc(text)}</p></div><footer class="rp-panel-foot"><span></span>${foot}</footer></div>`;
   if (!world.tracking || !world.requested || world.locationOff) return note('The story’s location isn’t tracked', 'Turn on the World State and its Location to see the floor plan here.');
-  if (place.status !== 'inside') return note(place.status === 'outside' ? (place.near ? `Outside ${place.near}` : 'Outdoors') : place.status === 'none' ? 'No location yet' : place.room || place.text || 'Somewhere else', place.status === 'none' ? 'A floor plan appears once a reply says which building the story is in.' : 'A floor plan appears when the story goes inside a building.');
+  if (place.status !== 'inside') return note(place.status === 'outside' ? (place.near ? `Outside ${place.near}` : 'Outdoors') : place.status === 'none' ? 'No location yet' : place.room || place.text || 'Somewhere else', place.status === 'none' ? 'A floor plan appears once a reply says which building the story is in.' : NOT_PLACED[place.status] || 'A floor plan appears when the story goes inside a building.');
   const colors = colorLookup(state), at = placeStamp(story);
   const key = JSON.stringify([story.stamp, at, world.cast, world.cast.map(person => colors(person.name)), world.user, world.userPosition, place.building.rooms.map(room => [room.name, room.visits, room.last]), [...picks], [...floors]]);
   if (panel?.key === key) return panel.html;
@@ -336,7 +339,7 @@ export function renderBuildingPanel(state) {
   const where = place.room ? place.room.name : place.building.name, floor = levelsOf(location).length > 1 && currentLevel !== null ? levelName(currentLevel) : '';
   const about = selected ? `<p class="bl-panel-picked"><strong>${esc(selected.unexplored ? 'Not explored yet.' : selected.name + '.')}</strong> ${selected.unexplored ? 'It appears once the story goes in.' : esc(furnitureNote(location, selected))}</p>` : '';
   const missing = plan.missing ? `<p class="bl-panel-picked">${esc(place.room.name)} isn’t on your saved plan yet. Add it on the Building Layout page.</p>` : '';
-  const html = `<div class="bl-panel"><section class="bl-panel-plan" aria-label="Floor plan of ${esc(location.name)}"><header><div><h3>${esc(where)}</h3><p>${esc([place.room ? place.building.name : '', floor].filter(Boolean).join(' · '))}</p></div>${floorPicker(location, level, currentLevel)}</header>${plan.diagram}${about}${missing}</section><aside class="bl-panel-side" aria-label="People and rooms">${plan.people}${plan.rooms}</aside><footer class="rp-panel-foot"><span>${esc(roomCount(location))}. ${plan.saved ? 'Your saved plan.' : 'Rooms appear as the story visits them; the rest is a guess.'}</span>${foot}</footer></div>`;
+  const html = `<div class="bl-panel"><section class="bl-panel-plan" aria-label="Floor plan of ${esc(location.name)}"><header><div><h3>${esc(where)}</h3><p>${[place.room ? bdi(place.building.name) : '', esc(floor)].filter(Boolean).join(' · ')}</p></div>${floorPicker(location, level, currentLevel)}</header>${plan.diagram}${about}${missing}</section><aside class="bl-panel-side" aria-label="People and rooms">${plan.people}${plan.rooms}</aside><footer class="rp-panel-foot"><span>${esc(roomCount(location))}. ${plan.saved ? 'Your saved plan.' : 'Rooms appear as the story visits them; the rest is a guess.'}</span>${foot}</footer></div>`;
   panel = { key, html };
   return html;
 }

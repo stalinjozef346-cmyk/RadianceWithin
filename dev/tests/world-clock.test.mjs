@@ -344,8 +344,7 @@ test('After-scan fixes: the host reader brings earlier readings, keeps a reply�
   const swiped = worldProjection({ 'world.card': [{ label: 'Time', feeds: 'time' }] }, one, { readWorld: () => [], readCard: read, now: stamp + 21 * 60000 });
   assert.equal(swiped.scene.clock, '15:00');
   assert.equal(stableStamp({ mes: 'x', send_date: at(4) }), stamp + 4 * 60000);
-  const source = readFileSync(new URL('../extension/native-story-time.js', import.meta.url), 'utf8');
-  assert.match(source, /index < savedAt \? story : v/);
+  // A message before the author's save tells its own story's time: see story-history.test.mjs.
 });
 
 test('The story clock never runs backward: a slip keeps the running time, a far earlier time is the next day', () => {
@@ -380,11 +379,12 @@ test('The date in parts for the pop-up, and replies asked for the full date with
     [['1', 'May', '', ''], ['21', 'June', '', '417'], ['21', 'June', '1452 AD', ''], ['3', 'Frostmoon', '12', ''], ['3', 'Frostmoon', '1240', ''], ['1', 'May', '417', ''], ['', '', '', '1']]);
   const stored = storedWorld({ 'demo.world.location': 'Market', 'demo.world.date': 'May 1' });
   const text = worldPrompt(projectWorld(stored, []), { user: 'Subaru' });
-  assert.match(text, /^Date: the full date with day, month and year, only when a new day begins$/m);
+  assert.match(text, /^Date: the full date with day, month and year$/m);
   assert.match(text, /Date is the full date in the story’s own calendar: the day, the month and the year, such as 1 May, Year 417\./);
   assert.match(text, /The date recorded now, “May 1”, is missing its year: write Date in full in this reply\./);
   const full = worldPrompt(projectWorld(storedWorld({ 'demo.world.location': 'Market', 'demo.world.date': '1 May, Year 417' }), []), { user: 'Subaru' });
   assert.doesNotMatch(full, /is missing its/);
+  assert.match(full, /^Date: the full date with day, month and year, only when a new day begins$/m);
   // The example line copied word for word changes nothing.
   assert.equal(parseWorldReply('<!--\n<World_Update>\nDate: the full date with day, month and year, only when a new day begins\n</World_Update>\n-->'), null);
 });

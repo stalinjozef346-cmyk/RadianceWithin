@@ -143,7 +143,7 @@ test('In a chat the reminder is quiet, local and only for roleplay replies of th
   assert.match(note, /breath hitches/);
   // The message itself is never touched.
   assert.equal(chat[1].mes, habit);
-  await f.emit('GENERATION_ENDED');
+  await f.emit('CHAT_COMPLETION_SETTINGS_READY', { type: 'normal' });
   assert.equal(f.slot.at(-1)[1], '');
   // Dry runs, quiet prompts and impersonation get nothing.
   const count = f.slot.length;

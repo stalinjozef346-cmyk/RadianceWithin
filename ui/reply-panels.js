@@ -1,6 +1,7 @@
 // Reply panels: Character thoughts and your own custom blocks. Megumin Suite asks
 // for these in every reply and draws them under it; here each story reply writes
-// them in its hidden block, and the World State pop-up shows them.
+// them in its hidden block. The bar under the reply shows its thoughts, and the
+// World State pop-up the custom blocks.
 // This file says which blocks a chat keeps, reads them from the replies and
 // writes what a story reply is asked for. The thoughts rules follow Megumin
 // Suite's (CC BY-NC 4.0; see UPSTREAM_LICENSE and NOTICE.md).
@@ -37,8 +38,8 @@ const customOf = values => isRecord(values) && Array.isArray(values['blockStack.
 // got another tag: earlier replies still carry them.
 export const customBlockTags = values => [...new Set([...customTags(customOf(values)).values(), ...(isRecord(values) && Array.isArray(values['blockStack.oldTags']) ? values['blockStack.oldTags'] : [])])].filter(tag => tagOk(tag) && !reservedBlockTag(tag));
 // The blocks in the block stack, in its order: [{ id, tag, label, kind, custom, hidden }].
-// Hidden means the same for each: no tab in the World State window, while the story
-// still keeps it. Only a block taken out of the stack is not kept.
+// Hidden means the same for each: not in the World State window or the Character State
+// bar, while the story still keeps it. Only a block taken out of the stack is not kept.
 export function keptBlocks(values) {
   if (!isRecord(values)) return [];
   const order = Array.isArray(values['blockStack.order']) ? values['blockStack.order'] : [], custom = customOf(values), tags = customTags(custom), result = [];
@@ -60,12 +61,14 @@ export const inStack = (values, id) => isRecord(values) && Array.isArray(values[
 // could read hidden thoughts, so those are not written.
 export const panelBlocks = values => keptBlocks(values).filter(block => block.custom || (Object.hasOwn(PANEL_TAGS, block.id) && !block.hidden));
 
+// Shown in the Character State bar under each reply, in this order, and never in the window.
+export const BAR_BLOCKS = Object.freeze(['chatter', 'bonds']);
 // The tabs of the World State window for the shown blocks, by id. Building Layout and
 // Abilities are no blocks, each has its own switch: the floor plan follows the World State,
-// after the character thoughts when those are shown, and what your body can do comes after how it is.
+// and what your body can do comes after how it is.
 export function windowTabs(ids, { abilities = false, layout = true } = {}) {
-  const tabs = [...ids];
-  if (layout && tabs.includes('world')) tabs.splice(tabs.indexOf(tabs.includes('chatter') ? 'chatter' : 'world') + 1, 0, 'layout');
+  const tabs = ids.filter(id => !BAR_BLOCKS.includes(id));
+  if (layout && tabs.includes('world')) tabs.splice(tabs.indexOf('world') + 1, 0, 'layout');
   if (abilities) tabs.splice((['body', 'inventory', 'world'].map(id => tabs.indexOf(id)).find(at => at >= 0) ?? tabs.length - 1) + 1, 0, 'abilities');
   return tabs;
 }
@@ -161,7 +164,16 @@ function tagIn(message, tag) {
 }
 // A person's name, or the start of a sentence with a colon in it.
 const SENTENCE = /(?:^|\s)(?:is|was|are|were|will|would|has|had|have|can|could|must|should|isn't|don't|it's|i'm|i|he|she|they|we|you)(?:\s|$)|\d[:：]\d/i, JOINS = /^(?:and|but|or|so|because|then|yet|still|if|when|though|that|this|there|what|who|why|how|one|well|also|maybe|perhaps|at least|for|with|as|not|no|yes|only|to|in|of|on|ale|bo|więc|że|gdy|jeśli|oraz|lub)\s/i;
-const nameLike = text => /\p{L}/u.test(text) && !/[!?;…]|\.\s+\p{Ll}/u.test(text) && text.split(' ').length <= 8 && !SENTENCE.test(text.replace(/\s*\([^()]*\)$/, '')) && !JOINS.test(`${text} `) && !(/^\p{Ll}/u.test(text) && !/^(?:the|an?)\s/.test(text) && text.split(' ').length > 3);
+// Will, Can and Bo are people too, and so are He Xuan and So Yeon: words with a capital each. "But Ram", or
+// "So Ram" after a thought of Ram's, still goes on with the thought above.
+const NEVER_NAMES = /^(?:i|you|we|they|she|it|and|but|or|because|then|yet|still|if|when|though|what|why|how|also|maybe|perhaps|at|for|with|as|not|to|is|was|are|were|has|had|have|could|must|should|would|isn't|don't|it's|i'm|więc|że|gdy|jeśli|oraz|lub)$/i, MAYBE_NAMES = /^(?:he|so|that|this|there|who|one|well|no|yes|only|in|of|on)$/i;
+function titled(text, known) {
+  const [first, ...rest] = text.split(' '), other = rest.join(' ');
+  if (rest.length > 4 || !/^\p{Lu}/u.test(first) || NEVER_NAMES.test(first)) return false;
+  if (MAYBE_NAMES.test(first)) return rest.length > 0 && rest.every(word => /^\p{Lu}/u.test(word)) && !known.some(name => fold(name) === fold(other));
+  return rest.every(word => /^[\p{Lu}\p{N}&]/u.test(word) || /^(?:of|the|von|van|de|der|den|di|da|del|la|le|al|el|bin|ibn|y|and|i)$/.test(word));
+}
+const nameLike = (text, known = []) => titled(text.replace(/\s*[(（][^()（）]*[)）]$/, ''), known) || /\p{L}/u.test(text) && !/[!?;…]|\.\s+\p{Ll}/u.test(text) && text.split(' ').length <= 8 && !SENTENCE.test(text.replace(/\s*\([^()]*\)$/, '')) && !JOINS.test(`${text} `) && !(/^\p{Ll}/u.test(text) && !/^(?:the|an?)\s/.test(text) && text.split(' ').length > 3);
 // "Subaru", "Subaru (to himself)" and "Natsuki Subaru" are all the player's character.
 const isPlayer = (name, players) => { const said = name.replace(/\s*[(（][^()（）]*[)）]$/, ''); return isPlayerName(said, players) || players.some(own => { const { how, weak, marked } = compareNames(said, own); return !!how && !weak && !marked; }); };
 // Who thinks what in a reply. A line without a name goes on with the thought above it.
@@ -170,7 +182,7 @@ export function parseChatter(body, players = []) {
   const result = [];
   let waiting = '';
   for (const line of lines(body)) {
-    const cut = split(line), name = cut && nameLike(cut.label) ? cut.label : '', text = squash(name ? cut.value : line.replace(BULLET, ''));
+    const cut = split(line), name = cut && nameLike(cut.label, result.map(item => item.name)) ? cut.label : '', text = squash(name ? cut.value : line.replace(BULLET, ''));
     if (name && !text) { waiting = saysNothing(name) ? '' : name; continue; }
     if (saysNothing(text) || (name && saysNothing(name))) { waiting = ''; continue; }
     if (!name && !waiting && result.length) { result.at(-1).text = clip(`${result.at(-1).text} ${text}`); continue; }
@@ -231,6 +243,11 @@ function readCustom(chat, block, latest, skip, names) {
   const rows = [...named.map(item => ({ label: item.label, value: found.get(fold(item.label)) ?? item.start })), ...(own ?? []).filter(row => !row.same).map(({ label, value }) => ({ label, value }))].filter(row => row.value);
   return rows.length || own ? { at, rows, text: null } : null;
 }
+// The thoughts one reply wrote, for the bar under it.
+export function replyThoughts(message, players = []) {
+  const body = storyReply(message) ? tagIn(message, PANEL_TAGS.chatter) : null;
+  return body === null ? [] : parseChatter(body, players).filter(item => item.text);
+}
 // Each panel as the story left it. Character thoughts belong to the latest reply
 // only; a custom block keeps what it said until a reply writes it again.
 // names: { user, char }, for a block that says {{user}} or {{char}}.
@@ -278,5 +295,5 @@ export function panelPrompt(blocks, { user = '', char = '', previous = null, not
     }
   }
   if (!skeleton.length) return '';
-  return `Reply panels: the reader sees these in the World State window, never in the story. In every roleplay reply, write them in a hidden HTML comment ${BLOCK_PLACEMENT}, each as its own tag, in this order. An OOC reply has none:\n<!--\n${skeleton.join('\n')}\n-->\n${rules.join('\n')}`;
+  return `Reply panels: the reader sees these in panels of their own, never in the story. In every roleplay reply, write them in a hidden HTML comment ${BLOCK_PLACEMENT}, each as its own tag, in this order. An OOC reply has none:\n<!--\n${skeleton.join('\n')}\n-->\n${rules.join('\n')}`;
 }

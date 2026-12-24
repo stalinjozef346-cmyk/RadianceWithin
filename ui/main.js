@@ -1,6 +1,6 @@
 import {icon,esc} from './ui.js';
 import {SYSTEMS,systemOf,systemOff,systemOn,systemSwitch} from './systems.js';
-import {switchSystem} from './system-switch.js';
+import {switchSystem,takeInStory} from './system-switch.js';
 import { withApprovedReports } from '../story-runtime-approvals.js';
 import {renderStory,handleStoryAction,handleStoryChange,renderStoryReports} from './story-panels.js';
 import {renderSettings,handleLanguageInput} from './settings-panel.js';
@@ -21,6 +21,9 @@ import {handleBondsAction} from './bonds-panels.js';
 import {renderAbilities,handleAbilitiesAction} from './abilities.js';
 import {handleSeedsAction,renderSeedsSection} from './seeds.js';
 import {renderWritingCheck,handleWritingAction} from './writing-check.js';
+import {DOCK_SIZE,dockSettings,renderDock} from './world-dock.js';
+import {shownBlocks,windowTabs} from './reply-panels.js';
+import {releaseName} from '../release/contract.js';
 import {STORAGE_KEY,LEGACY_STORAGE_KEYS,EXPORT_FORMAT,defaultValues,freshState,normalizeState,freshChatState} from './workspace-state.js';
 
 const UPSTREAM='https://github.com/Arif-salah/Megumin-Suite/tree/215d15b6c8bf5baf70f0f9bd3f18ce66b9cd175d';
@@ -34,7 +37,7 @@ const tabs=[
  {id:'addons',title:'Dialogue & Sounds',icon:'language',group:'preset',description:'Manage character colors and sound cues in your replies.'},
  {id:'writing',title:'Writing Check',icon:'feather',group:'preset',description:'A quiet look at recent replies for the habits the Writing Style already warns about.'},
  {id:'devmode',title:'Dev mode',icon:'code',group:'preset',description:'Import new versions of your preset, read every section, and choose the one SillyTavern receives.'},
- {id:'blocks',title:'Blocks',icon:'blocks',group:'extension',description:'Choose what the story keeps for you, and the tabs of the World State window.'},
+ {id:'blocks',title:'Blocks',icon:'blocks',group:'extension',description:'Choose what the story keeps for you, and what the World State window and the Character State bar show.'},
  {id:'world',title:'World State',icon:'globe',group:'extension',description:'A living record of the scene, the people in it, and what changes.'},
  {id:'inventory',title:'Inventory',icon:'archive',group:'extension',description:'Everything your character carries, and the money on them. Only yours.'},
  {id:'bonds',title:'Bonds',icon:'heart',group:'extension',description:'How each character feels about you, and why. Feelings change at the pace you set.'},
@@ -92,31 +95,40 @@ function forgetOtherChat() {
     if (state.values[`${name}.before`]) state.values[`${name}.before`] = null;
   }
 }
+// What the replies say, read from the host once for each click or redraw: nothing else runs meanwhile,
+// so only a save can change it.
+let chatReads = null;
+function fromChat(read) {
+  if (!chatReads) { chatReads = new Map(); queueMicrotask(() => { chatReads = null; }); }
+  if (!chatReads.has(read)) chatReads.set(read, bridge?.[read]?.() ?? null);
+  return chatReads.get(read);
+}
 function bindHost() {
   if (nativeMode) {
     state.nativeMode = true;
     state.host = {
       get hasChat() { return bridge?.hasChat !== false; },
       get sharing() { return bridge?.sharing === true; },
+      get dock() { return bridge?.dock ?? null; },
       get presetName() { return bridge?.presetName; },
       get presetMode() { return bridge?.presetMode ?? null; },
       useRelease: options => bridge?.useRelease?.(options),
       presetEdited: () => bridge?.presetEdited?.(),
       get storyUpdates() { return bridge?.readStoryUpdates?.((state.values['storyReports.approvals'] ?? []).map(item=>item.sourceId)) ?? null; },
-      get notebook() { return bridge?.readNotebook?.() ?? null; },
-      get worldState() { return bridge?.readWorldState?.() ?? null; },
-      get worldChanges() { return bridge?.readWorldChanges?.() ?? null; },
-      get bonds() { return bridge?.readBonds?.() ?? null; },
-      get abilities() { return bridge?.readAbilities?.() ?? null; },
-      get reputation() { return bridge?.readReputation?.() ?? null; },
-      get rivals() { return bridge?.readRivals?.() ?? null; },
-      get family() { return bridge?.readFamily?.() ?? null; },
-      get relations() { return bridge?.readRelations?.() ?? null; },
-      get blocks() { return bridge?.readBlocks?.() ?? null; },
-      get seeds() { return bridge?.readSeeds?.() ?? null; },
-      get body() { return bridge?.readBody?.() ?? null; },
-      get quests() { return bridge?.readQuests?.() ?? null; },
-      get colors() { return bridge?.readColors?.() ?? null; },
+      get notebook() { return fromChat('readNotebook'); },
+      get worldState() { return fromChat('readWorldState'); },
+      get worldChanges() { return fromChat('readWorldChanges'); },
+      get bonds() { return fromChat('readBonds'); },
+      get abilities() { return fromChat('readAbilities'); },
+      get reputation() { return fromChat('readReputation'); },
+      get rivals() { return fromChat('readRivals'); },
+      get family() { return fromChat('readFamily'); },
+      get relations() { return fromChat('readRelations'); },
+      get blocks() { return fromChat('readBlocks'); },
+      get seeds() { return fromChat('readSeeds'); },
+      get body() { return fromChat('readBody'); },
+      get quests() { return fromChat('readQuests'); },
+      get colors() { return fromChat('readColors'); },
       get writing() { return bridge?.readWriting?.(String(state.values['writing.window'])) ?? null; },
       get releaseStatus() { return bridge?.readReleaseStatus?.() ?? null; },
       get publicContextStatus() { return bridge?.publicContextStatus?.() ?? null; },
@@ -219,7 +231,21 @@ function noChat(){try{return nativeMode&&!!state.host&&state.host.hasChat===fals
 const SYSTEM_PAGES=new Set(['world','inventory','bonds','abilities','quests','body','family','layout','reputation','rivals','relationships','notebook','writing']);
 function renderNoChat(tab){
  const here=state.host.sharing?'':' The switch above is for new chats. Chats you have already used keep their own choice.';
- return `<section class="panel"><div class="panel-body"><div class="s-empty">${icon(tab.icon)}<h3>Open a chat to see this page</h3><p>Every chat keeps its own ${esc(tab.title)}. It fills in as you play.${here}</p></div></div></section>`;
+ return `<section class="panel"><div class="panel-body"><div class="s-empty">${icon(tab.icon)}<h3>Open a chat to see this page</h3><p>Every chat keeps its own ${esc(tab.title.replace(/^The /,''))}. It fills in as you play.${here}</p></div></div></section>`;
+}
+// "Open in the Background" under the World State's own switch: where the window stands and how large its text is.
+let dockRoom=null;
+function hostDock(){try{return nativeMode?state.host?.dock??null:null;}catch{return null;}}
+function renderDockRows(){
+ const dock=hostDock();if(!dock)return '';
+ dockRoom=dock.room;
+ const ids=windowTabs(shownBlocks(state.values).map(block=>block.id),{abilities:systemOn(state.values,'abilities'),layout:systemOn(state.values,'layout')});
+ return renderDock(dock,noChat()?'There is nothing to show in it until you open a chat.':!ids.length?'Everything in the window is off or hidden, so there is nothing to show in it.':systemOn(state.values,'world')?'':'World State is off, so its tab is not in the window.');
+}
+function setDock(patch){
+ let done=false;try{done=bridge?.setDock?.(patch)===true;}catch{done=false;}
+ if(!done)toast('This could not be changed. Close the workspace and open it again.',{error:true});
+ return done;
 }
 function toggleSystem(id){
  const system=systemOf(id);if(!system)return;
@@ -277,9 +303,9 @@ function render(){
  const system=SYSTEM_PAGES.has(tab.id),on=!system||systemOn(state.values,tab.id);
  const page=()=>tab.id==='settings'?renderSettings(state):tab.id==='quests'?renderQuests(displayState):tab.id==='body'?renderBodyState(displayState):tab.id==='family'?renderFamilyTree(state):tab.id==='layout'?renderBuildingLayout(state):tab.id==='reputation'?renderReputation(state):tab.id==='rivals'?renderRivals(state):tab.id==='relationships'?renderNPCRelationships(state):tab.id==='abilities'?renderAbilities(state):tab.id==='writing'?renderWritingCheck(state):tab.id==='devmode'?renderDevMode(state,api):renderStory(tab.id,state);
  // Planted Seeds is a system of its own on the World State page, so it stays there when that is off.
- // The story currencies are a setting on the Inventory page: quests and bounties use them too.
+ // The story currencies stay on the Inventory page while it is off: quests and bounties use them too.
  const beside=tab.id==='inventory'?renderCurrencyCard(state):'';
- const body=(system?systemSwitch(state,tab.id):'')+(away&&system&&tab.id!=='writing'?renderNoChat(tab)+beside:on?page():systemOff(state,tab.id)+(tab.id==='world'?renderSeedsSection(state):beside));
+ const body=(system?systemSwitch(state,tab.id,tab.id==='world'?renderDockRows():''):'')+(away&&system&&tab.id!=='writing'?renderNoChat(tab):on?page():systemOff(state,tab.id)+(tab.id==='world'?renderSeedsSection(state):beside));
  app.innerHTML=`<div class="app-shell">${renderSidebar()}<div class="main-shell" ${sidebarOpen?'inert':''}>${renderToolbar()}<main class="content-wrap" id="page-content" tabindex="-1">${renderPageHeader(tab)}${renderReleaseBanner()}${body}${away||!on?'':renderStoryReports(tab.id,state)}<footer class="content-footer"><span class="save-state ${dirty?'dirty':'saved'}">${icon(dirty?'clock':'check')}<span id="save-caption">${saveCaption()}</span></span><span>Built on Megumin Suite v11.5 · <a href="${UPSTREAM}" target="_blank" rel="noreferrer">Source & credits</a></span></footer></main></div></div>`;
  document.title=`${tab.title} · Radiance Within`;
  const nav=document.querySelector('.nav-scroll');if(nav)nav.scrollTop=navScroll;
@@ -292,7 +318,7 @@ function render(){
  if(tab.id==='layout')showCurrentRoom(app);
 }
 function saveCaption() {
-  if (!storageAvailable) return 'Unsaved · export to keep your changes';
+  if (!storageAvailable) return noChat() ? 'Unsaved' : 'Unsaved · export to keep your changes';
   if (dirty) return 'Saving changes…';
   return state.lastSaved ? 'Saved in this browser' : 'Ready';
 }
@@ -311,7 +337,7 @@ function saveNow() {
     if (restoreBlocked) throw new Error(restoreMessage);
     const candidate = canonical(state);
     candidate.lastSaved = new Date().toISOString();
-    if (nativeMode) bridge.save(candidate);
+    if (nativeMode) { bridge.save(candidate); chatReads = null; }
     else {
       if (staleTab || readRevision() !== savedRevision) { staleTab = true; throw new Error(STALE_TAB_MESSAGE); }
       const revision = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
@@ -344,9 +370,12 @@ function changed() {
 }
 function toast(message,{error=false}={}){
  if(!error&&!storageAvailable&&unsavedAt){const fresh=unsavedAt>0&&performance.now()-unsavedAt<100,said=unsavedAt===-1;unsavedAt=0;if(said)return;if(fresh){message=`Changed here, but not saved. ${saveProblem}`;error=true;}}
- const node=document.createElement('div');node.className=error?'toast is-error':'toast';node.setAttribute('role',error?'alert':'status');node.innerHTML=`${icon(error?'alert':'check')}<p>${esc(message)}</p>`;document.getElementById('toasts').appendChild(node);setTimeout(()=>{node.classList.add('hide');setTimeout(()=>node.remove(),250);},4800);}
+ const node=document.createElement('div');node.className=error?'toast is-error':'toast';node.setAttribute('role',error?'alert':'status');node.innerHTML=`${icon(error?'alert':'check')}<p>${esc(message)}</p>`;document.getElementById('toasts').appendChild(node);raiseToasts();setTimeout(()=>{node.classList.add('hide');setTimeout(()=>node.remove(),250);},4800);}
+// An open dialog covers the whole page and the messages with it, so they are lifted above it:
+// whatever is shown last in the browser’s top layer stands on top.
+function raiseToasts(){const box=document.getElementById('toasts');if(!box?.children?.length||!box.showPopover)return;box.hidePopover();box.showPopover();}
 const UNSAVED_BASELINE='\u0000unsaved';
-function modal({title,body,footer='',size='',dirty=false,baseline=null}){tokenPopover.reset();const focused=captureControlFocus(dialog);const same=dialog.open&&dialog.querySelector('#modal-title')?.textContent===title,scroll=same?dialog.scrollTop:0;dialog.className=size==='wide'?'wide':'';if(!dialog.open)lastFocus=document.activeElement;dialog.innerHTML=`<header class="modal-header"><h2 id="modal-title">${esc(title)}</h2><button class="icon-btn" data-action="close-modal" aria-label="Close dialog">${icon('close')}</button></header><div class="modal-body">${body}</div>${footer?`<footer class="modal-footer">${footer}</footer>`:''}`;if(!dialog.open)dialog.showModal();dialog.scrollTop=scroll;guardReturn=null;if(!same)guardFocus=null;dialog.setAttribute('aria-labelledby','modal-title');guardBaseline=dialog.querySelector('[data-guard-changes]')?(typeof baseline==='string'?baseline:dirty?UNSAVED_BASELINE:same&&guardBaseline!==null?guardBaseline:guardSnapshot()):null;if(!restoreControlFocus(dialog,focused))dialog.querySelector('button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),a[href]')?.focus({preventScroll:true});}
+function modal({title,body,footer='',size='',dirty=false,baseline=null}){tokenPopover.reset();const focused=captureControlFocus(dialog);const same=dialog.open&&dialog.querySelector('#modal-title')?.textContent===title,scroll=same?dialog.scrollTop:0;dialog.className=size==='wide'?'wide':'';if(!dialog.open)lastFocus=document.activeElement;dialog.innerHTML=`<header class="modal-header"><h2 id="modal-title">${esc(title)}</h2><button class="icon-btn" data-action="close-modal" aria-label="Close dialog">${icon('close')}</button></header><div class="modal-body">${body}</div>${footer?`<footer class="modal-footer">${footer}</footer>`:''}`;if(!dialog.open){dialog.showModal();raiseToasts();}dialog.scrollTop=scroll;guardReturn=null;if(!same)guardFocus=null;dialog.setAttribute('aria-labelledby','modal-title');guardBaseline=dialog.querySelector('[data-guard-changes]')?(typeof baseline==='string'?baseline:dirty?UNSAVED_BASELINE:same&&guardBaseline!==null?guardBaseline:guardSnapshot()):null;if(!restoreControlFocus(dialog,focused))dialog.querySelector('button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),a[href]')?.focus({preventScroll:true});}
 // Editors marked data-guard-changes ask before unsaved edits are thrown away.
 // The question appears in the same dialog, so the editor and its caret stay as they were.
 let guardBaseline=null,guardReturn=null,guardFocus=null;
@@ -366,14 +395,18 @@ const api={get state(){return state;},render,changed,toast,modal,closeModal,navi
 };
 installBuildingInteractions(api);
 installQuestInteractions(api);installRelationshipInteractions();
+// What the story tracked by itself is read from the replies of its chat. The copy that is exported holds it
+// as records, so another chat can show it; this chat stays as it is.
+const withStoryRecords=()=>nativeMode?takeInStory({...state,values:structuredClone(state.values)}):state;
 function exportPayload(){
   // Export must succeed even when the in-memory draft no longer passes strict validation
   // (the same condition that makes a save fail). Fall back to a tolerant, importable copy and
   // keep the untouched values beside it so nothing the user typed is lost.
   const base={format:EXPORT_FORMAT,schemaVersion:3,exportedAt:new Date().toISOString()};
-  try { return {payload:{...base,state:canonical(state)},repaired:false}; }
+  const copy=withStoryRecords();
+  try { return {payload:{...base,state:canonical(copy)},repaired:false}; }
   catch (error) {
-    const tolerant=canonical(state,false);
+    const tolerant=canonical(copy,false);
     let original=null;
     try { original=JSON.parse(JSON.stringify(state.values)); } catch {}
     return {payload:{...base,state:tolerant,repairNote:String(error?.message||error),originalValues:original},repaired:true};
@@ -384,7 +417,7 @@ const SETTINGS_FILE_BYTES=256*1024*1024,SETTINGS_FILE_LABEL='256 MB';
 function exportPreview(){const {payload,repaired}=exportPayload();
   const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'});
   const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='radiance-within-settings.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast((repaired?'Exported. Some entries exceeded workspace limits; the file keeps a trimmed importable copy plus your original text.':'Your workspace settings have been exported.'));}
-const SEARCH_TERMS={preset:'preset release core host portable companion',addons:'dialogue colors palette character assignment tracking cinematic sounds',blocks:'tracker stats bonds character thoughts inner chatter status reorder custom fields',world:'world state scene location time clock calendar date day season seasons time of year spring summer autumn fall winter weather atmosphere arc phase scene phase pace cast people npc mood agenda opinion hands holding carrying threads update manual offscreen off-screen stepped away status block card world state lorebook planted seeds seed future events coming threat assassin attack ambush promise visit appointment canon timeline incident hidden secret off screen days deadline foreshadowing',inventory:'inventory items belongings carry carried backpack bag pockets gear loot equipment wealth money coins purse cash gold silver story currency currencies economy',bonds:'bonds affection trust desire tension feelings opinion relationship romance pace pacing slow steady quick meter',abilities:'abilities ability spells spell skills skill techniques magic powers talents cost mana pros cons drawbacks limits cooldown secret revealed known picture image lorebook',quests:'quest quests task tasks objective objectives guild npc reward rewards mission progress assignment journal goblins',body:'body health injury injuries organs bones skeleton blood mana stamina armor armour protection fracture infection bleeding healing treatment damage trackers',family:'family tree relatives relationship mother father parents sister brother siblings children kids daughter son partner spouse guardians pets portrait photos growth age appearance personality template bot',layout:'building layout floor plan map indoor inside rooms doors windows furniture people occupants locations saved import export geometry',reputation:'fame infamy reputation renown recognition deeds feats bounty bounties wanted rumors rumours gossip news sources witnesses evidence public occupation connections family audience faction knowledge',rivals:'rival rivals rivalry competition competitor candidate proposal accept decline customize edit remove declined story tracking approach role condition injured missing dead duel contest character friendly friendship envy envious hostile antagonist villain growth lore grounding known history',relationships:'npc relationships recurring cast offscreen off-screen background bonds friendship partners dating marriage married spouse couple separation breakup conflict argument likes dislikes journal discovery connections',devmode:'dev mode developer preset version versions update import export engine json writing style txt reader read sections headings install frame live core prompt cot think prefill',notebook:'secrets truths hidden clues reveal mystery notebook journal',writing:'writing check ai slop gptisms cliche cliches clichés purple prose repetition repeated phrases repetitive tells smirk shiver anaphora negated contrast not but if openings wait hold on handoff what do you do stock lines echo unrealistic unnatural dialogue prose quality reminder',settings:'systems system toggle switch turn on off import export backup restore reset clear start over workspace saved settings storage chat story character preferences about radiance within source license'};
+const SEARCH_TERMS={preset:'preset release core host portable companion',addons:'dialogue colors palette character assignment tracking cinematic sounds',blocks:'tracker stats bonds character state bar thoughts inner chatter status reorder custom fields',world:'world state scene location time clock calendar date day season seasons time of year spring summer autumn fall winter weather atmosphere arc phase scene phase pace cast people npc mood agenda opinion hands holding carrying threads update manual offscreen off-screen stepped away status block card world state lorebook planted seeds seed future events coming threat assassin attack ambush promise visit appointment canon timeline incident hidden secret off screen days deadline foreshadowing',inventory:'inventory items belongings carry carried backpack bag pockets gear loot equipment wealth money coins purse cash gold silver story currency currencies economy',bonds:'bonds affection trust desire tension feelings opinion relationship romance pace pacing slow steady quick meter',abilities:'abilities ability spells spell skills skill techniques magic powers talents cost mana pros cons drawbacks limits cooldown secret revealed known picture image lorebook',quests:'quest quests task tasks objective objectives guild npc reward rewards mission progress assignment journal goblins',body:'body health injury injuries organs bones skeleton blood mana stamina armor armour protection fracture infection bleeding healing treatment damage trackers',family:'family tree relatives relationship mother father parents sister brother siblings children kids daughter son partner spouse guardians pets portrait photos growth age appearance personality template bot',layout:'building layout floor plan map indoor inside rooms doors windows furniture people occupants locations saved import export geometry',reputation:'fame infamy reputation renown recognition deeds feats bounty bounties wanted rumors rumours gossip news sources witnesses evidence public occupation connections family audience faction knowledge',rivals:'rival rivals rivalry competition competitor candidate proposal accept decline customize edit remove declined story tracking approach role condition injured missing dead duel contest character friendly friendship envy envious hostile antagonist villain growth lore grounding known history',relationships:'npc relationships recurring cast offscreen off-screen background bonds friendship partners dating marriage married spouse couple separation breakup conflict argument likes dislikes journal discovery connections',devmode:'dev mode developer preset version versions update import export engine json writing style txt reader read sections headings install frame live core prompt cot think prefill',notebook:'secrets truths hidden clues reveal mystery notebook journal',writing:'writing check ai slop gptisms cliche cliches clichés purple prose repetition repeated phrases repetitive tells smirk shiver anaphora negated contrast not but if openings wait hold on handoff what do you do stock lines echo unrealistic unnatural dialogue prose quality reminder',settings:'systems system toggle switch turn on off import export backup restore reset clear start over workspace saved settings storage chat story character preferences about radiance within source license'};
 function searchResults(query=''){
  const words=query.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
  // A page named so comes first, and saving or moving the whole workspace is in Settings.
@@ -424,18 +457,21 @@ async function validateImportedPictures(candidate) {
 }
 async function action(name,el={dataset:{}}){
  switch(name){
-  case'release:use':case'release:restore':{const result=await state.host?.useRelease?.({restore:name==='release:restore'});const outcome=result?.state;await checkRelease();if(RELEASE_RESULT[outcome])toast(RELEASE_RESULT[outcome],{error:!['added','selected'].includes(outcome)});else if(outcome==='changed')toast('The Radiance Within preset is selected. It was edited; you can restore it from the note at the top.');else toast('SillyTavern did not select the preset. Pick “Radiance Within v3.2.1” in the Chat Completion presets.',{error:true});render();return;}
+  case'release:use':case'release:restore':{const result=await state.host?.useRelease?.({restore:name==='release:restore'});const outcome=result?.state;await checkRelease();if(RELEASE_RESULT[outcome])toast(RELEASE_RESULT[outcome],{error:!['added','selected'].includes(outcome)});else if(outcome==='changed')toast('The Radiance Within preset is selected. It was edited; you can restore it from the note at the top.');else toast('SillyTavern did not select the preset. Pick “'+releaseName+'” in the Chat Completion presets.',{error:true});render();return;}
   case'mobile-nav':sidebarOpen=true;render();document.querySelector('.navigation-shell [data-nav]')?.focus();return;
   case'close-nav':sidebarOpen=false;render();document.querySelector('[data-action="mobile-nav"]')?.focus();return;
   case'toolbar-more':openWorkspaceActions();return;
   case'settings:sharing':{
    const on=!state.host?.sharing;
    if(dirty&&!saveNow()){toast(saveProblem,{error:true});return;}
-   let done=false;try{done=bridge?.setSharing?.(on)===true;}catch{/* Said below. */}
-   if(!done){toast('This could not be changed. Your browser’s storage may be full.',{error:true});return;}
+   let done=false,why='';try{done=bridge?.setSharing?.(on)===true;chatReads=null;}catch(error){why=/quota|storage is full/i.test(`${error?.name} ${error?.message}`)?'':error?.message||'';}
+   if(!done){toast(why||'This could not be changed. Your browser’s storage may be full.',{error:true});return;}
    render();toast(on?'Every bot and chat now uses these settings.':'Each chat keeps its own settings again.');return;
   }
   case'system:toggle':toggleSystem(el.dataset.system);return;
+  case'dock:toggle':{const on=!dockSettings(hostDock()).on;if(setDock({on})){render();toast(`Open in the Background is ${on?'on':'off'}.`);}return;}
+  case'dock:side':if(setDock({side:el.dataset.side}))render();return;
+  case'dock:size-reset':if(setDock({size:DOCK_SIZE.usual}))render();return;
   case'getting-started':openGettingStarted();return;
   case'search':openSearch();return;
   case'search-go':closeModal();navigate(el.dataset.page);return;
@@ -486,7 +522,7 @@ async function action(name,el={dataset:{}}){
    if(window.innerWidth<=960){sidebarOpen=true;render();}
    document.querySelector('.brand-tokens')?.focus({preventScroll:true});tokenPopover.show();return;
   }
-  case'reset':modal(nativeMode?{title:'Reset this chat’s workspace?',body:'<p>This clears what this chat’s workspace tracked and your edits to it. What earlier replies wrote does not come back; the next story reply starts the records again. Export a copy first if you want to keep them.</p><p><strong>Keep my settings</strong> starts again with the settings your chats carry: blocks, fields, switches and story currencies. <strong>Use the defaults</strong> starts from Radiance Within’s own settings, and new chats carry those from now on.</p>',footer:'<button class="btn" data-action="close-modal">Cancel</button><button class="btn btn-danger" data-action="confirm-reset-defaults">Use the defaults</button><button class="btn btn-danger" data-action="confirm-reset">Keep my settings</button>'}
+  case'reset':modal(nativeMode?{title:'Reset this chat’s workspace?',body:'<p>This clears what this chat’s workspace tracked, its story currencies and your edits to it. What earlier replies wrote does not come back; the next story reply starts the records again. Export a copy first if you want to keep them.</p><p><strong>Keep my settings</strong> starts again with the settings your chats carry: blocks, fields and switches. <strong>Use the defaults</strong> starts from Radiance Within’s own settings, and new chats carry those from now on.</p>',footer:'<button class="btn" data-action="close-modal">Cancel</button><button class="btn btn-danger" data-action="confirm-reset-defaults">Use the defaults</button><button class="btn btn-danger" data-action="confirm-reset">Keep my settings</button>'}
    :{title:'Reset this workspace?',body:'<p>This clears your edits and restores the starting workspace. Export a copy first if you want to keep your changes.</p>',footer:'<button class="btn" data-action="close-modal">Cancel</button><button class="btn btn-danger" data-action="confirm-reset">Reset workspace</button>'});return;
   case'confirm-reset':case'confirm-reset-defaults':inputRevision++;invalidateEditors();state=nativeMode&&bridge?.fresh&&name==='confirm-reset'?freshWorkspace({alone:true}):initialState();bindHost();leaveRepliesBehind();state.activeTab='settings';if(!nativeMode)restoreBlocked=false;{const saved=saveNow();closeModal();render();if(saved)toast(nativeMode?'This chat’s workspace was reset.':'The workspace was reset.');}return;
   case'save':case'save-close':{
@@ -528,7 +564,7 @@ document.addEventListener('click',async event=>{
 // A number field keeps its value inside its own min and max while typing.
 const fieldNumber=el=>{let n=Number(el.value);if(el.min!==''&&n<Number(el.min))n=Number(el.min);if(el.max!==''&&n>Number(el.max))n=Number(el.max);return n;};
 document.addEventListener('change',event=>{const el=event.target;if(handleRivalInput(event))return;if(handleLanguageInput(event,api))return;if(handleStoryChange(event,api))return;if(handleReputationChange(event))return;if(handleRelationshipChange(event,api))return;if(el.matches?.('[data-dev-select]')){void handleDevChange(event,api);return;}if(el.matches('[data-setting]')&&isSetting(el.dataset.setting)){state.values[el.dataset.setting]=el.type==='checkbox'?el.checked:(el.type==='number'||el.type==='range')?fieldNumber(el):el.value;changed();if(el.tagName==='SELECT'||el.type==='checkbox'||el.type==='range')render();}});
-document.addEventListener('input',event=>{const el=event.target;if(handleRivalInput(event))return;if(handleLanguageInput(event,api))return;if(handleRelationshipInput(event,api))return;if(el.id==='setting-search'){document.getElementById('search-results').innerHTML=searchResults(el.value);return;}if(el.matches('input[data-setting]:not([type=checkbox]),textarea[data-setting]')&&isSetting(el.dataset.setting)){if(el.type==='range'){const labels=el.previousElementSibling;if(labels?.classList.contains('s-range-labels')){const nums=labels.querySelectorAll('b');if(nums.length===2){nums[0].textContent=(100-Number(el.value))+'%';nums[1].textContent=el.value+'%';}}}state.values[el.dataset.setting]=(el.type==='number'||el.type==='range')?fieldNumber(el):el.value;changed();}});
+document.addEventListener('input',event=>{const el=event.target;if(el.id==='dock-size'){if(setDock({size:Number(el.value)})){const {size}=dockSettings(hostDock()),row=el.closest('.dock-choice');el.setAttribute('aria-valuetext',`${size}%`);row.querySelector('output').textContent=`${size}%`;row.querySelector('button').disabled=size===DOCK_SIZE.usual;}return;}if(handleRivalInput(event))return;if(handleLanguageInput(event,api))return;if(handleRelationshipInput(event,api))return;if(el.id==='setting-search'){document.getElementById('search-results').innerHTML=searchResults(el.value);return;}if(el.matches('input[data-setting]:not([type=checkbox]),textarea[data-setting]')&&isSetting(el.dataset.setting)){if(el.type==='range'){const labels=el.previousElementSibling;if(labels?.classList.contains('s-range-labels')){const nums=labels.querySelectorAll('b');if(nums.length===2){nums[0].textContent=(100-Number(el.value))+'%';nums[1].textContent=el.value+'%';}}}state.values[el.dataset.setting]=(el.type==='number'||el.type==='range')?fieldNumber(el):el.value;changed();}});
 document.addEventListener('keydown',event=>{
  if(tokenPopover.handleKeydown(event))return;
  if(handleRelationshipKeydown(event))return;
@@ -547,12 +583,15 @@ dialog.addEventListener('cancel',event=>{event.preventDefault();requestClose();}
 // Chrome may let a repeated Esc close the dialog without a cancel event it can stop.
 dialog.addEventListener('keydown',event=>{if(event.key!=='Escape'||event.defaultPrevented||event.isComposing)return;if(tokenPopover.handleKeydown(event))return;event.preventDefault();requestClose();});
 dialog.addEventListener('focusin',event=>{if(event.target.closest?.('[data-guard-changes]')&&event.target.matches?.('input,textarea,select'))guardFocus=event.target;});
-window.addEventListener('radiance-story-updated', () => {
+// One finished reply is told of several times within a moment: the page is drawn again once, with the last.
+let storyFrame = 0;
+window.addEventListener('radiance-story-updated', () => { storyFrame ||= requestAnimationFrame(() => { storyFrame = 0; storyUpdated(); }); });
+function storyUpdated() {
   if (nativeMode && state.activeTab === 'devmode' && !dialog.open) { void primeDevMode(api, {force: true}); return; }
   if (!nativeMode || !['blocks','world','inventory','bonds','abilities','relationships','layout','quests','body','family','reputation','rivals','addons','preset','notebook','writing'].includes(state.activeTab) || dialog.open) return;
   if (document.activeElement?.matches('input, textarea, select, [contenteditable="true"]')) return;
   render();
-});
+}
 // SillyTavern's Close button and Esc ask before the workspace goes away. An editor with
 // unsaved changes asks first, as its own Cancel does. When saving keeps failing, a
 // second Close within a few seconds closes without saving: the toast says so.
@@ -567,10 +606,12 @@ window.addEventListener('radiance-before-close', event => {
   if (Date.now() - blockedCloseAt < 8000) { blockedCloseAt = 0; return; }
   blockedCloseAt = Date.now();
   event.preventDefault();
-  toast('Your latest changes could not be saved. Export a copy in Settings to keep them, or press Close again to close without them.', {error: true});
+  toast(`Your latest changes could not be saved. ${noChat() ? 'Press' : 'Export a copy in Settings to keep them, or press'} Close again to close without them.`, {error: true});
 });
 window.addEventListener('pagehide',()=>{if(dirty)saveNow();});
 window.addEventListener('storage',event=>{if(!nativeMode&&(event.key===STORAGE_KEY||event.key===SAVE_REVISION_KEY)&&readRevision()!==savedRevision)staleTab=true;});
+// A wider or narrower screen can change whether the World State window fits beside the chat.
+window.addEventListener('resize',()=>{if(state.activeTab!=='world'||dialog.open)return;const room=hostDock()?.room;if(room!==dockRoom){dockRoom=room;render();}});
 window.addEventListener('resize',()=>{if(sidebarOpen&&window.innerWidth>960){sidebarOpen=false;render();}});
 // A chat save that cannot be read is kept as it is. You can download it, or start
 // this chat's workspace over (your carried settings stay), then import a backup.

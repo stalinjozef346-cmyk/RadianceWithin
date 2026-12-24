@@ -10,11 +10,11 @@ import { bondsTracked } from './ui/bonds-model.js';
 import { rivalNames } from './ui/rivals-tracking.js';
 import { questsTracked } from './ui/quest-tracking.js';
 import { abilitiesTracking } from './native-abilities.js';
-import { createStoryTime } from './native-story-time.js';
+import { storyTime } from './native-story-time.js';
 import { hiddenMark, isStoryReply } from './ui/reply-blocks.js';
+import { attachStorySlot } from './native-story-slot.js';
 
 const SLOT = 'radiance-within:reputation';
-const STORY_TYPES = ['normal', 'swipe', 'regenerate', 'continue'];
 
 // Every reply version that carries a Fame & Infamy update, oldest first, and
 // the characters the replies report on by name.
@@ -47,23 +47,13 @@ const list = value => Array.isArray(value) ? value : [];
 const publicName = values => { const name = typeof values?.['reputation.subjectName'] === 'string' ? values['reputation.subjectName'].trim() : ''; return name && name !== '{user}' ? name.slice(0, 80) : ''; };
 
 export function attachReputation({ getContext, currentScope, storage, isReleaseSelected }) {
-  const { eventSource, eventTypes, event_types } = getContext();
-  const types = eventTypes ?? event_types;
-  const listeners = [];
-  const read = createFameReader(), storyTime = createStoryTime();
-  let epoch = 0, slot = false, owner = null, disposed = false;
-  const on = (key, fn) => { if (types?.[key]) { listeners.push([types[key], fn]); eventSource.on(types[key], fn); } };
+  const read = createFameReader();
   function values(scope) {
     if (!scope || currentScope() !== scope) return null;
     try { const v = JSON.parse(storage.getItem(scope))?.values; return v && typeof v === 'object' ? v : null; } catch { return null; }
   }
   const enabled = scope => fameOn(values(scope));
   const userName = () => { const name = getContext().name1; return typeof name === 'string' ? name.trim().slice(0, 80) : ''; };
-  function clear() {
-    epoch++;
-    owner = null;
-    if (slot) { slot = false; getContext().setExtensionPrompt(SLOT, '', -1, 0, false, 0); }
-  }
   // Everyone the chat knows by name: a line about one of them is no group.
   const peopleOf = (v, found) => [...new Set([...list(v['world.cast']), ...list(v['bonds.people'])].map(person => person?.name).filter(name => typeof name === 'string').concat(rivalNames(v), found))];
   // The stored records with the replies' reports on top.
@@ -84,25 +74,7 @@ export function attachReputation({ getContext, currentScope, storage, isReleaseS
     const user = userName();
     return famePrompt(fameOf(v, chat, skip, user), { user, tracking: fameTracking(v), bonds: bondsTracked(v), quests: questsTracked(v), abilities: abilitiesTracking(v), alias: publicName(v), currencies: list(v['world.currencies']) });
   }
-  async function start(type, options, dryRun) {
-    if (dryRun !== false) return;
-    clear();
-    const kind = type || 'normal';
-    if (!STORY_TYPES.includes(kind) || options?.automatic_trigger || options?.quiet_prompt || options?.quietToLoud || options?.signal?.aborted) return;
-    const scope = currentScope(), chat = getContext().chat, version = epoch;
-    const current = () => !disposed && version === epoch && getContext().chat === chat && enabled(scope) && !options?.signal?.aborted;
-    if (!current()) return;
-    try {
-      if (await isReleaseSelected() !== true || !current()) return;
-      const prompt = promptFor(scope, kind);
-      if (!prompt || !current()) return;
-      owner = scope; slot = true;
-      // ST 1.19 IN_CHAT, depth zero, system role. Excluded from World Info scanning.
-      getContext().setExtensionPrompt(SLOT, prompt, 1, 0, false, 0, async () => current() && await isReleaseSelected() === true && current());
-    } catch { if (version === epoch) clear(); }
-  }
-  on('GENERATION_STARTED', start);
-  for (const type of ['CHAT_COMPLETION_SETTINGS_READY', 'GENERATION_ENDED', 'GENERATION_STOPPED', 'CHAT_CHANGED', 'CHAT_LOADED', 'CHAT_DELETED', 'GROUP_CHAT_DELETED', 'CHAT_RENAMED', 'PERSONA_CHANGED']) on(type, clear);
+  const slot = attachStorySlot({ getContext, currentScope, isReleaseSelected, name: SLOT, isOn: enabled, write: promptFor });
   return {
     // Fame & Infamy updates in the active transcript, for the workspace to show.
     // `times` holds the story time at each reply that reported something.
@@ -111,7 +83,7 @@ export function attachReputation({ getContext, currentScope, storage, isReleaseS
       if (fameOn(v)) for (const reply of replies) if (!(reply.index in times)) times[reply.index] = storyTime(v, chat, -1, userName()).timeAt(reply.index);
       return { replies, people, latest: Array.isArray(chat) ? chat.length : 0, user: userName(), times };
     },
-    refresh() { if (slot && !enabled(owner)) clear(); },
-    dispose() { disposed = true; clear(); for (const [type, fn] of listeners) (eventSource.removeListener ?? eventSource.off).call(eventSource, type, fn); },
+    refresh: slot.refresh,
+    dispose: slot.dispose,
   };
 }

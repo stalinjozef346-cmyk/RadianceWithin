@@ -50,7 +50,7 @@ export function renderSettings(state) {
       desc: everywhere ? 'A change in any chat now changes it in all of them. Turn this off and your other chats go back to the settings they had before.'
         : chat ? 'Off: a new bot or chat starts with the settings you changed last, and each chat then keeps its own. Turn this on and every chat uses the ones you see here.'
           : 'Off: a new bot or chat starts with these settings, and each chat then keeps its own. Turn this on and every chat uses these.' }) +
-    '<p class="settings-note">Your preset and engine version are already the same everywhere. What a story has tracked, its character colors and its currencies always stay with that chat.</p>', 'settings-reach') : '';
+    '<p class="settings-note">Your preset and engine version are already the same everywhere. What a story has tracked always stays with that chat.</p>', 'settings-reach') : '';
   // Every system's switch in one place. Each is the same one its own page shows.
   const systems = card('Systems', 'While a system is off, nothing about it is sent to the AI or read from replies. What it has recorded is kept.', `<div class="sys-list">${SYSTEMS.map(system => systemRow(state, system.id)).join('')}</div>`);
   return reach + renderLanguageCard(state) + systems + (!chat ? card('Workspace', 'Each chat has a workspace of its own.', '<p>Open a chat to export, import or reset its workspace.</p>') : card('Workspace', workspace, `<div class="button-row">

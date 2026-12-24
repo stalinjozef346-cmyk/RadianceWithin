@@ -82,49 +82,6 @@ test('The pop-up Body State tab: armour and gear, the body map with its status a
   assert.doesNotMatch(renderWorldCard({ view: {} }, { tab: 'body', scene, values: { 'bodyState.enabled': false } }), /bd-anatomy/);
 });
 
-test('The pop-up Bonds tab shows who is in the scene with their mood and meters, and everyone on request', () => {
-  const fields = [{ id: 'affection', label: 'Affection', type: 'meter', max: 100 }, { id: 'trust', label: 'Trust', type: 'meter', max: 100 }, { id: 'stance', label: 'Stance', type: 'text' }];
-  const bonds = { tracking: true, view: { fields, people: [{ name: 'Kadomon', values: { affection: 20, trust: 27 } }, { name: 'Emilia', values: { affection: 40, trust: 30, stance: 'Warming up' }, log: [{ at: 3, kind: 'change', field: 'Affection', applied: 1, reason: 'He got hurt saving the fruit' }] }] } };
-  const data = { view: { scene: {}, items: [], cast: [{ name: 'Emilia the half-elf', present: true, mood: 'Concerned' }, { name: 'Left Gate Guard', present: true }, { name: 'Kadomon', present: false, mood: 'Gruff' }] } };
-  const scene = { blocks: [{ id: 'world' }, { id: 'bonds' }] };
-  const html = renderWorldCard(data, { tab: 'bonds', scene, bonds });
-  // A bar with who is shown and Edit, as in Megumin's bond tracker.
-  assert.match(html, /<div class="rp-bonds-bar">[^]*?<button type="button" class="selected" data-rp-bonds="here"[^>]*aria-pressed="true">In this scene <b>2<\/b><\/button><button type="button" class="" data-rp-bonds="all"[^>]*>All characters <b>3<\/b><\/button>[^]*?data-nav="bonds">[^]*?Edit<\/button>/);
-  // One row per person here: the mood from the scene and the text fields on the left, the meters in a grid.
-  assert.match(html, /<article class="rp-bond-row"><div class="rp-bond-side">[^]*?<h3>Emilia<\/h3><\/header><dl class="rp-bond-words"><div><dt>Mood<\/dt><dd>Concerned<\/dd><\/div><div><dt>Stance<\/dt><dd>Warming up<\/dd><\/div><\/dl><\/div>/);
-  assert.match(html, /<div class="rp-bond-grid"><div class="rp-bond-meter"><span>Affection<\/span><strong>40<small>\/100<\/small><\/strong>/);
-  assert.match(html, /Message 3 · Affection \+1[^]*?He got hurt saving the fruit/);
-  assert.doesNotMatch(html, /<h3>Kadomon<\/h3>/);
-  assert.match(html, /1 more person is not in this scene\. <button type="button" class="rp-link" data-rp-bonds="all"/);
-  // Someone here with no bond yet stands at the starting values.
-  assert.match(html, /<h3>Left Gate Guard<\/h3>[^]*?<strong>0<small>\/100[^]*?Starting values\. Nothing has changed how they feel about you yet\./);
-  assert.match(html, /Bonds<\/span><span class="rp-tab-count" aria-label="2 people here, and how they feel about you">2</);
-  // Someone who left is kept in the full list once they have an opinion of you, which is shown.
-  const met = { view: { scene: {}, items: [], cast: [{ name: 'Emilia', present: true, opinion: 'A kind stranger' }, { name: 'Ram', present: false, opinion: 'A late riser' }, { name: 'Passer-by', present: false }] } };
-  const metHtml = renderWorldCard(met, { tab: 'bonds', scene, bonds, bondsAll: true });
-  assert.match(metHtml, /<h3>Emilia<\/h3>[^]*?<dt>Sees you as<\/dt><dd>A kind stranger<\/dd>/);
-  assert.match(metHtml, /<h3>Ram<\/h3><\/header><span class="rp-character-tag is-away">Not here<\/span>/);
-  assert.doesNotMatch(metHtml, /Passer-by/);
-  assert.doesNotMatch(renderWorldCard({ ...met, off: ['opinion'] }, { tab: 'bonds', scene, bonds, bondsAll: true }), /Sees you as/);
-  // Everyone: the people here first, the rest marked not here, with their mood from where they went.
-  const all = renderWorldCard(data, { tab: 'bonds', scene, bonds, bondsAll: true });
-  assert.match(all, /<h3>Emilia<\/h3><\/header><span class="rp-character-tag">In the scene<\/span>[^]*?<h3>Kadomon<\/h3><\/header><span class="rp-character-tag is-away">Not here<\/span><dl class="rp-bond-words"><div><dt>Mood<\/dt><dd>Gruff<\/dd>/);
-  assert.doesNotMatch(all, /more person is not in this scene/);
-  // A field with no usable maximum is read out of 100; a change with no message number leaves it out.
-  const odd = { tracking: true, view: { fields: [{ id: 'affection', label: 'Affection', type: 'meter', max: 0 }], people: [{ name: 'Emilia', values: { affection: 40 }, log: [{ kind: 'change', field: 'Affection', applied: 2 }] }] } };
-  const oddHtml = renderWorldCard(data, { tab: 'bonds', scene, bonds: odd });
-  assert.match(oddHtml, /<small>\/100<\/small><\/strong>[^]*?width:\d+%/);
-  assert.doesNotMatch(oddHtml, /NaN|Infinity|undefined/);
-  assert.match(oddHtml, /<p class="rp-bond-last"><strong>Affection \+2<\/strong>/);
-  // Moods switched off are not shown.
-  assert.doesNotMatch(renderWorldCard({ ...data, off: ['feelings'] }, { tab: 'bonds', scene, bonds }), /<dt>Mood<\/dt>/);
-  // Nobody else here.
-  const empty = renderWorldCard({ view: { ...data.view, cast: [] } }, { tab: 'bonds', scene, bonds });
-  assert.match(empty, /Nobody else is in this scene/);
-  assert.match(empty, /2 more people are not in this scene/);
-  assert.doesNotMatch(empty, /Bonds<\/span><span class="rp-tab-count/);
-});
-
 test('The pop-up World State tab is the workspace reply panel, with the place, a running clock and the scene', async () => {
   const { tickLiveClocks } = await import('../extension/ui/live-panels.js');
   const since = Date.UTC(2026, 11, 10, 12, 0);
@@ -171,21 +128,7 @@ test('The pop-up World State tab is the workspace reply panel, with the place, a
   assert.match(renderWorldCard({ ...data, tracking: false }, { tab: 'world', values: {} }), /World State is off/);
 });
 
-test('The pop-up keeps bonds honest about who is here, and waits quietly for an empty scene', async () => {
-  const { bondsHere } = await import('../extension/host-world-card.js');
-  const people = [{ name: 'Emilia', values: {} }, { name: 'Felt', values: {} }, { name: 'Kadomon', values: {} }, { name: 'Archive Keeper', values: {} }];
-  const bonds = { tracking: true, view: { fields: [{ id: 'trust', label: 'Trust', type: 'meter', max: 100 }], people } };
-  const cast = [{ name: "Emilia's father", present: true }, { name: "Felt's grandfather Rom", present: true }, { name: 'Kadomon the fruit vendor', present: true }, { name: 'the archive keeper', present: true }];
-  const split = bondsHere(bonds, { view: { cast } });
-  assert.deepEqual(split.here.map(person => person.name), ['Kadomon', 'Archive Keeper']);
-  // The others have no bond yet: they stand at the starting values.
-  assert.deepEqual(split.starting.map(person => person.name), ["Emilia's father", "Felt's grandfather Rom"]);
-  // With the people in the scene switched off, nobody is placed and nobody is marked here.
-  const off = bondsHere(bonds, { off: ['cast'], view: { cast } });
-  assert.equal(off.known, false);
-  const html = renderWorldCard({ off: ['cast'], view: { cast } }, { tab: 'bonds', scene: { blocks: [{ id: 'bonds' }] }, bonds });
-  assert.doesNotMatch(html, /In the scene|Not here|not in this scene|Also here|data-rp-bonds/);
-  assert.equal((html.match(/class="rp-bond-row"/g) || []).length, 4);
+test('The pop-up waits quietly for an empty scene and an empty block', () => {
   // A fresh chat says nothing is recorded yet, instead of empty phase bars.
   const fresh = renderWorldCard({ view: {} }, { tab: 'world', scene: { blocks: [{ id: 'world' }] }, values: {} });
   assert.match(fresh, /Nothing is recorded yet/);
@@ -196,7 +139,7 @@ test('The pop-up keeps bonds honest about who is here, and waits quietly for an 
 });
 
 test('The pop-up Inventory tab: the latest reply\'s changes, hands and money in boxes, belongings by where they are kept', () => {
-  const scene = { blocks: [{ id: 'world' }, { id: 'inventory' }, { id: 'chatter' }] };
+  const scene = { blocks: [{ id: 'world' }, { id: 'inventory' }] };
   const view = { scene: {}, cast: [{ name: 'Emilia', present: true, mood: 'Worried' }], player: { hands: 'A torch' },
     items: [{ name: 'Smartphone', qty: 1, note: 'Track suit pocket' }, { name: 'Cup noodles', qty: 3, note: 'Convenience store bag' }, { name: 'Corn potage', qty: 1, note: 'convenience store bag' }, { name: 'Apple <b>', qty: 2, note: '' }],
     wealth: [{ currency: 'copper', amount: 12 }] };
@@ -216,15 +159,6 @@ test('The pop-up Inventory tab: the latest reply\'s changes, hands and money in 
   // Hands switched off, or the World State paused: no hands box.
   assert.doesNotMatch(renderWorldCard({ view, off: ['hands'] }, { tab: 'inventory', scene }), /In your hands/);
   assert.doesNotMatch(renderWorldCard({ view, parts: { world: false, inventory: true } }, { tab: 'inventory', scene }), /In your hands/);
-  // Character thoughts: each thinker with their mood, three to a row.
-  const thoughts = renderWorldCard({ view }, { tab: 'chatter', scene: { ...scene, panels: { chatter: [{ name: 'Emilia', text: 'He is hiding something.' }, { name: 'Puck', text: 'Interesting boy.' }] } } });
-  assert.match(thoughts, /rp-thought-grid is-live[\s\S]*?<h3>Emilia<\/h3><span class="rp-thought-mood">Worried<\/span><\/div><\/header><blockquote>He is hiding something\.<\/blockquote>/);
-  assert.match(thoughts, /<h3>Puck<\/h3><\/div>/);
-  assert.doesNotMatch(renderWorldCard({ view, off: ['feelings'] }, { tab: 'chatter', scene: { ...scene, panels: { chatter: [{ name: 'Emilia', text: 'Hm.' }] } } }), /Worried/);
-  // Matched as Bonds matches names: "Emilia" is "Emilia the half-elf".
-  const longer = { ...view, cast: [{ name: 'Emilia the half-elf', present: true, mood: 'Curious' }] };
-  assert.match(renderWorldCard({ view: longer }, { tab: 'chatter', scene: { ...scene, panels: { chatter: [{ name: 'Emilia', text: 'Hm.' }] } } }), /<h3>Emilia<\/h3><span class="rp-thought-mood">Curious</);
-  assert.doesNotMatch(renderWorldCard({ view: longer, parts: { world: false } }, { tab: 'chatter', scene: { ...scene, panels: { chatter: [{ name: 'Emilia', text: 'Hm.' }] } } }), /Curious/);
 });
 
 test('The pop-up World State tab: the date in parts, a free-worded phase with no bar, and no head count with the cast switched off', () => {

@@ -116,3 +116,39 @@ test('the injury history agrees with the body: the author\'s record, a swiped re
   const twice = bodyHistory(read([{ is_user: true, mes: 'Ow.' }, reply(body('Left hand: light | | grazed knuckles\nLeft shoulder: severe | fracture | dislocated'))]));
   assert.deepEqual(twice.map(entry => [entry.id, entry.from, entry.severity, entry.note]), [['left_arm', null, 'severe', 'dislocated']]);
 });
+
+const told = (lines, stored = {}) => { const mes = body(lines); return projectBody(storedBody(stored), bodyReplyEntries(reply(mes), parseBodyReply(mes), 1)); };
+const hurt = view => [...view.regions, ...view.organs].filter(item => !['healthy', 'unassessed'].includes(item.severity)).map(item => `${item.id} ${item.severity} ${item.conditions.join('+')} ${item.note}`.trim());
+const resources = view => view.trackers.map(item => `${item.label} ${item.value}/${item.max}`);
+
+test('a wound of both sides is recorded on both', () => {
+  for (const [line, ids] of Object.entries({ 'Both legs': ['right_leg', 'left_leg'], Legs: ['right_leg', 'left_leg'], Feet: ['right_leg', 'left_leg'], Hands: ['right_arm', 'left_arm'], 'Both of his arms': ['right_arm', 'left_arm'], 'Left and right arm': ['right_arm', 'left_arm'], Lungs: ['right_lung', 'left_lung'], 'Both eyes': ['right_eye', 'left_eye'], Kidneys: ['right_kidney', 'left_kidney'], 'Left arm and left leg': ['left_arm', 'left_leg'], 'Head and neck': ['head'], Ribs: ['thorax'] }))
+    assert.deepEqual(hurt(told(`${line}: injured | burn | singed`)).map(item => item.split(' ')[0]).sort(), [...ids].sort(), line);
+  for (const line of ['Hand', 'Fingers', 'Arm and a leg']) assert.deepEqual([hurt(told(`${line}: injured`)), parseBodyReply(body(`${line}: injured`)).blocks[0].dropped], [[], 1], line);
+});
+
+test('resources keep their own names in every script', () => {
+  const own = (...labels) => ({ 'bodyState.trackersSet': true, 'bodyState.trackers': labels.map((label, n) => ({ id: `r${n}`, label, value: 100, max: 100, unit: '', color: '#9CC5FF' })) });
+  assert.deepEqual(resources(told('Выносливость: 48/100\nКонцентрация: 70/100', own('Мана', 'Выносливость', 'Концентрация'))), ['Мана 100/100', 'Выносливость 48/100', 'Концентрация 70/100']);
+  assert.deepEqual(resources(told('気力: 40/100', own('マナ', '気力'))), ['マナ 100/100', '気力 40/100']);
+  const view = told('Resource+: Мана 60/100\nResource+: Концентрация 40/100 ед\nResource+: السحر 5/10\nResource+: Żar 3/9', own());
+  assert.deepEqual(resources(view), ['Мана 60/100', 'Концентрация 40/100', 'السحر 5/10', 'Żar 3/9']);
+  assert.equal(new Set(view.trackers.map(item => item.id)).size, 4);
+  assert.deepEqual(storedBody({ ...own(), ...bodyValues(view) }).trackers.map(item => item.label), ['Мана', 'Концентрация', 'السحر', 'Żar'], 'they can be saved');
+  assert.deepEqual(resources(told('Blood: 4.990/5.000', own('Blood'))), ['Blood 4990/5000']);
+});
+
+test('full-width marks and digits are read like plain ones', () => {
+  const view = told('Left arm：injured｜bleeding｜刀傷\nResource＋：マナ ６０／１００', { 'bodyState.trackersSet': true, 'bodyState.trackers': [] });
+  assert.deepEqual([hurt(view), resources(view), view.dropped], [['left_arm injured bleeding 刀傷'], ['マナ 60/100'], 0]);
+});
+
+test('the example the AI is shown is no wound, and copying it changes nothing', () => {
+  const stored = { 'bodyState.trackers': [{ id: 'stamina', label: 'Stamina', value: 100, max: 100, unit: '', color: '#A9D996' }] };
+  const shown = bodyPrompt(projectBody(storedBody(stored), []), { user: 'Kit' }), example = /<!--[\s\S]*-->/.exec(shown)[0];
+  assert.match(example, /\nPart: level \| conditions \| /);
+  const mes = `Story.\n${example}`, view = projectBody(storedBody(stored), bodyReplyEntries(reply(mes), parseBodyReply(mes), 1));
+  assert.deepEqual([hurt(view), resources(view), view.dropped, view.lastUpdate], [[], ['Stamina 100/100'], 0, null]);
+  // The word of the example in front of a real line does no harm.
+  assert.deepEqual([hurt(told('Part: Left arm | injured | bleeding | a cut')), resources(told('Resource: Stamina 40/100', stored)), resources(told('Resource name: Stamina: 30/100', stored))], [['left_arm injured bleeding a cut'], ['Stamina 40/100'], ['Stamina 30/100']]);
+});

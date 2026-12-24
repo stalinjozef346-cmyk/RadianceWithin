@@ -1,0 +1,82 @@
+/* The World State window while it stands beside the chat ("Open in the Background", host-dock.js):
+   the same panels, laid out for its own narrow width. Everything is under .is-docked, so the large
+   window keeps its look. "Size" enlarges what is inside the same space. */
+#radiance-hud-window.is-docked .rw-ext { zoom: var(--dock-size, 1); }
+#radiance-hud-window.is-docked .radiance-hud-head { cursor: default; touch-action: auto; padding: .35rem .5rem; }
+#radiance-hud-window.is-docked :is(.radiance-hud-grip, .radiance-hud-close) { display: none; }
+#radiance-hud-window.is-writing .radiance-hud-where { color: #f1cc83; }
+#radiance-hud-window.is-writing .radiance-hud-where::before { background: #f1cc83; box-shadow: 0 0 6px #f1cc8399; }
+
+/* The tabs all in view, wrapped to as many rows as they need; in little room only the open one is named. */
+#radiance-hud-window.is-docked .rp-tabs { flex-wrap: wrap; overflow: visible; }
+#radiance-hud-window.is-docked .rp-tab { flex: 1 1 auto; min-height: 36px; padding: 6px 8px; gap: 5px; font-size: .75rem; border-bottom-width: 1px; }
+#radiance-hud-window.is-docked .rp-tab-count { font-size: .75rem; }
+@container (max-width: 270px) {
+  #radiance-hud-window.is-docked .rp-tab:not([data-rw-tab^="blk_"]) > .icon { display: block; }
+  #radiance-hud-window.is-docked .rp-tab:not(.active, [data-rw-tab^="blk_"]) > span:not(.rp-tab-count) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+#radiance-hud-window.is-docked .rp-panel { padding: 12px; }
+#radiance-hud-window.is-docked .rw-live-note { margin: 10px 12px 0; }
+#radiance-hud-window.is-docked .rp-no-blocks { flex-wrap: wrap; margin: 12px; }
+#radiance-hud-window.is-docked .rp-no-blocks > div { flex: 1 1 200px; }
+
+/* The header's Edit opens the tab's page, so the line at each tab's foot is not needed again here. */
+#radiance-hud-window.is-docked .rp-panel-foot .btn,
+#radiance-hud-window.is-docked :is([data-rw-panel="world"], [data-rw-panel="inventory"], [data-rw-panel="quests"], [data-rw-panel="body"], [data-rw-panel="abilities"]) > .rp-panel-foot { display: none; }
+
+/* Nothing smaller than 12 px at 100%. */
+#radiance-hud-window.is-docked :is(.rp-scene-label, .rp-date-parts small, .rp-facts dt, .w-phase-label, .bs-live-worn h4, .bs-live-zone > h4, .bs-live-worn dt, .bs-live-worn small,
+  .bs-live-condition > span, .bs-live-picked-top span, .bs-live-sub, .bs-scale-labels, .bs-scale-labels span, .bs-scale-unassessed, .bs-key h3, .bs-ring-value small, .bs-ring-amount, .bs-history-at,
+  .bs-condition-tag em, .bs-live-col > .bs-key .bs-section-title h3, .bs-live-key small, .bd-key-unexplored, .rp-bond-words dt) { font-size: .75rem; }
+
+/* World State: time and weather side by side, then the date and the place across. */
+#radiance-hud-window.is-docked .rp-scene-boxes { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
+#radiance-hud-window.is-docked .rp-scene-boxes:not(.rp-inv-boxes) > .rp-scene-box { grid-column: auto; padding: 9px 12px; }
+#radiance-hud-window.is-docked .rp-scene-boxes:not(.rp-inv-boxes) > :is(.is-date, .is-place) { grid-column: 1 / -1; order: 1; }
+#radiance-hud-window.is-docked .rp-scene-boxes:not(.rp-inv-boxes, :has(> .is-weather)) > .is-time, #radiance-hud-window.is-docked .rp-scene-boxes:not(.rp-inv-boxes, :has(> .is-time)) > .is-weather { grid-column: 1 / -1; }
+#radiance-hud-window.is-docked .rp-scene-mood { margin: 0 0 12px; padding: 8px 12px; }
+#radiance-hud-window.is-docked :is(.rp-character-grid.is-compact, .rp-inv-groups, .rp-away, .rp-reply-changes, .w-log) { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+#radiance-hud-window.is-docked .rp-you.is-compact { margin-bottom: 0; }
+#radiance-hud-window.is-docked .rp-character-mood { white-space: normal; }
+#radiance-hud-window.is-docked .rp-drawer > summary { flex-wrap: wrap; gap: 4px 8px; padding: 8px 34px 8px 12px; position: relative; }
+#radiance-hud-window.is-docked .rp-drawer > summary > .icon:last-child { position: absolute; right: 12px; top: 15px; }
+#radiance-hud-window.is-docked .rp-drawer-preview { display: none; }
+#radiance-hud-window.is-docked .rp-phase-dock { position: static; margin: 12px -12px -12px; padding: 10px 12px 12px; }
+#radiance-hud-window.is-docked .rp-phase-dock .w-phase { grid-template-columns: auto minmax(0, 1fr); gap: 5px 10px; align-items: baseline; }
+#radiance-hud-window.is-docked .rp-phase-dock .w-phase strong { white-space: normal; overflow: visible; }
+#radiance-hud-window.is-docked .rp-phase-dock .w-phase-bar { grid-column: 1 / -1; }
+@container rw-live-panel (max-width: 250px) {
+  #radiance-hud-window.is-docked .rp-scene-boxes { grid-template-columns: minmax(0, 1fr); }
+  #radiance-hud-window.is-docked .rp-drawer > summary > .icon:first-child { display: none; }
+}
+@container rw-live-panel (min-width: 540px) {
+  #radiance-hud-window.is-docked :is(.rp-character-grid.is-compact, .rp-inv-groups, .rp-away) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* Inventory: the coins two to a row, what you hold and each place across. */
+#radiance-hud-window.is-docked .rp-inv-boxes > .rp-scene-box { padding: 9px 12px; }
+#radiance-hud-window.is-docked .rp-inv-boxes .is-hands { grid-column: 1 / -1; }
+#radiance-hud-window.is-docked :is(.rp-inv-changes, .rp-inv-changes ul, .rp-inv-changes li) { min-width: 0; max-width: 100%; }
+#radiance-hud-window.is-docked .rp-inv-changes li span { min-width: 0; overflow-wrap: anywhere; }
+
+/* Quests: the header repeats the tab's own name, so only the filters stay. */
+#radiance-hud-window.is-docked .qt-hud .qt-journal-header { display: none; }
+#radiance-hud-window.is-docked .qt-hud .qt-filters { width: 100%; margin-bottom: 10px; overflow: visible; flex-wrap: wrap; }
+#radiance-hud-window.is-docked .qt-hud .qt-filter { flex: 1 1 auto; justify-content: center; padding: 6px 8px; font-size: .8125rem; }
+
+/* Body State: the body first, then its numbers and history, then the armour. */
+#radiance-hud-window.is-docked .bs-live { gap: 10px; }
+#radiance-hud-window.is-docked .bs-live-col.is-gear { order: 1; }
+#radiance-hud-window.is-docked .bs-live-layers { flex-wrap: nowrap; }
+#radiance-hud-window.is-docked .bd-orientation { font-size: 24px; }
+#radiance-hud-window.is-docked .bs-live-layers button { padding: 4px 9px; }
+@container rw-live-panel (max-width: 250px) { #radiance-hud-window.is-docked .bs-live-layers button { padding: 4px 5px; } #radiance-hud-window.is-docked .bs-scale-labels > span:nth-child(5) { visibility: hidden; } }
+#radiance-hud-window.is-docked .bs-ring-list { grid-template-columns: repeat(auto-fill, minmax(86px, 1fr)); }
+@container rw-live-panel (max-width: 290px) { #radiance-hud-window.is-docked .bs-scale-labels > span:is(:nth-child(2), :nth-child(4)) { visibility: hidden; } }
+
+/* Abilities and the floor plan, one under the other. */
+#radiance-hud-window.is-docked .rp-abilities { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+#radiance-hud-window.is-docked .bl-panel { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+/* A plan this small names no rooms on the map itself: the open one is named above it, the others in the list below. */
+@container rw-live-panel (max-width: 520px) { #radiance-hud-window.is-docked .bd-room-label { display: none; } }
+#radiance-hud-window.is-docked .rp-custom-fields > div { grid-template-columns: minmax(0, 1fr); gap: 2px; padding: 9px 0; }

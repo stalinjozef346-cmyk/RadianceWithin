@@ -117,7 +117,7 @@ test('Each story reply receives Abilities while they are on; a swipe does not se
   const [key, text, position, depth, scan] = f.slot.at(-1);
   assert.deepEqual([key, position, depth, scan], ['radiance-within:abilities', 1, 0, false]);
   assert.match(text, /- Frost Lance \(Spell\)[\s\S]*Who knows: only Kai/);
-  await f.emit('GENERATION_ENDED');
+  await f.emit('CHAT_COMPLETION_SETTINGS_READY', { type: 'normal' });
   assert.equal(f.slot.at(-1)[1], '');
   f.ctx.chat.push({ is_user: true, mes: 'I cast it at the door.' }, { is_user: false, send_date: 'r1', swipe_id: 0, mes: block('Revealed: Frost Lance -> Mira (she was in the hall)') });
   assert.deepEqual(abilities.read().replies.map(reply => reply.index), [1]);
@@ -125,7 +125,7 @@ test('Each story reply receives Abilities while they are on; a swipe does not se
   assert.match(f.slot.at(-1)[1], /Who knows: Kai and Mira/);
   await f.emit('GENERATION_STARTED', 'swipe', {}, false);
   assert.match(f.slot.at(-1)[1], /Who knows: only Kai/);
-  // Quiet and automatic generations get nothing.
+  // Quiet generations get nothing.
   const before = f.slot.length;
   await f.emit('GENERATION_STARTED', 'quiet', {}, false);
   assert.ok(f.slot.slice(before).every(args => args[1] === ''));

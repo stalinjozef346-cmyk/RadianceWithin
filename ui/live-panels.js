@@ -1,30 +1,28 @@
-import { icon, esc, get, initialOf } from './ui.js';
+import { icon, esc, bdi, get, initialOf } from './ui.js';
 import { bodyInjuryCount, renderBodyLive } from './body-state.js';
 import { renderQuestHUD } from './quest-state.js';
 import { questView } from './quest-model.js';
 import { phaseRow } from './world-panels.js';
-import { DETAIL_PART, NPC_FIELDS, PLAYER_FIELDS, SCENE_PART, formatAmount, sameName, wealthRows, conditionOf, placeLabel } from './world-model.js';
+import { DETAIL_PART, NPC_FIELDS, PLAYER_FIELDS, SCENE_PART, formatAmount, wealthRows, conditionOf, placeLabel } from './world-model.js';
 import { changeHistory, itemTitle } from './inventory-log.js';
 import { addMinutes, CLOCK_GAP_CAP, dateParts } from './world-clock.js';
 import { changeText } from './bonds-panels.js';
-import { LIMIT_TEXT, shown, valueOf } from './bonds-model.js';
+import { shown, signed, valueOf } from './bonds-model.js';
 import { renderBuildingPanel } from './building-layout.js';
 import { renderAbilitiesLive } from './abilities-live.js';
 import { windowTabs } from './reply-panels.js';
 import { systemOn } from './systems.js';
 
 // The World State pop-up's panels: World State, Inventory, Quests & Tasks,
-// Body State, Abilities, Bonds, Character thoughts, your own blocks and the
-// Building Layout's floor plan, drawn from what
-// this chat's story has tracked so far (renderLivePanels). The pop-up beside
-// the message box shows them (host-world-card.js).
+// Body State, Abilities, your own blocks and the Building Layout's floor plan,
+// drawn from what this chat's story has tracked so far (renderLivePanels). The
+// pop-up beside the message box shows them (host-world-card.js). Character
+// thoughts and Bonds are in the bar under each reply (renderCharacterState).
 const BUILTIN_BLOCKS = [
   { id: 'world', label: 'World State', symbol: 'pin' },
   { id: 'inventory', label: 'Inventory', symbol: 'archive' },
   { id: 'quests', label: 'Quests & Tasks', symbol: 'flag' },
   { id: 'body', label: 'Body State', symbol: 'activity' },
-  { id: 'chatter', label: 'Character thoughts', symbol: 'message' },
-  { id: 'bonds', label: 'Bonds', symbol: 'heart' },
   { id: 'layout', label: 'Building Layout', symbol: 'home' },
   { id: 'abilities', label: 'Abilities', symbol: 'wand' },
 ];
@@ -110,38 +108,29 @@ function renderReplyChanges(live, fold) {
   const changes = live.changes;
   if (!changes || !Number.isSafeInteger(changes.at)) return '';
   const lines = [];
-  const was = (from, to) => from && from !== to ? `<span class="rp-was">was ${esc(from)}</span>` : '';
-  for (const item of changes.scene ?? []) lines.push({ short: item.label, html: `<b>${esc(item.label)}</b><span>${esc(item.to)}</span>${item.id === 'clock' ? '' : was(item.from, item.to)}` });
-  for (const item of changes.arrived ?? []) lines.push({ short: `${item.name} ${item.back ? 'came back' : 'arrived'}`, html: `<b>${esc(item.name)}</b><span>${item.back ? 'Came back into the scene' : 'Arrived in the scene'}${item.mood ? `, ${esc(item.mood)}` : ''}</span>`, tone: 'up' });
-  for (const item of changes.left ?? []) lines.push({ short: `${item.name} left`, html: `<b>${esc(item.name)}</b><span>Stepped away${item.note ? ` (${esc(item.note)})` : ''}</span>`, tone: 'down' });
+  const was = (from, to) => from && from !== to ? `<span class="rp-was">was ${bdi(from)}</span>` : '';
+  for (const item of changes.scene ?? []) lines.push({ short: esc(item.label), html: `<b>${esc(item.label)}</b><span>${esc(item.to)}</span>${item.id === 'clock' ? '' : was(item.from, item.to)}` });
+  for (const item of changes.arrived ?? []) lines.push({ short: `${bdi(item.name)} ${item.back ? 'came back' : 'arrived'}`, html: `<b>${esc(item.name)}</b><span>${item.back ? 'Came back into the scene' : 'Arrived in the scene'}${item.mood ? `, ${bdi(item.mood)}` : ''}</span>`, tone: 'up' });
+  for (const item of changes.left ?? []) lines.push({ short: `${bdi(item.name)} left`, html: `<b>${esc(item.name)}</b><span>Stepped away${item.note ? ` (${bdi(item.note)})` : ''}</span>`, tone: 'down' });
   // "What you hold", "Emilia’s mood": a change named in a few words for the folded summary.
-  const named = (who, id, label) => id === 'hands' ? (who ? `what ${who} holds` : 'what you hold') : id === 'opinion' ? `${who}’s opinion of you` : who ? `${who}’s ${label.toLowerCase()}` : `your ${label.toLowerCase()}`;
   const upper = text => text.charAt(0).toUpperCase() + text.slice(1);
-  for (const item of changes.you ?? []) lines.push({ short: upper(named('', item.id, item.label)), html: `<b>You · ${esc(item.label)}</b><span>${esc(item.to)}</span>${was(item.from, item.to)}` });
-  for (const item of changes.people ?? []) lines.push({ short: upper(named(item.name, item.id, item.label)), html: `<b>${esc(item.name)} · ${esc(item.label)}</b><span>${esc(item.to)}</span>${was(item.from, item.to)}` });
+  const named = (who, id, label) => id === 'hands' ? (who ? `What ${bdi(who)} holds` : 'What you hold') : id === 'opinion' ? `${bdi(upper(who))}’s opinion of you` : `${who ? `${bdi(upper(who))}’s` : 'Your'} ${esc(label.toLowerCase())}`;
+  for (const item of changes.you ?? []) lines.push({ short: named('', item.id, item.label), html: `<b>You · ${esc(item.label)}</b><span>${esc(item.to)}</span>${was(item.from, item.to)}` });
+  for (const item of changes.people ?? []) lines.push({ short: named(item.name, item.id, item.label), html: `<b>${bdi(item.name)} · ${esc(item.label)}</b><span>${esc(item.to)}</span>${was(item.from, item.to)}` });
   for (const item of changes.items ?? []) {
     const gained = item.to > item.from;
     const text = item.from === 0 ? `Picked up${item.to > 1 ? ` ×${item.to}` : ''}` : item.to === 0 ? 'No longer carried' : `×${item.from} → ×${item.to}`;
-    lines.push({ short: `${gained ? '+' : '−'}${item.name}`, html: `<b>${esc(item.name)}</b><span>${esc(text)}</span>`, tone: gained ? 'up' : 'down' });
+    lines.push({ short: `${gained ? '+' : '−'}${bdi(item.name)}`, html: `<b>${esc(item.name)}</b><span>${esc(text)}</span>`, tone: gained ? 'up' : 'down' });
   }
-  for (const item of changes.moved ?? []) lines.push({ short: `${itemTitle(item.name)} moved`, html: `<b>${esc(itemTitle(item.name))}</b><span>Now kept: ${esc(item.to)}</span>${was(item.from, item.to)}` });
+  for (const item of changes.moved ?? []) lines.push({ short: `${bdi(itemTitle(item.name))} moved`, html: `<b>${esc(itemTitle(item.name))}</b><span>Now kept: ${bdi(item.to)}</span>${was(item.from, item.to)}` });
   for (const item of changes.money ?? []) {
     const delta = Math.round((item.to - item.from) * 100) / 100;
-    lines.push({ short: `${delta > 0 ? '+' : '−'}${formatAmount(Math.abs(delta))} ${item.currency}`, html: `<b>${esc(upper(item.currency))}</b><span>${esc(formatAmount(item.from))} → ${esc(formatAmount(item.to))} (${delta > 0 ? '+' : '−'}${esc(formatAmount(Math.abs(delta)))})</span>`, tone: delta > 0 ? 'up' : 'down' });
+    lines.push({ short: `${delta > 0 ? '+' : '−'}${esc(formatAmount(Math.abs(delta)))} ${bdi(item.currency)}`, html: `<b>${esc(upper(item.currency))}</b><span>${esc(formatAmount(item.from))} → ${esc(formatAmount(item.to))} (${delta > 0 ? '+' : '−'}${esc(formatAmount(Math.abs(delta)))})</span>`, tone: delta > 0 ? 'up' : 'down' });
   }
   for (const thread of changes.opened ?? []) lines.push({ short: 'New thread', html: `<b>New thread</b><span>${esc(thread)}</span>` });
   for (const thread of changes.closed ?? []) lines.push({ short: 'Thread resolved', html: `<b>Resolved</b><span>${esc(thread)}</span>`, tone: 'up' });
-  // Bonds that moved in the same reply.
-  const bonds = live.bonds && live.bonds.tracking !== false && Array.isArray(live.bonds.view?.people) ? live.bonds.view.people : [];
-  for (const person of bonds) {
-    for (const entry of Array.isArray(person.log) ? person.log : []) {
-      if (entry?.at !== changes.at || (entry.kind !== 'change' && entry.kind !== 'set')) continue;
-      const tone = entry.kind === 'change' ? (entry.applied > 0 ? 'up' : entry.applied < 0 ? 'down' : '') : '';
-      lines.push({ short: `${person.name}: ${changeText(entry)}`, html: `<b>${esc(person.name)} · Bond</b><span>${esc(changeText(entry))}</span>${entry.reason ? `<small>${esc(entry.reason)}</small>` : ''}`, tone });
-    }
-  }
   const preview = lines.slice(0, 3).map(line => line.short).join(' · ') + (lines.length > 3 ? ` · ${lines.length - 3} more` : '');
-  const count = lines.length ? `<span class="rp-drawer-count is-accent">${lines.length} ${lines.length === 1 ? 'change' : 'changes'}</span><span class="rp-drawer-preview">${esc(preview)}</span>` : '<span class="rp-drawer-count">No changes</span>';
+  const count = lines.length ? `<span class="rp-drawer-count is-accent">${lines.length} ${lines.length === 1 ? 'change' : 'changes'}</span><span class="rp-drawer-preview">${preview}</span>` : '<span class="rp-drawer-count">No changes</span>';
   const body = lines.length ? `<ul class="rp-reply-changes">${lines.map(line => `<li${line.tone ? ` class="is-${line.tone}"` : ''}>${line.html}</li>`).join('')}</ul>` : `<p class="rp-drawer-empty">Message ${esc(changes.at)}, the latest reply, changed nothing the World State tracks.</p>`;
   return fold('changes', 'refresh', 'Changed this reply', count, body, ' is-changes');
 }
@@ -211,74 +200,56 @@ function renderInventory(state, model, live) {
   return renderLiveInventory(state, model, live);
 }
 
-// Bonds, for the people in this scene or everyone (renderLiveBonds).
-function renderBonds(state, model, live) {
-  if (!live.bonds) return emptyPanel('Open a chat to see its bonds.');
-  const view = live.bonds.view ?? {}, fields = Array.isArray(view.fields) ? view.fields : [];
-  const all = Array.isArray(view.people) ? view.people : [];
-  if (!fields.length) return emptyPanel('Bonds has no fields yet. Add them on the Bonds page.', go('Open Bonds', 'bonds', 'heart'));
-  return renderLiveBonds(live, fields, all);
+// ------------------------------------------------------ Character State --
+// The bar under a story reply: what the people in it thought, then how they felt
+// about you once it ended (host-character-state.js). live:
+// thoughts: [{ name, text }] of that reply. moods: each thinker's mood then, by name.
+// bonds: null, or { fields, people, here, starting, known, moods, opinions, at }, with
+// at the number of that reply's message. bondsAll: everyone, not only the people there.
+export function renderCharacterState({ thoughts = [], moods = {}, bonds = null, bondsAll = false } = {}) {
+  return (thoughts.length ? renderThoughts(thoughts, moods) : '') + (bonds ? renderBonds(bonds, bondsAll) : '');
 }
-
-// The Bonds tab in a chat, after Megumin's bond tracker: a bar that shows the
-// people in this scene or everyone, with Edit, then one row per person: their
-// mood in the scene and their text fields on the left, the meters in a grid
-// with their numbers, and the latest change and its reason.
-function renderLiveBonds(live, fields, all) {
-  const known = live.bonds.known !== false;
-  // People met who have no bond yet stand at the starting values, after those who have one.
-  const starting = Array.isArray(live.bonds.starting) ? live.bonds.starting : [], met = [...all, ...starting];
-  const here = known ? [...live.bonds.here ?? [], ...starting.filter(person => person.present)] : all;
-  const everyone = !known || live.bondsAll === true;
+const saidOf = (map, name) => map && Object.hasOwn(map, name) && typeof map[name] === 'string' ? map[name].trim() : '';
+function renderThoughts(thoughts, moods) {
+  const cards = thoughts.map(({ name, text }) => { const mood = saidOf(moods, name); return `<article class="rp-thought"><header><span class="rp-initial" aria-hidden="true">${esc(initialOf(name || '?'))}</span><div><h4>${esc(name || 'Someone')}</h4>${mood ? `<span class="rp-thought-mood">${esc(mood)}</span>` : ''}</div></header><blockquote>${esc(text)}</blockquote></article>`; });
+  return `<section class="rp-state-part"><header><h3>${icon('message')}Character thoughts</h3></header><div class="rp-thought-grid">${cards.join('')}</div></section>`;
+}
+// One row per person: their mood in the scene and their text fields on the left, the meters
+// in a grid with their numbers, and what this reply changed and why, or the change before it.
+function renderBonds(bonds, bondsAll) {
+  const { fields, people, starting = [], known = true, at = null } = bonds, met = [...people, ...starting];
+  const here = known ? [...bonds.here ?? [], ...starting.filter(person => person.present)] : met, away = met.length - here.length;
+  const everyone = known && away > 0 && bondsAll;
   const stamp = person => person.updatedAt || person.addedAt || 0;
-  const people = everyone ? [...met].sort((a, b) => Number(here.includes(b)) - Number(here.includes(a)) || stamp(b) - stamp(a)) : here;
-  const moods = live.bonds.moods && typeof live.bonds.moods === 'object' ? live.bonds.moods : {};
-  const opinions = live.bonds.opinions && typeof live.bonds.opinions === 'object' ? live.bonds.opinions : {};
-  const saidOf = (map, person) => Object.hasOwn(map, person.name) && typeof map[person.name] === 'string' ? map[person.name].trim() : '';
-  const meters = fields.filter(field => field.type === 'meter' || field.type === 'number');
-  const words = fields.filter(field => field.type !== 'meter' && field.type !== 'number');
-  const choice = (id, label, n, on) => `<button type="button" class="${on ? 'selected' : ''}" data-rp-bonds="${id}" data-focus-key="bonds:${id}" aria-pressed="${on}">${esc(label)} <b>${esc(n)}</b></button>`;
-  const switcher = known ? `<div class="segmented" role="group" aria-label="Who is shown">${choice('here', 'In this scene', here.length, !everyone)}${choice('all', 'All characters', met.length, everyone)}</div>` : '';
-  const bar = `<div class="rp-bonds-bar"><div><h3>Bonds</h3><p>${everyone ? 'How everyone you have met feels about you' : 'How the people in this scene feel about you'}</p></div><div class="rp-bonds-tools">${switcher}<button type="button" class="btn btn-sm" data-nav="bonds">${icon('pen')}Edit</button></div></div>`;
+  const listed = known && !everyone ? here : [...met].sort((a, b) => Number(here.includes(b)) - Number(here.includes(a)) || stamp(b) - stamp(a));
+  const meters = fields.filter(field => field.type === 'meter' || field.type === 'number'), words = fields.filter(field => !meters.includes(field));
+  const choice = (id, label, n, on) => `<button type="button" class="${on ? 'selected' : ''}" data-rp-bonds="${id}" aria-pressed="${on}">${esc(label)} <b>${esc(n)}</b></button>`;
+  // Everyone is here, or nobody knows who is: there is nothing to choose.
+  const switcher = away > 0 ? `<div class="segmented" role="group" aria-label="Whose bonds are shown">${choice('here', 'In this scene', here.length, !everyone)}${choice('all', 'All characters', met.length, everyone)}</div>` : '';
   const meter = (field, raw) => { const value = Number.isFinite(Number(raw)) ? Number(raw) : 0, max = Number(field.max) > 0 ? Number(field.max) : 100; return field.type === 'meter'
     ? `<div class="rp-bond-meter"><span>${esc(field.label)}</span><strong>${esc(shown(Math.round(value * 10) / 10))}<small>/${esc(max)}</small></strong><div class="rp-meter-track" role="meter" aria-label="${esc(field.label)}" aria-valuemin="0" aria-valuemax="${esc(max)}" aria-valuenow="${esc(Math.round(value))}"><span style="width:${Math.max(0, Math.min(100, value / max * 100))}%"></span></div></div>`
     : `<div class="rp-bond-meter is-plain"><span>${esc(field.label)}</span><strong>${esc(shown(Math.round(value * 10) / 10))}</strong></div>`; };
+  // How much of an ask counted, and why less, is on the Bonds page.
+  const change = entry => {
+    const now = entry.at === at, moved = entry.kind === 'change' ? entry.applied : 0;
+    const said = entry.kind === 'change' ? `${entry.field} ${signed(entry.applied ?? 0)}${entry.major ? ' · turning point' : ''}` : changeText(entry);
+    return `<p class="rp-bond-last${!now ? ' is-quiet' : moved > 0 ? ' is-up' : moved < 0 ? ' is-down' : ''}"><strong>${now ? '' : `Message ${esc(entry.at)} · `}${esc(said)}</strong>${entry.reason && entry.kind !== 'edit' ? `<span>${esc(entry.reason)}</span>` : ''}</p>`;
+  };
   const row = person => {
-    const last = Array.isArray(person.log) ? person.log.at(-1) : null;
-    const mood = saidOf(moods, person), opinion = saidOf(opinions, person);
+    const log = Array.isArray(person.log) ? person.log : [], now = log.filter(entry => entry.at === at), changes = now.length ? now : log.slice(-1);
+    const mood = saidOf(bonds.moods, person.name), opinion = saidOf(bonds.opinions, person.name);
     const side = [mood ? `<div><dt>Mood</dt><dd>${esc(mood)}</dd></div>` : '', opinion ? `<div><dt>Sees you as</dt><dd>${esc(opinion)}</dd></div>` : '', ...words.map(field => { const value = valueOf(person, field); return value ? `<div><dt>${esc(field.label)}</dt><dd>${esc(value)}</dd></div>` : ''; })].join('');
     // Here or not, said only while everyone is shown: in the scene view, everyone listed is here.
-    const tag = known && everyone ? (here.includes(person) ? '<span class="rp-character-tag">In the scene</span>' : '<span class="rp-character-tag is-away">Not here</span>') : '';
-    return `<article class="rp-bond-row"><div class="rp-bond-side"><header><span class="rp-initial" aria-hidden="true">${esc(initialOf(person.name))}</span><h3>${esc(person.name)}</h3></header>${tag}${side ? `<dl class="rp-bond-words">${side}</dl>` : ''}</div>
-      <div class="rp-bond-main">${meters.length ? `<div class="rp-bond-grid">${meters.map(field => meter(field, valueOf(person, field))).join('')}</div>` : ''}
-      ${last ? `<p class="rp-bond-last"><strong>${Number.isSafeInteger(last.at) ? `Message ${esc(last.at)} · ` : ''}${esc(changeText(last))}</strong>${last.reason ? `<span>${esc(last.reason)}</span>` : ''}${last.limit && LIMIT_TEXT[last.limit] ? `<small>Held back: ${esc(LIMIT_TEXT[last.limit])}.</small>` : ''}</p>` : person.starting ? '<p class="rp-bond-last is-quiet"><span>Starting values. Nothing has changed how they feel about you yet.</span></p>' : ''}</div></article>`;
+    const tag = everyone ? (here.includes(person) ? '<span class="rp-character-tag">In the scene</span>' : '<span class="rp-character-tag is-away">Not here</span>') : '';
+    return `<article class="rp-bond-row"><div class="rp-bond-side"><header><span class="rp-initial" aria-hidden="true">${esc(initialOf(person.name))}</span><h4>${esc(person.name)}</h4></header>${tag}${side ? `<dl class="rp-bond-words">${side}</dl>` : ''}</div>
+      <div class="rp-bond-main">${meters.length ? `<div class="rp-bond-grid">${meters.map(field => meter(field, valueOf(person, field))).join('')}</div>` : ''}${changes.map(change).join('') || (person.starting ? '<p class="rp-bond-last is-quiet"><span>Starting values. Nothing has changed how they feel about you yet.</span></p>' : '')}</div></article>`;
   };
-  const away = known && !everyone ? met.length - here.length : 0;
-  const more = away > 0 ? `<p class="rp-panel-caption rp-bond-more">${esc(away)} more ${away === 1 ? 'person is' : 'people are'} not in this scene. <button type="button" class="rp-link" data-rp-bonds="all" data-focus-key="bonds:more">Show all characters</button></p>` : '';
-  const empty = `<div class="rp-panel-empty">${met.length ? 'Nobody else is in this scene.' : 'No bonds yet. People appear here once you meet them.'}</div>`;
-  return `${bar}${people.length ? `<div class="rp-bond-rows">${people.map(row).join('')}</div>` : empty}${more}
-    <footer class="rp-panel-foot"><span>Every change follows its field’s pace, so feelings grow believably.</span>${go('Open Bonds', 'bonds', 'heart')}</footer>`;
+  return `<section class="rp-state-part"><header><h3>${icon('heart')}Bonds</h3><div class="rp-bonds-tools">${switcher}<button type="button" class="btn btn-sm" data-nav="bonds">${icon('pen')}Edit</button></div></header>
+    ${listed.length ? `<div class="rp-bond-rows">${listed.map(row).join('')}</div>` : '<div class="rp-panel-empty">Nobody else is in this scene.</div>'}</section>`;
 }
 
-
-// The last story reply's own panels, in a chat. Until a reply writes one, it waits.
+// A custom block stays empty until a reply writes it.
 const waiting = what => emptyPanel(`The last story reply has no ${what} yet. The next one writes them.`);
-
-function renderThoughts(live) {
-  const list = Array.isArray(live.panels?.chatter) ? live.panels.chatter.filter(item => item && item.text) : [];
-  if (!list.length) return Array.isArray(live.panels?.chatter) ? emptyPanel('Nobody else has a part in the last story reply, so there are no thoughts to read. They return with the next person you meet.') : waiting('character thoughts');
-  // Each thinker with their mood in the World State, when it says.
-  // live.thoughtMoods: each thinker's mood, matched by the pop-up as Bonds matches names.
-  const cast = Array.isArray(live.world?.cast) && !live.off?.has?.('cast') && !live.paused?.world ? live.world.cast : [];
-  const moods = live.thoughtMoods && typeof live.thoughtMoods === 'object' ? live.thoughtMoods : null;
-  const moodOf = name => {
-    if (moods) return typeof name === 'string' && Object.hasOwn(moods, name) && typeof moods[name] === 'string' ? moods[name] : '';
-    const person = live.off?.has?.('feelings') ? null : cast.find(entry => entry?.name && name && sameName(entry.name, name));
-    return typeof person?.mood === 'string' ? person.mood.trim() : '';
-  };
-  return `<div class="rp-thought-grid is-live">${list.map(item => { const mood = moodOf(item.name); return `<article class="rp-thought"><header><span class="rp-initial" aria-hidden="true">${esc(initialOf(item.name || '?'))}</span><div><h3>${esc(item.name || 'Someone')}</h3>${mood ? `<span class="rp-thought-mood">${esc(mood)}</span>` : ''}</div></header><blockquote>${esc(item.text)}</blockquote></article>`; }).join('')}</div>
-    <footer class="rp-panel-foot"><span>${icon('message')}What the people in this scene think in the latest reply. Only you can read it: they never say it aloud.</span>${go('Edit blocks', 'blocks', 'sliders')}</footer>`;
-}
 
 // A custom block's value, with a meter for "98/100 (a scraped palm)": the bar, the numbers and the reason.
 function customValue(value) {
@@ -325,20 +296,17 @@ function renderAbilities(live) {
   try { return renderAbilitiesLive(live.abilities); }
   catch { return emptyPanel('Your abilities could not be drawn. Open the Abilities page to see them.', go('Open Abilities', 'abilities', 'wand')); }
 }
-function renderQuests(state, idPrefix, live) {
+function renderQuests(state, idPrefix) {
   let html = '';
-  const people = live.bonds && live.bonds.tracking !== false && Array.isArray(live.bonds.view?.people) ? live.bonds.view.people : null;
-  try { html = renderQuestHUD(state, { compact: true, idPrefix, people }); } catch { html = ''; }
+  try { html = renderQuestHUD(state, { compact: true, idPrefix }); } catch { html = ''; }
   return html || emptyPanel('Quests could not be drawn. Open the Quests & Tasks page to see them.', go('Open Quests & Tasks', 'quests', 'flag'));
 }
 
 function renderBlock(state, model, block, live) {
   if (block.id === 'world') return renderWorld(state, model, { ...live, paused: live.paused?.world });
   if (block.id === 'inventory') return renderInventory(state, model, { ...live, paused: live.paused?.inventory, worldPaused: live.paused?.world });
-  if (block.id === 'quests') return renderQuests(state, 'rw-hud-quests', live);
+  if (block.id === 'quests') return renderQuests(state, 'rw-hud-quests');
   if (block.id === 'body') return renderBody(state, 'rw-hud-body', live);
-  if (block.id === 'bonds') return renderBonds(state, model, live);
-  if (block.id === 'chatter') return renderThoughts(live);
   if (block.id === 'layout') return renderLayout(state, live);
   if (block.id === 'abilities') return renderAbilities(live);
   return renderCustom(block, live);
@@ -347,8 +315,7 @@ function renderBlock(state, model, block, live) {
 // ------------------------------------------------------------ live panels --
 // The panels in a chat, drawn from what its story has tracked so far: the
 // World State pop-up beside the message box shows these. `live` holds the chat's World State view,
-// its bonds split by who is in the scene, the latest reply's own panels and
-// the blocks your block stack shows, in its order.
+// the latest reply's own panels and the blocks your block stack shows, in its order.
 export function renderLivePanels(state, live) {
   const given = (Array.isArray(live?.blocks) ? live.blocks : []).filter(block => block?.id);
   const blocks = windowTabs(given.map(block => block.id), { abilities: !!live?.abilities?.view, layout: systemOn(state.values, 'layout') }).map(id => {
@@ -367,7 +334,6 @@ export function renderLivePanels(state, live) {
     quests: quests.ongoing + quests.offered,
     body: get(state, 'bodyState.enabled', true) === false ? 0 : (() => { try { return bodyInjuryCount(state); } catch { return 0; } })(),
     abilities: (live.abilities?.view?.items ?? []).filter(item => !item.lost).length,
-    bonds: live.bonds && live.bonds.tracking !== false && live.bonds.known !== false ? (live.bonds.here ?? []).length + (live.bonds.starting ?? []).filter(person => person.present).length : 0,
   };
   // What each tab's number counts, said on hover and to a screen reader.
   const counted = {
@@ -376,7 +342,6 @@ export function renderLivePanels(state, live) {
     quests: () => [`${quests.ongoing} ongoing`, quests.offered ? `${quests.offered} offered` : ''].filter(Boolean).join(', '),
     body: n => `${n} ${n === 1 ? 'part' : 'parts'} hurt`,
     abilities: n => `${n} ${n === 1 ? 'ability' : 'abilities'} you can use`,
-    bonds: n => `${n} ${n === 1 ? 'person' : 'people'} here, and how they feel about you`,
   };
   const tabs = blocks.map(block => {
     const n = counts[block.id], said = n ? counted[block.id]?.(n) : '';

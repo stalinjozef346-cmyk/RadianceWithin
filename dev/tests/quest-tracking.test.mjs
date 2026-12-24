@@ -156,21 +156,20 @@ test('a chore needs no reward, and shows how it changed the bond with whoever as
   assert.deepEqual(questBond(done, people), { name: 'Rem', fields: [{ field: 'Trust', sum: 2.5 }, { field: 'Tension', sum: -1 }], reasons: ['he started sweeping the halls', 'the hall is spotless', 'he kept his word'] });
   assert.equal(questBond({ ...done, giver: { kind: 'other', name: OWN_GOAL } }, people), null);
   assert.equal(questBond(done, []), null);
-  const draw = (quest, extra) => { invalidateQuestTransientState(); return renderQuestHUD({ nativeMode: true, values: { 'questState.records': [quest] } }, extra); };
-  assert.match(draw(open, { people }), /Chore<\/span>/);
+  // The window's cards say nothing about bonds: those are in the bar under the reply.
+  const draw = quest => { invalidateQuestTransientState(); return renderQuestHUD({ nativeMode: true, values: { 'questState.records': [quest], 'bonds.people': people } }); };
+  assert.match(draw(open), /Chore<\/span>/);
   handleQuestAction('quest:filter', { dataset: { view: 'hud:quests', filter: 'history' } }, { state: {}, render() {} });
-  const hud = extra => renderQuestHUD({ nativeMode: true, values: { 'questState.records': [done] } }, extra);
-  assert.match(hud({ people }), /qt-meta-bond" title="How Rem feels about you">[^]*?Rem: Trust \+2\.5, Tension −1/);
-  assert.doesNotMatch(hud({}), /qt-meta-bond/);
+  assert.doesNotMatch(renderQuestHUD({ nativeMode: true, values: { 'questState.records': [done], 'bonds.people': people } }), /Trust|feels about you/);
   // The page reads the bonds itself: the open chore says what it can do, a done one what it did.
   const values = { ...questDefaults, 'questState.records': [open], 'bonds.people': people, 'blockStack.order': ['world', 'bonds', 'quests'], 'blockFields.bonds': [{ label: 'Trust', type: 'meter', max: 100, start: 30 }, { label: 'Tension', type: 'meter', max: 100, start: 10 }] };
   invalidateQuestTransientState();
   const page = next => renderQuests({ nativeMode: true, host: { quests: { replies: [], user: 'Subaru' }, bonds: { replies: [], user: 'Subaru' } }, values: { ...values, ...next } });
-  assert.match(page({}), /How Rem feels about you<\/span><strong>Trust \+1<\/strong>/);
-  assert.match(page({ 'bonds.people': [] }), /No reward, just helping out[^]*?Bond<\/span><p>Helping out can change how Rem feels about you\./);
+  assert.match(page({}), /How <bdi>Rem<\/bdi> feels about you<\/span><strong>Trust \+1<\/strong>/);
+  assert.match(page({ 'bonds.people': [] }), /No reward, just helping out[^]*?Bond<\/span><p>Helping out can change how <bdi>Rem<\/bdi> feels about you\./);
   assert.doesNotMatch(page({ 'bonds.people': [], 'bonds.tracking': false }), /Helping out can change/);
   handleQuestAction('quest:filter', { dataset: { view: 'page', filter: 'history' } }, { state: {}, render() {} });
-  assert.match(page({ 'questState.records': [done] }), /How Rem feels about you<\/span><strong>Trust \+2\.5, Tension −1<\/strong><p>he started sweeping the halls\. the hall is spotless\. he kept his word\.<\/p>/);
+  assert.match(page({ 'questState.records': [done] }), /How <bdi>Rem<\/bdi> feels about you<\/span><strong>Trust \+2\.5, Tension −1<\/strong><p>he started sweeping the halls\. the hall is spotless\. he kept his word\.<\/p>/);
   // The story hears about chores always, and about feelings only while Bonds is tracked.
   assert.match(questsPrompt(journal(quests.slice(0, 2)), { user: 'Subaru', bonds: true }), /\[in progress, chore\] from Rem[^]*Reward: none[^]*Chore for everyday help[^]*report what moved in Bonds_Update as well/);
   assert.doesNotMatch(questsPrompt(journal([]), { user: 'Subaru' }), /Bonds_Update/);
@@ -264,7 +263,7 @@ test('each story reply receives the journal while its block is in the stack and 
   assert.deepEqual([key, position, depth, scan], ['radiance-within:quests', 1, 0, false]);
   assert.match(text, /what Subaru has been asked to do/);
   assert.equal(await f.slot.at(-1)[6](), true);
-  await f.emit('GENERATION_ENDED');
+  await f.emit('CHAT_COMPLETION_SETTINGS_READY', { type: 'normal' });
   assert.equal(f.slot.at(-1)[1], '');
   f.ctx.chat.push(...chatOf(LAUNDRY));
   assert.equal(quests.view()['questState.records'][0].status, 'offered');
@@ -345,13 +344,13 @@ test('switching off keeps the journal, the page says how tracking stands, and sh
   assert.match(page, /data-filter="offered"[^>]*aria-pressed="true"/);
   assert.match(page, /Help Rem with the laundry/);
   assert.match(page, /Tracking this chat: last change in message 2\. Message 4 mentioned “Slay the dragon”, which is not in the journal/);
-  assert.match(page, /<p class="qt-last-change"><strong>Message 2 · Offered<\/strong><\/p>/);
+  assert.match(page, /<p class="qt-last-change"><strong>Message 2 · <bdi>Offered<\/bdi><\/strong><\/p>/);
   assert.equal(renderStoryReports('quests', { ...w.state, values: { ...w.state.values, 'storyReports.approvals': [] } }), '');
   await null;
   w.press('prompt', 'prompt');
   assert.match(w.modals[0].body, /- Help Rem with the laundry \[offered, not accepted yet\] from Rem/);
   w.press(':details', 'details');
-  assert.match(w.modals[1].body, /<h3>What happened<\/h3><ol class="qt-changes"><li><strong>Message 2 · Offered/);
+  assert.match(w.modals[1].body, /<h3>What happened<\/h3><ol class="qt-changes"><li><strong>Message 2 · <bdi>Offered/);
   switchSystem(w.state, 'quests', false);
   assert.equal(w.state.values['questState.tracking'], false);
   await null;
@@ -372,7 +371,7 @@ test('the pop-up tab counts and shows the story’s quests with the last change'
   const html = renderWorldCard(data, { tab: 'quests', scene, values: { 'questState.records': records, } });
   assert.match(html, /title="Quests &amp; Tasks: 1 ongoing, 1 offered"/);
   assert.match(html, /<span class="rp-tab-count" aria-label="1 ongoing, 1 offered">2<\/span>/);
-  assert.match(html, /<strong>Message 6 · Goblins defeated 2\/5<\/strong><span>one more at the ford &amp; bridge<\/span>/);
+  assert.match(html, /<strong>Message 6 · <bdi>Goblins defeated 2\/5<\/bdi><\/strong><span>one more at the ford &amp; bridge<\/span>/);
   // Details opens the card where it is: the request, the reward and everything that happened, newest first.
   const state = { nativeMode: true, values: { 'questState.records': records } }, draw = () => renderQuestHUD(state, { idPrefix: 'rw-hud-quests' });
   const closed = draw(), toggle = closed.match(/<button[^>]*data-focus-key="hud:rw-hud-quests:[^"]*:details"[^>]*>/)[0];
@@ -382,7 +381,7 @@ test('the pop-up tab counts and shows the story’s quests with the last change'
   let drawn = 0;
   const click = () => handleQuestAction('quest:more', { dataset: { fold: toggle.match(/data-fold="([^"]*)"/)[1] } }, { state, render() { drawn++; }, changed() {}, toast(message) { throw new Error(message); } });
   click();
-  assert.match(draw(), /aria-expanded="true"[^]*?<h3>What happened<\/h3><ol class="qt-changes"><li><strong>Message 6 · Goblins defeated 2\/5<\/strong>[^]*?<li><strong>Message 4 · Taken on<\/strong><\/li><\/ol>/);
+  assert.match(draw(), /aria-expanded="true"[^]*?<h3>What happened<\/h3><ol class="qt-changes"><li><strong>Message 6 · <bdi>Goblins defeated 2\/5<\/bdi><\/strong>[^]*?<li><strong>Message 4 · <bdi>Taken on<\/bdi><\/strong><\/li><\/ol>/);
   assert.match(draw(), /Hide details/);
   click();
   assert.equal(draw(), closed);

@@ -22,3 +22,5 @@
 @media (max-width:720px){.sd-how{grid-template-columns:minmax(0,1fr);gap:2px}}
 .sd-canon{margin-top:20px}
 .sd-canon h3{margin:0 0 4px}
+.sd-meta{margin-top:14px}
+.sd-forget{margin-top:16px}

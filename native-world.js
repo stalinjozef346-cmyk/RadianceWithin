@@ -4,20 +4,23 @@
 // player's belongings, and reports changes in a hidden <World_Update> and
 // <Inventory_Update> block. Nothing is written back here: the workspace reads
 // the active transcript, so swipes, edits and deleted replies count as shown.
-import { cardSignature, cardValue, normalizeCard, parseWorldReply, partTracked, projectWorld, startingWorld, trackedReplies, worldPrompt, worldReplyEntries } from './ui/world-model.js';
+import { cardSignature, cardValue, isPlayerName, normalizeCard, parseWorldReply, partTracked, projectWorld, startingWorld, storedWorld, trackedReplies, worldPrompt, worldReplyEntries, worldValues } from './ui/world-model.js';
 import { findStatusBlock, readStatusValues } from './ui/card-status.js';
 import { messageStamp, storyClock } from './ui/world-clock.js';
 import { latestReply, worldChanges } from './ui/world-changes.js';
 import { hiddenMark, isStoryReply } from './ui/reply-blocks.js';
 import { personaNames } from './native-family.js';
+import { systemOn } from './ui/systems.js';
+import { attachStorySlot } from './native-story-slot.js';
+import { createWorldHistory } from './native-world-history.js';
 
 const SLOT = 'radiance-within:world-state';
-const STORY_TYPES = ['normal', 'swipe', 'regenerate', 'continue'];
 
 // Every reply version that carries a world or inventory update, oldest first.
-// Parses are cached by message object and text, so re-reading a long chat is cheap.
+// Parses are cached by message object and text, once for all readers, so re-reading a long chat is cheap.
+const worldReads = new WeakMap();
 export function createWorldReader() {
-  const cache = new WeakMap();
+  const cache = worldReads;
   return function read(chat, { skip = -1 } = {}) {
     const replies = [];
     if (!Array.isArray(chat)) return replies;
@@ -53,8 +56,9 @@ function backfillWanted(item, value) {
   if ((item.feeds === 'time' || item.feeds === 'clock') && !HAS_CLOCK.test(value)) return 1;
   return 0;
 }
+const cardReads = new WeakMap();
 export function createCardReader() {
-  const cache = new WeakMap();
+  const cache = cardReads;
   return function read(chat, items, { skip = -1 } = {}) {
     const listed = normalizeCard(items);
     if (!Array.isArray(chat) || !listed.length) return [];
@@ -114,12 +118,13 @@ export function findCardStatus(chat, { lookback = 5 } = {}) {
 // seen with. A swipe or a rewrite takes its new time.
 const firstSeen = new WeakMap();
 export function stableStamp(message) {
+  const text = typeof message?.mes === 'string' ? message.mes : '', known = firstSeen.get(message);
+  // Nothing about it changed, as for nearly every message of a long chat.
+  if (known && known.sent === message.send_date && known.swipe === message.swipe_id && known.text === text) return known.stamp;
   const stamp = messageStamp(message);
   if (!message || typeof message !== 'object' || !Number.isFinite(stamp)) return stamp;
-  const text = typeof message.mes === 'string' ? message.mes : '';
-  const known = firstSeen.get(message);
   if (known && known.swipe === message.swipe_id && known.stamp <= stamp && text.startsWith(known.text)) return known.stamp;
-  firstSeen.set(message, { swipe: message.swipe_id, text, stamp });
+  firstSeen.set(message, { swipe: message.swipe_id, text, stamp, sent: message.send_date });
   return stamp;
 }
 export const messageStamps = (chat, skip = -1) => Array.isArray(chat) ? chat.map((message, index) => index === skip ? NaN : stableStamp(message)) : [];
@@ -143,6 +148,9 @@ export function worldProjection(values, chat, { skip = -1, user = '', readWorld,
   return view;
 }
 
+// The scene and the people after any message, read once for everyone who asks (native-world-history.js).
+export const worldPast = createWorldHistory({ readWorld: createWorldReader(), readCard: createCardReader(), stampOf: stableStamp });
+
 // Which parts a chat tracks: the World State and Inventory blocks in its stack.
 // Each is tracked unless it is paused. A chat saved before the Inventory existed has
 // it right after World State, as the workspace shows once it opens.
@@ -156,23 +164,13 @@ export function trackedParts(values) {
 export const absorbedTail = values => ({ index: Number.isSafeInteger(values?.['world.tailIndex']) ? values['world.tailIndex'] : -1, keys: Array.isArray(values?.['world.tailKeys']) ? values['world.tailKeys'] : [] });
 
 export function attachWorld({ getContext, currentScope, storage, isReleaseSelected, known = () => [] }) {
-  const { eventSource, eventTypes, event_types } = getContext();
-  const types = eventTypes ?? event_types;
-  const listeners = [];
   const read = createWorldReader(), readCard = createCardReader();
-  let epoch = 0, slot = false, owner = null, disposed = false;
-  const on = (key, fn) => { if (types?.[key]) { listeners.push([types[key], fn]); eventSource.on(types[key], fn); } };
   function values(scope) {
     if (!scope || currentScope() !== scope) return null;
     try { const v = JSON.parse(storage.getItem(scope))?.values; return v && typeof v === 'object' ? v : null; } catch { return null; }
   }
   const tracking = scope => { const parts = trackedParts(values(scope)); return parts.world || parts.inventory; };
   const userName = () => { const name = getContext().name1; return typeof name === 'string' ? name.trim().slice(0, 80) : ''; };
-  function clear() {
-    epoch++;
-    owner = null;
-    if (slot) { slot = false; getContext().setExtensionPrompt(SLOT, '', -1, 0, false, 0); }
-  }
   const others = () => { try { return known() ?? []; } catch { return []; } };
   // The world as this reply should see it. A swipe or regeneration replaces
   // the last reply, so that reply's own update does not count yet.
@@ -185,27 +183,9 @@ export function attachWorld({ getContext, currentScope, storage, isReleaseSelect
     const skip = ['swipe', 'regenerate'].includes(type) && chat?.[last]?.is_user === false ? last : -1;
     const user = userName();
     const view = worldProjection(v, chat, { skip, user, readWorld: read, readCard });
-    return worldPrompt(view, { user, ...parts, off: v['world.off'], card: v['world.card'], cardTitle: v['world.cardTitle'], clockRunning: view.clock.running, clockRuns: false, known: others() });
+    return worldPrompt(view, { user, ...parts, off: v['world.off'], card: v['world.card'], cardTitle: v['world.cardTitle'], clockRunning: view.clock.running, clockRuns: false, known: others(), body: systemOn(v, 'body'), quests: systemOn(v, 'quests') });
   }
-  async function start(type, options, dryRun) {
-    if (dryRun !== false) return;
-    clear();
-    const kind = type || 'normal';
-    if (!STORY_TYPES.includes(kind) || options?.automatic_trigger || options?.quiet_prompt || options?.quietToLoud || options?.signal?.aborted) return;
-    const scope = currentScope(), chat = getContext().chat, version = epoch;
-    const current = () => !disposed && version === epoch && getContext().chat === chat && tracking(scope) && !options?.signal?.aborted;
-    if (!current()) return;
-    try {
-      if (await isReleaseSelected() !== true || !current()) return;
-      const prompt = promptFor(scope, kind);
-      if (!prompt || !current()) return;
-      owner = scope; slot = true;
-      // ST 1.19 IN_CHAT, depth zero, system role. Excluded from World Info scanning.
-      getContext().setExtensionPrompt(SLOT, prompt, 1, 0, false, 0, async () => current() && await isReleaseSelected() === true && current());
-    } catch { if (version === epoch) clear(); }
-  }
-  on('GENERATION_STARTED', start);
-  for (const type of ['CHAT_COMPLETION_SETTINGS_READY', 'GENERATION_ENDED', 'GENERATION_STOPPED', 'CHAT_CHANGED', 'CHAT_LOADED', 'CHAT_DELETED', 'GROUP_CHAT_DELETED', 'CHAT_RENAMED', 'PERSONA_CHANGED']) on(type, clear);
+  const slot = attachStorySlot({ getContext, currentScope, isReleaseSelected, name: SLOT, isOn: tracking, write: promptFor });
   return {
     // Story changes in the active transcript, for the workspace to show.
     // Message times run the story clock; the status block lines are what the character's own block last said.
@@ -225,7 +205,32 @@ export function attachWorld({ getContext, currentScope, storage, isReleaseSelect
       const changes = last >= 0 ? worldChanges(worldProjection(v, chat, { skip: last, user, readWorld: read, readCard }), view, { at: last + 1, off, world: parts.world, inventory: parts.inventory }) : null;
       return { tracking: parts.world || parts.inventory, parts, off, currencies: Array.isArray(v['world.currencies']) ? v['world.currencies'] : [], user, view, changes };
     },
-    refresh() { if (slot && !tracking(owner)) clear(); },
-    dispose() { disposed = true; clear(); for (const [type, fn] of listeners) (eventSource.removeListener ?? eventSource.off).call(eventSource, type, fn); },
+    // The world as the reply at `index` left it, for the bar under that reply: who was there, their
+    // mood and what they thought of you. A saved World State holds later news than an earlier reply,
+    // so for one of those the story is read again from its start.
+    at(index) {
+      const scope = currentScope(), v = values(scope), chat = getContext().chat;
+      if (!scope || !v || !Array.isArray(chat)) return null;
+      const parts = trackedParts(v), off = Array.isArray(v['world.off']) ? v['world.off'] : [], facts = { tracking: parts.world || parts.inventory, parts, off };
+      if (!parts.world) return facts;
+      const replies = read(chat), taken = new Set(Array.isArray(v['world.absorbed']) ? v['world.absorbed'] : []), before = v['world.before'];
+      const saved = taken.size ? Math.max(-1, ...replies.filter(reply => taken.has(reply.key)).map(reply => reply.index)) : -1;
+      // The save keeps the world without its last reply, which is the one right before it.
+      const kept = index >= saved || (before?.index === saved && !replies.some(reply => reply.index > index && reply.index < saved));
+      const start = kept ? v : { ...v, ...worldValues(storedWorld({})), 'world.absorbed': [], 'world.before': null, 'world.tailIndex': -1, 'world.tailKeys': [], 'world.savedAt': -1, 'world.savedCard': null };
+      const view = worldPast(start, chat, { user: userName() }).view(index);
+      // Nobody told of from the start: the people are the author's own, and where they were is not known.
+      return kept || view.cast.length ? { ...facts, view } : { ...facts, off: [...off, 'cast'], view };
+    },
+    // The place of the first reply that names somebody, 0 when somebody is saved, Infinity for nobody.
+    met() {
+      const v = values(currentScope());
+      if (!trackedParts(v).world || (Array.isArray(v['world.off']) && v['world.off'].includes('cast'))) return Infinity;
+      if (storedWorld(v).cast.length || normalizeCard(v['world.card']).some(item => item.feeds === 'present' && item.show !== false)) return 0;
+      const chat = getContext().chat, own = [userName(), ...personaNames(chat, userName())];
+      return read(chat).find(reply => reply.part === 'world' && reply.ops.some(op => op.op === 'set' && op.who && !isPlayerName(op.who, own)))?.index ?? Infinity;
+    },
+    refresh: slot.refresh,
+    dispose: slot.dispose,
   };
 }

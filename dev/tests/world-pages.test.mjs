@@ -30,7 +30,7 @@ function story(values = {}) {
   state.host = { hasChat: true, get worldState() { return copy(world.read()); }, get worldChanges() { return copy(world.view()?.changes); }, get bonds() { return copy(bonds.read()); } };
   const toasts = [], api = { get state() { return state; }, changed: save, render() {}, closeModal() {}, modal() {}, toast: text => toasts.push(text) };
   const act = (action, dataset = {}) => handleWorldAction(action, { dataset }, api);
-  const window = tab => renderWorldCard(copy(world.view()), { bonds: copy(bonds.view()), tab, values: JSON.parse(stored).values });
+  const window = tab => renderWorldCard(copy(world.view()), { tab, values: JSON.parse(stored).values });
   return { chat, state, toasts, act, window, page: tab => renderWorldPanels(tab, state) };
 }
 // Everything a panel says and how it is grouped: its tags with their classes, and its text.
@@ -51,7 +51,9 @@ const same = (it, when) => { for (const tab of ['world', 'inventory']) assert.eq
 test('Both pages draw the window’s own panels: the same cards, order, words and numbers', () => {
   const it = story();
   const page = it.page('world');
-  for (const text of ['Changed this reply', '19:15', 'Thornsday', 'Late autumn', 'Arlen Vale, Lantern Rest Inn', 'Heavy rain', 'On edge', 'A wrapped letter', 'glad you let her help', 'Sela', 'checking the yard', 'Two men in the yard', 'Building', 'Mira · Bond']) assert.match(page, new RegExp(text), text);
+  for (const text of ['Changed this reply', '19:15', 'Thornsday', 'Late autumn', 'Arlen Vale, Lantern Rest Inn', 'Heavy rain', 'On edge', 'A wrapped letter', 'glad you let her help', 'Sela', 'checking the yard', 'Two men in the yard', 'Building']) assert.match(page, new RegExp(text), text);
+  // How feelings moved is in the bar under the reply, on neither of these.
+  for (const html of [page, it.window('world')]) assert.doesNotMatch(html, /Bond|Trust/);
   assert.match(it.page('inventory'), /This reply[^]*Healing salve[^]*31[^]*Pack[^]*Belt[^]*What happened/);
   same(it, 'as the replies left it');
   // After your own edits.
@@ -117,9 +119,9 @@ test('The story currencies are on the Inventory page, right under the money, and
   assert.match(currencyHint({ values: { 'world.currencies': [] } }), /on the Inventory page/);
   const bare = renderWorldCard({ parts: { world: true, inventory: true }, currencies: [], view: { items: [], wealth: [] } }, { tab: 'inventory', values: {} });
   assert.match(bare, /No money is recorded yet\. Your story’s currencies are on the Inventory page of the extension\./);
-  // Without a chat and while the Inventory is off, main.js draws the card itself.
+  // While the Inventory is off, main.js draws the card itself. Without a chat there is no story whose money it is.
   const main = readFileSync(new URL('../extension/ui/main.js', import.meta.url), 'utf8');
   assert.match(main, /const beside=tab\.id==='inventory'\?renderCurrencyCard\(state\):'';/);
-  assert.match(main, /renderNoChat\(tab\)\+beside/);
+  assert.match(main, /\?renderNoChat\(tab\):on\?/);
   assert.match(main, /renderSeedsSection\(state\):beside/);
 });

@@ -41,6 +41,17 @@ export function dayName(from, days) {
   return `${day} ${MONTHS[month][0].toUpperCase()}${MONTHS[month].slice(1)}`;
 }
 
+// How something due stands now: days left (below zero once that day is over, null when
+// nothing says so), minutes left on its last day, and whether its time is up. `night`: due
+// in a night that still goes on past midnight.
+export function dueStands(due, now) {
+  const gap = due && now ? daysBetween(now, due.from) : null, days = gap === null ? null : gap + due.days;
+  const night = days === -1 && !!due.late && now.minutes !== null && now.minutes < 300, left = night ? 0 : days;
+  const minutes = left === 0 && !night && due.minutes !== null && now.minutes !== null ? due.minutes - now.minutes : null;
+  return { left, minutes, night, passed: left !== null && (left < 0 || minutes !== null && minutes < 0) };
+}
+export const spanText = minutes => minutes < 90 ? `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}` : `about ${Math.round(minutes / 60)} hours`;
+
 // ----------------------------------------------------------------- words --
 const ONES = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];
 const TENS = ['twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];

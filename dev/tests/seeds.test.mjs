@@ -274,7 +274,7 @@ test('Each story reply receives the seeds while they are on, with the World Stat
   const [key, text, position, depth, scan] = f.slot.at(-1);
   assert.deepEqual([key, position, depth, scan], ['radiance-within:seeds', 1, 0, false]);
   assert.match(text, /No seeds are planted yet/);
-  await f.emit('GENERATION_ENDED');
+  await f.emit('CHAT_COMPLETION_SETTINGS_READY', { type: 'normal' });
   assert.equal(f.slot.at(-1)[1], '');
   f.ctx.chat.push({ is_user: true, mes: 'I spit at the Duke’s feet.' }, { is_user: false, send_date: 'r1', swipe_id: 0,
     mes: `He smiles thinly.\n<!--\n<World_Update>\nTime: Day 3 · Night\n</World_Update>\n<Seeds_Update>\n${THREAT}\n</Seeds_Update>\n-->` });

@@ -1,8 +1,9 @@
 // Settings that belong to you rather than to one story. Every chat keeps its own
 // copy, and a chat that was never saved starts from the settings you changed last in your
-// SillyTavern account, so the blocks, fields, switches, story currencies and
-// Writing Check options you chose carry over to new chats. What the check ignores does
-// not, for it names the phrasings of one story, and tracked story data never does.
+// SillyTavern account, so the blocks, fields, switches and Writing Check options you chose
+// carry over to new chats. What the check ignores does not, for it names the phrasings of one
+// story, nor do the story currencies, for each world has its own money, and tracked story data
+// never does.
 export const PREFERENCES_KEY = 'radiance-within:preferences';
 // Each SillyTavern account keeps its own copy; PREFERENCES_KEY is the one earlier versions
 // shared between accounts.
@@ -10,7 +11,7 @@ export const preferencesKey = account => `${PREFERENCES_KEY}:${account}`;
 const EXACT = new Set([
   'addons.color', 'onomatopoeia.enabled', 'story.language', 'story.pronouns',
   'blockStack.order', 'blockStack.custom', 'blockFields.bonds', 'blockFields.sheet',
-  'bonds.tracking', 'world.tracking', 'inventory.tracking', 'world.off', 'world.clockRuns', 'world.currencies',
+  'bonds.tracking', 'world.tracking', 'inventory.tracking', 'world.off', 'world.clockRuns',
   'notebook.maxTruths', 'notebook.tracking',
   'bodyState.enabled', 'bodyState.tracking', 'questState.tracking', 'familyTree.enabled', 'familyTree.tracking', 'npcRelations.enabled', 'npcRelations.tracking', 'abilities.enabled', 'abilities.tracking',
   'reputation.enabled', 'reputation.tracking', 'rivalState.enabled', 'rivalState.tracking',
@@ -27,6 +28,15 @@ export function preferencesOf(serialized) {
     const picked = Object.fromEntries(Object.entries(values).filter(([key]) => carried(key)));
     return Object.keys(picked).length ? JSON.stringify(picked) : null;
   } catch { return null; }
+}
+
+// Whether two sets of carried settings say the same, whatever order they were written in.
+export function sameSettings(a, b) {
+  if (a === b) return true;
+  let one, two;
+  try { one = JSON.parse(a); two = JSON.parse(b); } catch { return false; }
+  if (!one || !two) return one === two;
+  return [...new Set([...Object.keys(one), ...Object.keys(two)])].every(key => JSON.stringify(one[key]) === JSON.stringify(two[key]));
 }
 
 // A fresh chat state with the saved preferences laid over its defaults. Only
@@ -46,29 +56,41 @@ export function withPreferences(state, serialized) {
 }
 
 // The same settings in every chat, when you ask for that: a chat's saved text is read with your
-// account's settings laid over its own. Story currencies stay with the chat, for each world has
-// its own money. Nothing is written, so switching it off gives every chat its own settings back.
-const shared = key => carried(key) && key !== 'world.currencies';
+// account's settings laid over its own, and saved with its own ones as they were (keepOwnSettings),
+// so switching it off gives every chat its own settings back.
 const OVERRIDE = /^blockStack\.overrides\./;
+const blockTags = list => (Array.isArray(list) ? list : []).map(block => block?.tag).filter(tag => typeof tag === 'string' && tag);
+// Tags of blocks a chat no longer has stay hidden in its older replies.
+function retireTags(values, before) {
+  const now = new Set(blockTags(values['blockStack.custom'])), gone = before.filter(tag => !now.has(tag));
+  if (gone.length) values['blockStack.oldTags'] = [...new Set([...(values['blockStack.oldTags'] ?? []), ...gone])].slice(-60);
+}
 export function shareSettings(serialized, preferences) {
   let state, prefs;
   try { state = JSON.parse(serialized); prefs = JSON.parse(preferences); } catch { return serialized; }
   const record = value => !!value && typeof value === 'object' && !Array.isArray(value);
   if (!record(state?.values) || !record(prefs)) return serialized;
   const values = state.values, same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-  const tags = list => (Array.isArray(list) ? list : []).map(block => block?.tag).filter(tag => typeof tag === 'string' && tag);
   const kind = value => Array.isArray(value) ? 'array' : value === null ? 'null' : typeof value;
-  const before = tags(values['blockStack.custom']);
+  const before = blockTags(values['blockStack.custom']);
   let changed = false;
-  for (const key of Object.keys(values)) if (OVERRIDE.test(key) && shared(key) && !Object.hasOwn(prefs, key)) { delete values[key]; changed = true; }
+  for (const key of Object.keys(values)) if (OVERRIDE.test(key) && carried(key) && !Object.hasOwn(prefs, key)) { delete values[key]; changed = true; }
   for (const [key, value] of Object.entries(prefs)) {
-    if (!shared(key) || Object.hasOwn(values, key) && (same(values[key], value) || kind(values[key]) !== kind(value))) continue;
+    if (!carried(key) || Object.hasOwn(values, key) && (same(values[key], value) || kind(values[key]) !== kind(value))) continue;
     if (OVERRIDE.test(key) && typeof value !== 'string') continue;
     values[key] = value; changed = true;
   }
   if (!changed) return serialized;
-  // A block of your own that this chat had and the shared set does not: its tag stays hidden in older replies.
-  const now = new Set(tags(values['blockStack.custom'])), gone = before.filter(tag => !now.has(tag));
-  if (gone.length) values['blockStack.oldTags'] = [...new Set([...(values['blockStack.oldTags'] ?? []), ...gone])].slice(-60);
+  retireTags(values, before);
+  return JSON.stringify(state);
+}
+// A chat's text with its settings put back to these, its own.
+export function keepOwnSettings(serialized, settings) {
+  let state, own;
+  try { state = JSON.parse(serialized); own = JSON.parse(settings); } catch { return serialized; }
+  if (!own || typeof own !== 'object' || !state?.values) return serialized;
+  const before = blockTags(state.values['blockStack.custom']);
+  state.values = { ...Object.fromEntries(Object.entries(state.values).filter(([key]) => !carried(key))), ...own };
+  retireTags(state.values, before);
   return JSON.stringify(state);
 }

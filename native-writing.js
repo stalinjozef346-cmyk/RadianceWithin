@@ -10,9 +10,9 @@ import { withoutNotebookTail } from './ui/notebook-model.js';
 import { ALL_HIDDEN_TAGS, isStoryReply, ownTagPlaces, withoutHiddenBlocks } from './ui/reply-blocks.js';
 import { customBlockTags } from './ui/reply-panels.js';
 import { presetProse } from './story-runtime.js';
+import { attachStorySlot } from './native-story-slot.js';
 
 const SLOT = 'radiance-within:writing-check';
-const STORY_TYPES = ['normal', 'swipe', 'regenerate', 'continue'];
 const MAX_REPLY = 100000;
 
 const HIDDEN = new RegExp(`<(${ALL_HIDDEN_TAGS.join('|')})(?:\\s[^<>]*)?>`, 'gi');
@@ -83,12 +83,7 @@ export const writingOn = values => !!values && typeof values === 'object' && val
 export const writingNoteOn = values => writingOn(values) && values['writing.note'] !== false;
 
 export function attachWriting({ getContext, currentScope, storage, isReleaseSelected }) {
-  const { eventSource, eventTypes, event_types } = getContext();
-  const types = eventTypes ?? event_types;
-  const listeners = [];
   const read = createWritingReader();
-  let epoch = 0, slot = false, owner = null, disposed = false;
-  const on = (key, fn) => { if (types?.[key]) { listeners.push([types[key], fn]); eventSource.on(types[key], fn); } };
   function values(scope) {
     if (!scope || currentScope() !== scope) return null;
     try { const v = JSON.parse(storage.getItem(scope))?.values; return v && typeof v === 'object' ? v : null; } catch { return null; }
@@ -96,11 +91,6 @@ export function attachWriting({ getContext, currentScope, storage, isReleaseSele
   function findings(v, chat, skip, window = writingWindow(v?.['writing.window'])) {
     const ignore = Array.isArray(v?.['writing.ignore']) ? v['writing.ignore'] : [];
     return scanWriting(read(chat, { skip, window, tags: customBlockTags(v) }), { names: chatNames(getContext()), ignore });
-  }
-  function clear() {
-    epoch++;
-    owner = null;
-    if (slot) { slot = false; getContext().setExtensionPrompt(SLOT, '', -1, 0, false, 0); }
   }
   // The note this reply should see. A swipe or regeneration replaces the
   // last reply, so that reply is not read; nor is anything when the player's
@@ -119,25 +109,7 @@ export function attachWriting({ getContext, currentScope, storage, isReleaseSele
     }
     return writingNote(findings(v, chat, skip));
   }
-  async function start(type, options, dryRun) {
-    if (dryRun !== false) return;
-    clear();
-    const kind = type || 'normal';
-    if (!STORY_TYPES.includes(kind) || options?.automatic_trigger || options?.quiet_prompt || options?.quietToLoud || options?.signal?.aborted) return;
-    const scope = currentScope(), chat = getContext().chat, version = epoch;
-    const current = () => !disposed && version === epoch && getContext().chat === chat && writingNoteOn(values(scope)) && !options?.signal?.aborted;
-    if (!current()) return;
-    try {
-      if (await isReleaseSelected() !== true || !current()) return;
-      const note = noteFor(scope, kind);
-      if (!note || !current()) return;
-      owner = scope; slot = true;
-      // ST 1.19 IN_CHAT, depth zero, system role. Excluded from World Info scanning.
-      getContext().setExtensionPrompt(SLOT, note, 1, 0, false, 0, async () => current() && await isReleaseSelected() === true && current());
-    } catch { if (version === epoch) clear(); }
-  }
-  on('GENERATION_STARTED', start);
-  for (const type of ['CHAT_COMPLETION_SETTINGS_READY', 'GENERATION_ENDED', 'GENERATION_STOPPED', 'CHAT_CHANGED', 'CHAT_LOADED', 'CHAT_DELETED', 'GROUP_CHAT_DELETED', 'CHAT_RENAMED', 'PERSONA_CHANGED']) on(type, clear);
+  const slot = attachStorySlot({ getContext, currentScope, isReleaseSelected, name: SLOT, isOn: scope => writingNoteOn(values(scope)), write: noteFor });
   return {
     // What the check finds in the active transcript now, for the workspace page.
     // asked: the number of replies chosen on the page, also before it is saved.
@@ -148,7 +120,7 @@ export function attachWriting({ getContext, currentScope, storage, isReleaseSele
       const replies = read(chat, { window, tags: customBlockTags(v) });
       return { on: true, findings: findings(v, chat, -1, window), scanned: replies.filter(reply => isStoryText(reply.text) && holdsProse(reply.text)).length, window, latest: chat.length, note: writingNoteOn(v) };
     },
-    refresh() { if (slot && !writingNoteOn(values(owner))) clear(); },
-    dispose() { disposed = true; clear(); for (const [type, fn] of listeners) (eventSource.removeListener ?? eventSource.off).call(eventSource, type, fn); },
+    refresh: slot.refresh,
+    dispose: slot.dispose,
   };
 }

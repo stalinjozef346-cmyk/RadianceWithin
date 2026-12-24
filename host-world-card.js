@@ -2,9 +2,9 @@
 // drawn from this chat's tracked state. A strip of tabs, one for each block your block stack shows, over one
 // panel, in the extension's own look: World State with the running story
 // clock, Inventory with its wealth, Quests & Tasks, Body State with your
-// armour, body map, trackers and injury history, Abilities, Bonds for the people in the
-// scene, and the latest reply's character thoughts and custom blocks. A display
-// only: edits happen in the workspace.
+// armour, body map, trackers and injury history, Abilities, and the latest
+// reply's custom blocks. A display only: edits happen in the workspace.
+// Who was in a scene, for the bar under each reply (host-character-state.js), is here too.
 import { renderLivePanels } from './ui/live-panels.js';
 import { sceneTime } from './ui/world-clock.js';
 import { startingPeople } from './ui/bonds-model.js';
@@ -13,9 +13,9 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp
 const filled = value => typeof value === 'string' && value.trim() !== '';
 const list = value => Array.isArray(value) ? value : [];
 // Without a block stack, the World State parts.
-const DEFAULT_BLOCKS = Object.freeze([{ id: 'world' }, { id: 'inventory' }, { id: 'bonds' }]);
+const DEFAULT_BLOCKS = Object.freeze([{ id: 'world' }, { id: 'inventory' }]);
 // The workspace page each tab opens.
-export const TAB_PAGES = Object.freeze({ world: 'world', inventory: 'inventory', bonds: 'bonds', quests: 'quests', body: 'body', chatter: 'blocks', layout: 'layout', abilities: 'abilities' });
+export const TAB_PAGES = Object.freeze({ world: 'world', inventory: 'inventory', quests: 'quests', body: 'body', layout: 'layout', abilities: 'abilities' });
 
 // Who is in the scene now, from the World State; null when the World State does not say.
 const foldName = name => String(name ?? '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
@@ -90,21 +90,19 @@ function worldOf(view) {
 
 // data: { active, presetName, tracking, parts, off, currencies, user, view, changes } (view from worldProjection,
 // changes from worldChanges), or null outside a chat.
-// bonds: { tracking, view } (view from projectBonds), or null. scene: { blocks, panels } from the scene reader.
+// scene: { blocks, panels } from the scene reader.
 // values: the chat's stored values with the replies' Body State applied, and its injury
 // history (bodyHistory), whether the story tracks the body (bodyTracking) and its last
 // change (lastUpdate). tab: the open tab's id.
 // folds: which of the World State tab's folds are open, by id.
-// bondsAll: the Bonds tab shows everyone, not only the people in this scene.
 // layout: { worldState, colors } from their readers while the Building Layout tab is open, or null.
 // abilities: { view, tracking, latest, user } from the abilities reader, or null while Abilities is off.
-export function renderWorldCard(data, { bonds = null, tab = 'world', scene = null, values = null, megumin = false, folds = null, bondsAll = false, layout = null, abilities = null } = {}) {
+export function renderWorldCard(data, { tab = 'world', scene = null, values = null, megumin = false, folds = null, layout = null, abilities = null } = {}) {
   if (!data) return `<div class="rw-ext"><div class="rw-live-note"><p>Open a chat to see its World State.</p></div></div>`;
   const offNote = data.active === false ? `<div class="rw-live-note is-warning"><p><b>Radiance Within is off.</b> ${filled(data.presetName) ? `The selected preset is “${esc(data.presetName)}”, so` : 'Its preset is not selected, so'} story replies do not update this.</p><button type="button" class="menu_button rw-hud-button" data-act="use-release"><i class="fa-solid fa-power-off" aria-hidden="true"></i>Use the Radiance Within preset</button></div>` : '';
   const meguminNote = megumin ? '<div class="rw-live-note is-warning"><p><b>Megumin Suite is also switched on.</b> Switch it off in SillyTavern’s extension list, or the two will clash.</p></div>' : '';
   const state = { nativeMode: true, values: values && typeof values === 'object' ? values : {} };
   const paused = data.tracking === false;
-  const split = bonds ? bondsHere(bonds, data) : null;
   const panels = renderLivePanels(state, {
     blocks: Array.isArray(scene?.blocks) ? scene.blocks : DEFAULT_BLOCKS,
     tab,
@@ -113,12 +111,9 @@ export function renderWorldCard(data, { bonds = null, tab = 'world', scene = nul
     user: filled(data.user) ? data.user.trim() : '',
     currencies: Array.isArray(data.currencies) ? data.currencies : undefined,
     paused: { world: paused || data.parts?.world === false, inventory: paused || data.parts?.inventory === false },
-    bonds: bonds ? { tracking: bonds.tracking, view: bonds.view ?? {}, here: split.here, starting: split.starting ?? [], opinions: split.opinions ?? {}, known: split.known, moods: split.moods ?? {} } : null,
-    bondsAll: bondsAll === true,
     panels: scene?.panels ?? null,
     layout,
     abilities: abilities?.view ? abilities : null,
-    thoughtMoods: thinkerMoods(list(scene?.panels?.chatter).map(item => item?.name), data),
     changes: data.changes && typeof data.changes === 'object' ? data.changes : null,
     body: { history: list(state.values.bodyHistory), tracking: state.values.bodyTracking !== false, lastUpdate: state.values.lastUpdate ?? null },
     folds: folds && typeof folds === 'object' ? folds : {},

@@ -9,7 +9,7 @@
 .ab-tags{display:flex;flex-wrap:wrap;gap:6px}
 .ab-tag{font-size:.75rem;color:var(--muted);border:1px solid var(--border);border-radius:20px;padding:2px 9px;white-space:nowrap}
 .ab-tag.is-lost{color:var(--amber);border-color:currentColor}
-.ab-known{display:inline-flex;align-items:center;gap:6px;font-size:.75rem;color:var(--blue);white-space:nowrap}
+.ab-known{display:inline-flex;align-items:center;gap:6px;font-size:.75rem;color:var(--blue);min-width:0;overflow-wrap:anywhere}
 .ab-known.is-secret{color:var(--accent)}
 .ab-known .icon{width:14px;height:14px}
 .ab-does{margin:0;font-size:.875rem;line-height:1.65;color:var(--text);white-space:pre-line;overflow-wrap:break-word}

@@ -41,7 +41,8 @@ import { mountHost } from '../extension/index.js';
 export const tick = (ms = 0) => new Promise(r => setTimeout(r, ms));
 const clone = v => structuredClone(v);
 
-export async function boot(chat = [], { values = null } = {}) {
+// page: what stands on SillyTavern's page besides the settings (st-page.mjs).
+export async function boot(chat = [], { values = null, page = null } = {}) {
   const ctx = makeContext(chat);
   // ST's EventEmitter (lib/eventemitter.js:130): listeners run in order, each awaited, errors caught and logged.
   const map = new Map(); const errors = [];
@@ -50,6 +51,7 @@ export async function boot(chat = [], { values = null } = {}) {
   const { hostWindow, document, store } = makeHost(ctx);
   document.body.dataset = {};
   hostWindow.document = document;
+  page?.install({ ctx, hostWindow, document });
   const host = mountHost({ hostWindow, document, getContext: () => ctx, identityLoader: async () => () => ({ account: 'acct', persona: 'ari.png' }),
     attachRuntime: async () => () => {}, versionStore: { ensureLoaded: async () => {}, list: () => [], get: () => null } });
   await tick(20);

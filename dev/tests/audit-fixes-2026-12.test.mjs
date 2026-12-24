@@ -22,7 +22,7 @@ test('export still produces a file when the draft fails strict validation (save 
   assert.ok(payload.state.values['demo.notebook'].every(t => t.truth.length <= 65536), 'the importable copy fits the schema');
 });
 
-test('Cinematic Sounds applies to every story reply type but not quiet or automatic runs', async () => {
+test('Cinematic Sounds applies to every story reply type and the automatic turns of a group, but not to quiet runs', async () => {
   const bus = new EventEmitter();
   const store = new Map([['S', JSON.stringify({ values: { 'onomatopoeia.enabled': true } })]]);
   const calls = [];
@@ -36,5 +36,5 @@ test('Cinematic Sounds applies to every story reply type but not quiet or automa
   for (const type of ['normal', 'swipe', 'regenerate', 'continue']) assert.equal(await injected(type), true, type);
   assert.equal(await injected('quiet'), false);
   assert.equal(await injected('impersonate'), false);
-  assert.equal(await injected('normal', { automatic_trigger: true }), false);
+  assert.equal(await injected('normal', { automatic_trigger: true }), true, 'a group turn on its own');
 });

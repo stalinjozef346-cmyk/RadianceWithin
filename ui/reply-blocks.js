@@ -22,7 +22,7 @@
 // HUD), but never bare: a bare one is a character card's panel or a quote.
 
 // The reply panels (Character thoughts, custom blocks) ride in the same hidden
-// comment, and so did Choices and the Character Sheet in older replies; the World State pop-up reads them from the latest reply.
+// comment, and so did Choices and the Character Sheet in older replies; the World State window and the Character State bar read them from there.
 export const HIDDEN_BLOCK_TAGS = Object.freeze(['Notebook_Update', 'Notebook', 'World_Update', 'Inventory_Update', 'Bonds_Update', 'Abilities_Update', 'Seeds_Update', 'Body_Update', 'Quests_Update', 'Fame_Update', 'Rivals_Update', 'Family_Update', 'Relations_Update', 'Colors_Update', 'CYOA', 'NPC_Inner_Chatter', 'Character_Sheet']);
 export const COMMENT_ONLY_TAGS = Object.freeze(['World_State']);
 export const ALL_HIDDEN_TAGS = Object.freeze([...HIDDEN_BLOCK_TAGS, ...COMMENT_ONLY_TAGS]);
@@ -69,7 +69,8 @@ const NESTED = new RegExp(`</?(?:${ANY})>`, 'i');
 const BLOCK = new RegExp(`<(${ALT})>([\\s\\S]*?)</\\1>`, 'gi');
 const BLOCK_IN_COMMENT = new RegExp(`<(${ANY})>([\\s\\S]*?)</\\1>`, 'gi');
 const CLOSE_AT_END = new RegExp(`</(${ALT})>$`, 'i');
-const canonical = name => ALL_HIDDEN_TAGS.find(tag => tag.toLowerCase() === String(name).toLowerCase()) || name;
+const TAG_NAMES = new Map(ALL_HIDDEN_TAGS.map(tag => [tag.toLowerCase(), tag]));
+const canonical = name => TAG_NAMES.get(String(name).toLowerCase()) || name;
 const accepts = (name, body) => !(['World_Update', 'World_State'].includes(canonical(name)) && /^\s*\[/.test(body));
 
 // Every hidden block in a reply, in reading order, as { start, end, name, body }
@@ -150,6 +151,10 @@ export function locateHiddenBlocks(text) {
   found.sort((a, b) => a.start - b.start);
   return { source, found };
 }
+
+// The marks and digits a Chinese or Japanese reply types full width, as the readers know them.
+const WIDE_MARKS = { '：': ': ', '｜': ' | ', '；': '; ', '（': ' (', '）': ') ', '＋': '+', '－': '-', '／': '/', '．': '.' };
+export const plainWidth = text => String(text ?? '').replace(/[：｜；（）＋－／．]/g, mark => WIDE_MARKS[mark]).replace(/[０-９]/g, digit => String(digit.charCodeAt(0) - 0xff10));
 
 // Where a reply holds one tag's block, in reading order: { start, end, body, hidden }.
 // Hidden means inside a comment or the final <Blocks>. ownTagPlaces leaves the bare ones

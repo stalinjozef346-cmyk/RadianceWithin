@@ -15,6 +15,7 @@ import { relationsProjection } from './relations-tracking.js';
 import { storyPeople } from './story-people.js';
 import { questsTracked } from './quest-tracking.js';
 import { worldView } from './world-panels.js';
+import { keepsCast } from './world-model.js';
 
 // The page shows the stored rivals with this chat's story reports on top. A
 // suggestion from the story waits under Proposals and is reviewed in the same
@@ -317,7 +318,7 @@ function storyCard(state, story) {
 }
 // Who is in the scene, from the World State; nobody while that is off.
 function here(state) {
-  if (!systemOn(state.values, 'world')) return [];
+  if (!systemOn(state.values, 'world') || !keepsCast(state.values)) return [];
   try { return worldView(state).cast.filter(person => person.present).map(person => person.name); } catch { return []; }
 }
 const isHere = (record, names) => !['deceased', 'missing'].includes(record.known.condition) && names.some(name => findRivalByName([record], name));

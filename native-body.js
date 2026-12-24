@@ -6,9 +6,9 @@
 import { bodyHistory, bodyPrompt, bodyReplyEntries, parseBodyReply, projectBody, storedBody } from './ui/body-tracking.js';
 import { inStack } from './ui/reply-panels.js';
 import { hiddenMark, isStoryReply } from './ui/reply-blocks.js';
+import { attachStorySlot } from './native-story-slot.js';
 
 const SLOT = 'radiance-within:body-state';
-const STORY_TYPES = ['normal', 'swipe', 'regenerate', 'continue'];
 
 // Every reply version that carries a Body State update, oldest first.
 export function createBodyReader() {
@@ -38,21 +38,12 @@ export const absorbedTail = values => ({ index: Number.isSafeInteger(values?.['b
 export const bodyProjection = (values, replies) => projectBody(storedBody(values), replies, { absorbed: values?.['bodyState.absorbed'], tail: absorbedTail(values) });
 
 export function attachBody({ getContext, currentScope, storage, isReleaseSelected }) {
-  const { eventSource, eventTypes, event_types } = getContext();
-  const types = eventTypes ?? event_types;
-  const listeners = [];
   const read = createBodyReader();
-  let epoch = 0, slot = false, disposed = false;
-  const on = (key, fn) => { if (types?.[key]) { listeners.push([types[key], fn]); eventSource.on(types[key], fn); } };
   function values(scope) {
     if (!scope || currentScope() !== scope) return null;
     try { const v = JSON.parse(storage.getItem(scope))?.values; return v && typeof v === 'object' ? v : null; } catch { return null; }
   }
   const userName = () => { const name = getContext().name1; return typeof name === 'string' ? name.trim().slice(0, 80) : ''; };
-  function clear() {
-    epoch++;
-    if (slot) { slot = false; getContext().setExtensionPrompt(SLOT, '', -1, 0, false, 0); }
-  }
   // The body as this reply should see it. A swipe or regeneration replaces the
   // last reply, so that reply's own update does not count yet.
   function promptFor(scope, type) {
@@ -64,25 +55,7 @@ export function attachBody({ getContext, currentScope, storage, isReleaseSelecte
     const view = bodyProjection(v, bodyTracking(v) ? read(chat, { skip }) : []);
     return bodyPrompt(view, { user: userName(), tracking: bodyTracking(v) });
   }
-  async function start(type, options, dryRun) {
-    if (dryRun !== false) return;
-    clear();
-    const kind = type || 'normal';
-    if (!STORY_TYPES.includes(kind) || options?.automatic_trigger || options?.quiet_prompt || options?.quietToLoud || options?.signal?.aborted) return;
-    const scope = currentScope(), chat = getContext().chat, version = epoch;
-    const current = () => !disposed && version === epoch && getContext().chat === chat && bodyOn(values(scope)) && !options?.signal?.aborted;
-    if (!current()) return;
-    try {
-      if (await isReleaseSelected() !== true || !current()) return;
-      const prompt = promptFor(scope, kind);
-      if (!prompt || !current()) return;
-      slot = true;
-      // ST 1.19 IN_CHAT, depth zero, system role. Excluded from World Info scanning.
-      getContext().setExtensionPrompt(SLOT, prompt, 1, 0, false, 0, async () => current() && await isReleaseSelected() === true && current());
-    } catch { if (version === epoch) clear(); }
-  }
-  on('GENERATION_STARTED', start);
-  for (const type of ['CHAT_COMPLETION_SETTINGS_READY', 'GENERATION_ENDED', 'GENERATION_STOPPED', 'CHAT_CHANGED', 'CHAT_LOADED', 'CHAT_DELETED', 'GROUP_CHAT_DELETED', 'CHAT_RENAMED', 'PERSONA_CHANGED']) on(type, clear);
+  const slot = attachStorySlot({ getContext, currentScope, isReleaseSelected, name: SLOT, isOn: scope => bodyOn(values(scope)), write: promptFor });
   return {
     // Body State updates in the active transcript, for the workspace to show.
     read() { const chat = getContext().chat; return { replies: read(chat), latest: Array.isArray(chat) ? chat.length : 0, user: userName() }; },
@@ -95,6 +68,6 @@ export function attachBody({ getContext, currentScope, storage, isReleaseSelecte
       const body = bodyProjection(v, replies);
       return { 'bodyState.enabled': true, 'bodyState.regions': body.regions, 'bodyState.organs': body.organs, 'bodyState.trackers': body.trackers, 'bodyState.armor': body.armor, lastUpdate: body.lastUpdate, bodyHistory: bodyHistory(past, { stored: storedBody(v), absorbed: v['bodyState.absorbed'], tail: absorbedTail(v) }), bodyTracking: bodyTracking(v) };
     },
-    dispose() { disposed = true; clear(); for (const [type, fn] of listeners) (eventSource.removeListener ?? eventSource.off).call(eventSource, type, fn); },
+    dispose: slot.dispose,
   };
 }

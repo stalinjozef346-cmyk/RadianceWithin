@@ -40,6 +40,7 @@
 .qt-meta>span>.icon{width:14px;height:14px;margin-top:4px;color:#8faabf}
 .qt-meta>span>span{min-width:0;overflow-wrap:anywhere}
 .qt-meta small{font-size:.75rem;color:#8fa9bd;margin-left:8px;white-space:nowrap}
+.qt-meta>.is-late,.qt-meta>.is-late>.icon{color:#dfaba8}
 .qt-description{font-size:1rem;line-height:1.75;color:#c8d6e0;white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 21px}
 .qt-objectives-section{padding:16px 17px 3px;background:#0a203385;border:1px solid #cddfea15;border-radius:8px;margin:0 0 18px}
 .qt-section-label{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:10px}
@@ -232,5 +233,3 @@
 .qt-bond .qt-reward-icon{color:#e6a9b8;background:#e6a9b80d;border-color:#e6a9b826}
 .qt-bond strong{color:#f0c6d0}
 .qt-bond p{margin:2px 0 0;font-size:.875rem;line-height:1.55;color:#a9bfd1;overflow-wrap:anywhere}
-.qt-meta-bond{color:#f0c6d0}
-.qt-meta-bond>.icon{color:#e6a9b8!important}

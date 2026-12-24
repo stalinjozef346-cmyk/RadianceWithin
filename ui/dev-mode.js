@@ -264,7 +264,7 @@ function openImport(api) {
     ${pick('dev:pick-engine', 'Engine (.json)', draft?.engineFile, 'Required. An exported engine with its parts p1 to p6.')}
     ${pick('dev:pick-style', 'Writing style (.txt)', draft?.styleFile, keepStyle ? 'Optional. Without one, the writing style of the version in use is kept.' : '')}
     ${draft?.styleText != null ? `<div class="dm-pick-extra">${btn('Keep the current writing style instead', 'dev:clear-style', '', 'btn btn-sm btn-subtle')}</div>` : ''}
-    <label class="field"><span class="field-label">Name</span><input name="dmLabel" maxlength="${LIMITS.label}" value="${esc(draft?.label ?? '')}" placeholder="For example, My preset 2"></label>
+    <label class="field" data-guard-changes><span class="field-label">Name</span><input name="dmLabel" maxlength="${LIMITS.label}" value="${esc(draft?.label ?? '')}" placeholder="For example, My preset 2"></label>
     ${result ? `<div class="dm-check-results" role="status">${list(result.errors, 'error', 'close')}${list(result.warnings, 'warn', 'info')}${list(result.notes, 'note', 'check')}${diff}${sections}</div>` : ''}`;
   const ready = Boolean(result?.ok);
   api.modal({ title: 'Import a version', size: 'wide', body,
@@ -348,7 +348,7 @@ export async function handleDevAction(name, el, api) {
     } else if (action === 'rename') {
       const summary = summaryOf(id);
       if (!summary || summary.builtin) return true;
-      api.modal({ title: 'Rename version', body: `<label class="field"><span class="field-label">Name</span><input name="dmLabel" maxlength="${LIMITS.label}" value="${esc(summary.label)}"></label>`,
+      api.modal({ title: 'Rename version', body: `<label class="field" data-guard-changes><span class="field-label">Name</span><input name="dmLabel" maxlength="${LIMITS.label}" value="${esc(summary.label)}"></label>`,
         footer: `<button class="btn" data-action="close-modal">Cancel</button>${btn('Save name', 'dev:rename-save', `data-id="${esc(id)}"`, 'btn btn-primary')}` });
     } else if (action === 'rename-save') {
       const label = labelFromDialog('');

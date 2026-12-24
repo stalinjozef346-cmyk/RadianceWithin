@@ -240,7 +240,7 @@ test('the World State pop-up has a Building Layout tab with the same plan', () =
   f.say('', [{ op: 'set', who: 'Rem', field: 'position', value: 'by the stove' }]);
   const card = (tab, layout = { worldState: f.state.host.worldState }) => renderWorldCard({ active: true, tracking: true, parts: { world: true }, off: [], user: 'Subaru', view: { scene: { location: 'Kitchen' }, player: {}, cast: [], threads: [], items: [], wealth: [] } }, { tab, values: f.state.values, layout, scene: { blocks: [{ id: 'world' }, { id: 'chatter' }], panels: {} } });
   const html = card('layout');
-  assert.deepEqual([...html.matchAll(/data-rw-tab="([^"]+)"/g)].map(match => match[1]), ['world', 'chatter', 'layout']);
+  assert.deepEqual([...html.matchAll(/data-rw-tab="([^"]+)"/g)].map(match => match[1]), ['world', 'layout']);
   assert.match(html, /<svg class="bd-floorplan/);
   assert.match(text(html), /Kitchen Roswaal Mansion · 1st floor/);
   assert.match(text(html), /Rem by the stove/);

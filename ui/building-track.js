@@ -44,7 +44,7 @@ const OUTDOOR = new Set(words(`outside | outdoors | garden | gardens | courtyard
 // Parts of a building that are neither (the east wing, the second floor).
 const ZONE = /\b(?:wing|floor|storey|story|level|side|section|area|part)$/iu;
 
-const quoteFold = text => String(text ?? '').normalize('NFKC').replace(/[’‘`´]/gu, "'").replace(/[“”«»"]/gu, '');
+const quoteFold = text => String(text ?? '').normalize('NFKC').replace(/[’‘`´]/gu, "'").replace(/[“”„‟«»"「」『』]/gu, '');
 const squash = text => quoteFold(text).replace(/\s+/gu, ' ').trim();
 const article = text => text.replace(/^(?:the|a|an|some)\s+/iu, '');
 export const placeKey = text => article(squash(text).toLocaleLowerCase('en-US')).replace(/[.!?]+$/u, '').trim();

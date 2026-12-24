@@ -6,15 +6,16 @@
 // active transcript, so swipes, edits and deleted replies count as shown.
 import { familyOn, familyPrompt, familyReplyEntries, familyTracking, parseFamilyReply, projectFamily } from './ui/family-tracking.js';
 import { nearRivals } from './native-rivals.js';
-import { createStoryTime } from './native-story-time.js';
+import { storyTime } from './native-story-time.js';
 import { hiddenMark, isStoryReply } from './ui/reply-blocks.js';
+import { attachStorySlot } from './native-story-slot.js';
 
 const SLOT = 'radiance-within:family';
-const STORY_TYPES = ['normal', 'swipe', 'regenerate', 'continue'];
 
 // Every reply version that carries a Family update, oldest first.
+const familyReads = new WeakMap();
 export function createFamilyReader() {
-  const cache = new WeakMap();
+  const cache = familyReads;
   return function read(chat, { skip = -1 } = {}) {
     const replies = [];
     if (!Array.isArray(chat)) return replies;
@@ -52,23 +53,13 @@ export function withFamily(values, chat, { skip = -1, user = '' } = {}) {
 }
 
 export function attachFamily({ getContext, currentScope, storage, isReleaseSelected }) {
-  const { eventSource, eventTypes, event_types } = getContext();
-  const types = eventTypes ?? event_types;
-  const listeners = [];
-  const read = createFamilyReader(), storyTime = createStoryTime();
-  let epoch = 0, slot = false, owner = null, disposed = false;
-  const on = (key, fn) => { if (types?.[key]) { listeners.push([types[key], fn]); eventSource.on(types[key], fn); } };
+  const read = createFamilyReader();
   function values(scope) {
     if (!scope || currentScope() !== scope) return null;
     try { const v = JSON.parse(storage.getItem(scope))?.values; return v && typeof v === 'object' ? v : null; } catch { return null; }
   }
   const enabled = scope => familyOn(values(scope));
   const userName = () => { const name = getContext().name1; return typeof name === 'string' ? name.trim().slice(0, 80) : ''; };
-  function clear() {
-    epoch++;
-    owner = null;
-    if (slot) { slot = false; getContext().setExtensionPrompt(SLOT, '', -1, 0, false, 0); }
-  }
   // The family as this reply should see it. A swipe or regeneration replaces
   // the last reply, so that reply's own update does not count yet.
   function promptFor(scope, type) {
@@ -82,25 +73,7 @@ export function attachFamily({ getContext, currentScope, storage, isReleaseSelec
     const names = view.active?.members.filter(member => member.kind !== 'user').map(member => member.name) ?? [];
     return familyPrompt(view, { user, tracking: familyTracking(v), notebook: v['notebook.tracking'] !== false, near: nearRivals(chat, names, skip) });
   }
-  async function start(type, options, dryRun) {
-    if (dryRun !== false) return;
-    clear();
-    const kind = type || 'normal';
-    if (!STORY_TYPES.includes(kind) || options?.automatic_trigger || options?.quiet_prompt || options?.quietToLoud || options?.signal?.aborted) return;
-    const scope = currentScope(), chat = getContext().chat, version = epoch;
-    const current = () => !disposed && version === epoch && getContext().chat === chat && enabled(scope) && !options?.signal?.aborted;
-    if (!current()) return;
-    try {
-      if (await isReleaseSelected() !== true || !current()) return;
-      const prompt = promptFor(scope, kind);
-      if (!prompt || !current()) return;
-      owner = scope; slot = true;
-      // ST 1.19 IN_CHAT, depth zero, system role. Excluded from World Info scanning.
-      getContext().setExtensionPrompt(SLOT, prompt, 1, 0, false, 0, async () => current() && await isReleaseSelected() === true && current());
-    } catch { if (version === epoch) clear(); }
-  }
-  on('GENERATION_STARTED', start);
-  for (const type of ['CHAT_COMPLETION_SETTINGS_READY', 'GENERATION_ENDED', 'GENERATION_STOPPED', 'CHAT_CHANGED', 'CHAT_LOADED', 'CHAT_DELETED', 'GROUP_CHAT_DELETED', 'CHAT_RENAMED', 'PERSONA_CHANGED']) on(type, clear);
+  const slot = attachStorySlot({ getContext, currentScope, isReleaseSelected, name: SLOT, isOn: enabled, write: promptFor });
   return {
     // Family updates in the active transcript, for the workspace to show, with
     // the story time at each reply that reported something.
@@ -112,7 +85,7 @@ export function attachFamily({ getContext, currentScope, storage, isReleaseSelec
       }
       return { replies, latest: Array.isArray(chat) ? chat.length : 0, user: userName(), aliases: personaNames(chat, userName()), times };
     },
-    refresh() { if (slot && !enabled(owner)) clear(); },
-    dispose() { disposed = true; clear(); for (const [type, fn] of listeners) (eventSource.removeListener ?? eventSource.off).call(eventSource, type, fn); },
+    refresh: slot.refresh,
+    dispose: slot.dispose,
   };
 }

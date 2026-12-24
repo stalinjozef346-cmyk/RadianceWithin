@@ -8,9 +8,9 @@
 // feels is kept by Bonds. The records themselves, and the rules for what may
 // count as known, live in reputation-model.js. Nothing here touches the DOM,
 // so the same code runs in the workspace and in the host.
-import { BLOCK_PLACEMENT, locateHiddenBlocks, replyKey, takenIn } from './reply-blocks.js';
+import { BLOCK_PLACEMENT, locateHiddenBlocks, plainWidth, replyKey, takenIn } from './reply-blocks.js';
 import { REPUTATION_LIMITS, normalizeReputationAudiences, normalizeReputationRecords, reputationView } from './reputation-model.js';
-import { isPlayerName } from './world-model.js';
+import { isPlayerName, wealthEntries } from './world-model.js';
 
 export const FAME_KEY = /^f[0-9a-f]{16}$/;
 export const FAME_ABSORBED_MAX = 20000;
@@ -125,13 +125,15 @@ const typeOf = value => /\b(?:family|partner|wife|husband|child|son|daughter|sib
 const trailingReason = value => { const match = /^(.*?)\s*\(([^()]*)\)\s*\.?$/.exec(value); return match && match[1] ? [squash(match[1]), squash(match[2])] : [squash(value), '']; };
 const quotes = value => value.replace(/^["“”'‘’]+(.*?)["“”'‘’]+$/, '$1').replace(/\.$/, '');
 // "Arlam villagers, the mansion staff and Kadomon’s customers": the groups a line names.
-const groupsOf = value => squash(value).replace(/^(?:only|just)\s+/i, '').split(/\s*(?:[,;]|\band\b|&|\+)\s*/i).map(part => squash(part.replace(/\s*\([^()]*\)\s*$/, '')).replace(/^(?:the|also)\s+(?=\S+\s)/i, '').replace(/\.$/, '')).filter(part => part && !NONE.test(part) && !PLACEHOLDER.test(part)).slice(0, FAME_LIMITS.perLine);
+const groupsOf = value => squash(value).replace(/^(?:only|just)\s+/i, '').split(/\s*(?:[,;，、]|\band\b|&|\+)\s*/i).map(part => squash(part.replace(/\s*\([^()]*\)\s*$/, '')).replace(/^(?:the|also)\s+(?=\S+\s)/i, '').replace(/\.$/, '')).filter(part => part && !NONE.test(part) && !PLACEHOLDER.test(part)).slice(0, FAME_LIMITS.perLine);
+// Read as Wealth reads money: "1.250 Silber", "12,5 srebra", "銀貨200枚". What it does not
+// know as a sum ("500 gold for his head", "250") is the first number and the words after it.
 function amountOf(value, currencies = []) {
-  const match = /(\d[\d,. ]*\d|\d)\s*(.*)$/.exec(squash(value));
+  const said = squash(value).replace(/[٠-٩۰-۹]/g, digit => String(digit.charCodeAt(0) & 15)), match = /(\d[\d,.'’ ]*\d|\d)\s*(.*)$/.exec(said);
   if (!match) return null;
-  const amount = Number(match[1].replace(/[, ]/g, ''));
-  if (!Number.isFinite(amount) || amount < 0 || amount > REPUTATION_LIMITS.bountyAmount) return null;
-  return { amount, currency: clip(chatCurrency(match[2].replace(/\s*\([^()]*\)\s*$/, '').replace(/[.,;].*$/, ''), currencies), REPUTATION_LIMITS.currency) };
+  const sum = wealthEntries(said)[0] ?? { amount: wealthEntries(`${match[1]} coins`)[0]?.amount, currency: match[2].replace(/\s*\([^()]*\)\s*$/, '').replace(/[.,;].*$/, '') };
+  const amount = Math.abs(sum.amount);
+  return amount <= REPUTATION_LIMITS.bountyAmount ? { amount, currency: clip(chatCurrency(sum.currency, currencies), REPUTATION_LIMITS.currency) } : null;
 }
 // "15 silver coins" is paid in the chat's own "silver", and "250 gold" in its "gold coins".
 function chatCurrency(name, currencies) {
@@ -145,7 +147,7 @@ const unmark = text => String(text ?? '').replace(/\*+|`+|__+/g, '');
 // lines ("Deed: …", then "Among: …") as one.
 function reportRows(body) {
   const rows = [];
-  for (const raw of body.replace(/\r\n?/g, '\n').split('\n').flatMap(text => unmark(text.replace(/<[^<>]*>/g, '')).split(new RegExp(`;\\s*(?=(?:${VERB_ALT})\\s*:)`, 'i')))) {
+  for (const raw of plainWidth(body).replace(/\r\n?/g, '\n').split('\n').flatMap(text => unmark(text.replace(/<[^<>]*>/g, '')).split(new RegExp(`;\\s*(?=(?:${VERB_ALT})\\s*:)`, 'i')))) {
     const row = raw.trim(), pair = /^(?:[-•]\s*)?([A-Za-z][A-Za-z ]{1,24}?)\s*:\s*(.+)$/.exec(row);
     const goesOn = pair && rows.length && VERB.test(rows.at(-1)) && labelOf(pair[1]) && (!VERB.test(row) || (/^spread$/i.test(pair[1]) && !/→|[-=]>|\bto\b/.test(pair[2])));
     if (goesOn) rows[rows.length - 1] += ` | ${row.replace(/^[-•]\s*/, '')}`;

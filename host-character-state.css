@@ -1,0 +1,75 @@
+/* The Character State bar at the end of each reply (host-character-state.js), in the World State
+   window's look: its cards, meters and colors (ui/live-panels.css, ui/bonds.css), on its own dark
+   ground in every theme. The bar's own width decides its columns, not the screen's. */
+.radiance-cstate { container: radiance-cstate / inline-size; margin: 8px var(--mes-right-spacing, 30px) 8px 0; border: 1px solid #8c79609c; border-radius: 14px; background: #0d1d2f; overflow: hidden; }
+/* SillyTavern gives every element the theme's text shadow. */
+.radiance-cstate * { text-shadow: none; }
+/* Document style indents the text, not the message. */
+body.documentstyle #chat .radiance-cstate { margin-left: 20px; margin-right: 0; }
+.radiance-cstate .radiance-cstate-head { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; width: 100%; min-height: 44px; padding: 8px 18px; color: #f5e6c9; background: linear-gradient(120deg, #fff5da0a, transparent), #081826; font-size: .9375rem; font-weight: 700; line-height: 1.4; user-select: none; }
+/* The name in the middle, the arrow in the right corner. */
+.radiance-cstate .radiance-cstate-head > span { grid-column: 2; }
+.radiance-cstate .radiance-cstate-head:hover { color: #fff1ce; background-color: #0d2234; }
+.radiance-cstate .radiance-cstate-head:focus-visible { outline-offset: -3px; border-radius: 13px; }
+.radiance-cstate .radiance-cstate-head .icon { grid-column: 3; justify-self: end; width: 18px; height: 18px; color: #f1cc83; }
+.radiance-cstate.is-open .radiance-cstate-head { border-bottom: 1px solid #dce6ef20; }
+.radiance-cstate.is-open .radiance-cstate-head .icon { transform: rotate(180deg); }
+/* Thoughts, a clear gap, then bonds. */
+.radiance-cstate-body { display: grid; gap: 26px; padding: 14px; }
+.radiance-cstate-body[hidden] { display: none; }
+.radiance-cstate .rp-state-part { min-width: 0; }
+.radiance-cstate .rp-state-part > header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; min-height: 32px; margin-bottom: 10px; }
+.radiance-cstate .rp-state-part > header h3 { display: flex; align-items: center; gap: 8px; font-size: 1rem; color: #f5e6c9; }
+.radiance-cstate .rp-state-part > header h3 .icon { width: 16px; height: 16px; color: #f1cc83; }
+.radiance-cstate .rp-panel-empty { padding: 14px 16px; line-height: 1.6; }
+/* Character thoughts: up to three to a row, each with the thinker's mood. */
+.radiance-cstate .rp-thought-grid { grid-template-columns: repeat(auto-fit, minmax(max(min(230px, 100%), calc((100% - 24px) / 3)), 1fr)); align-items: start; gap: 12px; }
+.radiance-cstate .rp-thought { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 14px 16px; border-color: #dce6ef22; background: linear-gradient(150deg, #dce9ef05, transparent), #0c1a26; }
+.radiance-cstate .rp-thought > header > div { display: grid; gap: 1px; min-width: 0; }
+.radiance-cstate .rp-thought h4 { color: #f0e6cf; font-size: .9375rem; overflow-wrap: anywhere; }
+.radiance-cstate .rp-thought-mood { color: #9fb3c2; font-size: .75rem; line-height: 1.4; }
+.radiance-cstate .rp-thought blockquote { margin: 0; padding: 2px 0 2px 12px; border-left: 2px solid #e7c47a66; color: #ece6d6; font-size: .9375rem; line-height: 1.6; overflow-wrap: anywhere; }
+/* Bonds: who is shown and Edit, then one row per person. */
+.radiance-cstate .rp-bonds-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.radiance-cstate .rp-bonds-tools .segmented { padding: 3px; }
+.radiance-cstate .rp-bonds-tools .segmented button { padding: 5px 11px; font-size: .8125rem; }
+.radiance-cstate .rp-bonds-tools .segmented b { margin-left: 3px; color: #ecc77e; font-weight: 700; }
+.radiance-cstate .rp-bond-rows { display: grid; gap: 10px; }
+.radiance-cstate .rp-bond-row { display: grid; grid-template-columns: minmax(180px, 240px) minmax(0, 1fr); border: 1px solid #dce6ef22; border-radius: 9px; background: linear-gradient(150deg, #dce9ef05, transparent), #0c1a26; min-width: 0; }
+.radiance-cstate .rp-bond-side { display: grid; align-content: start; justify-items: start; gap: 8px; padding: 12px 14px; border-right: 1px solid #dce6ef13; min-width: 0; }
+.radiance-cstate .rp-bond-side > header { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.radiance-cstate .rp-bond-side h4 { font-size: .95rem; color: #f0e6cf; overflow-wrap: anywhere; }
+.radiance-cstate .rp-bond-side .rp-character-tag { margin-left: 0; padding: 2px 8px; }
+.radiance-cstate .rp-character-tag.is-away { color: #9fb3c2; background: transparent; }
+.radiance-cstate .rp-bond-words { display: grid; gap: 6px; width: 100%; }
+.radiance-cstate .rp-bond-words > div { display: grid; gap: 1px; min-width: 0; }
+.radiance-cstate .rp-bond-words dt { color: #9eb3c3; font-size: .6875rem; text-transform: uppercase; letter-spacing: .06em; }
+.radiance-cstate .rp-bond-words dd { color: #e0e7eb; font-size: .8125rem; line-height: 1.5; overflow-wrap: anywhere; }
+.radiance-cstate .rp-bond-main { display: grid; align-content: start; gap: 4px; padding: 12px 14px; min-width: 0; }
+.radiance-cstate .rp-bond-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(108px, 100%), 1fr)); gap: 12px 16px; }
+.radiance-cstate .rp-bond-grid .rp-bond-meter > span { font-size: .8125rem; }
+.radiance-cstate .rp-bond-grid .rp-bond-meter > strong { font-size: .9375rem; }
+.radiance-cstate .rp-bond-grid .rp-meter-track { height: 6px; }
+/* A change and its reason in one line where they fit; several of one reply stand close together. */
+.radiance-cstate .rp-bond-main .rp-bond-last { display: block; margin: 8px 0 0; font-size: .8125rem; line-height: 1.5; }
+.radiance-cstate .rp-bond-last + .rp-bond-last { margin-top: 0; padding-top: 0; border-top: 0; }
+.radiance-cstate .rp-bond-last strong { margin-right: 7px; }
+.radiance-cstate .rp-bond-last.is-up strong { color: #a3dac5; }
+.radiance-cstate .rp-bond-last.is-down strong { color: #e7a59a; }
+.radiance-cstate .rp-bond-last.is-quiet strong { color: #9fb3c2; }
+/* In a chat column a person's name, mood and words stand above their meters. */
+@container radiance-cstate (max-width: 760px) {
+  .radiance-cstate .rp-bond-row { grid-template-columns: minmax(0, 1fr); }
+  .radiance-cstate .rp-bond-side { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding: 10px 14px 0; border-right: 0; }
+  .radiance-cstate .rp-bond-words { display: flex; flex-wrap: wrap; gap: 2px 16px; width: auto; }
+  .radiance-cstate .rp-bond-words > div { display: block; }
+  .radiance-cstate .rp-bond-words :is(dt, dd) { display: inline; }
+  .radiance-cstate .rp-bond-words dt { margin-right: 6px; }
+  .radiance-cstate .rp-bond-main { padding-top: 10px; }
+}
+@container radiance-cstate (max-width: 420px) {
+  .radiance-cstate-body { padding: 10px; }
+  .radiance-cstate .rp-thought { padding: 12px; }
+  .radiance-cstate .rp-bond-side { padding: 10px 12px 0; }
+  .radiance-cstate .rp-bond-main { padding: 10px 12px; }
+}

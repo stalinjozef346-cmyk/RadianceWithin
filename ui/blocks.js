@@ -1,9 +1,9 @@
 // The Blocks page: which blocks a chat keeps, the order of their tabs in the World
-// State window, and your own custom blocks. What a block is asked for and how it is
-// read is in ui/reply-panels.js.
+// State window, what the Character State bar shows, and your own custom blocks. What a
+// block is asked for and how it is read is in ui/reply-panels.js.
 import { icon, esc, card, get } from './ui.js';
 import { reservedBlockTag } from './reply-blocks.js';
-import { keptBlocks, panelBlocks, panelPrompt, tagFromName, windowTabs } from './reply-panels.js';
+import { BAR_BLOCKS, keptBlocks, panelBlocks, panelPrompt, tagFromName, windowTabs } from './reply-panels.js';
 import { systemOf, systemOn } from './systems.js';
 import { leaveSystem, switchSystem, withBlock } from './system-switch.js';
 import { bondsTracked } from './bonds-model.js';
@@ -36,7 +36,7 @@ function statusOf(state, block) {
   if (systemOf(block.id) && !systemOn(state.values, block.id)) return `${block.name} is off. Switch it on on its page.`;
   if (block.id === 'bonds' && !bondsTracked(state.values)) return 'Has no fields, so there is nothing to keep.';
   if (block.id === 'body' && get(state, 'bodyState.tracking', true) === false) return 'Only you change it.';
-  return hidden ? 'No tab. The story still keeps it.' : 'The story keeps it.';
+  return hidden ? `${block.id === 'bonds' ? 'Not shown' : 'No tab'}. The story still keeps it.` : 'The story keeps it.';
 }
 // What a custom block says now, from the replies.
 function saysNow(entry) {
@@ -48,21 +48,23 @@ function saysNow(entry) {
 function blockRow(state, block, at, last, says) {
   const id = `data-id="${esc(block.id)}"`, name = esc(block.name), move = (step, symbol, off) => btn(icon('down', symbol), `story:block-${step}`, `${id} data-focus-key="block:${esc(block.id)}:${step}" title="Move ${name} ${step}" aria-label="Move ${name} ${step}" ${off ? 'disabled' : ''}`, 'btn icon-btn small');
   const tools = [block.page ? `<button type="button" class="btn small" data-nav="${block.page}">${esc(block.open)}</button>` : '', block.id === 'bonds' ? btn('Edit fields', 'story:block-fields', id, 'btn small') : '', block.custom ? btn('Edit', 'story:block-edit', id, 'btn small') : ''].join('');
-  return `<article class="s-block-row"><div class="s-block-head"><span class="s-block-symbol">${icon(block.symbol)}</span><div><h3>${name}</h3><span class="s-block-status">${esc(statusOf(state, block))}</span></div><div class="s-block-order">${move('up', 's-up-icon', at === 0)}${move('down', '', last)}</div></div><p>${esc(block.desc || 'Your own block.')}</p>${says}<div class="s-block-controls"><span class="select-wrap"><select data-setting="${esc(visibilityKey(block.id))}" aria-label="${name}: tab in the World State window">${[['open', 'Shown'], ['hidden', 'Hidden']].map(([value, label]) => `<option value="${value}" ${value === visibilityOf(state, block) ? 'selected' : ''}>${label}</option>`).join('')}</select>${icon('down')}</span>${tools}${btn('Remove', 'story:block-remove', `${id} aria-label="Remove ${name}"`, 'btn small text-danger')}</div></article>`;
+  return `<article class="s-block-row"><div class="s-block-head"><span class="s-block-symbol">${icon(block.symbol)}</span><div><h3>${name}</h3><span class="s-block-status">${esc(statusOf(state, block))}</span></div><div class="s-block-order">${move('up', 's-up-icon', at === 0)}${move('down', '', last)}</div></div><p>${esc(block.desc || 'Your own block.')}</p>${says}<div class="s-block-controls"><span class="select-wrap"><select data-setting="${esc(visibilityKey(block.id))}" aria-label="${name}: ${BAR_BLOCKS.includes(block.id) ? 'part of the Character State bar' : 'tab in the World State window'}">${[['open', 'Shown'], ['hidden', 'Hidden']].map(([value, label]) => `<option value="${value}" ${value === visibilityOf(state, block) ? 'selected' : ''}>${label}</option>`).join('')}</select>${icon('down')}</span>${tools}${btn('Remove', 'story:block-remove', `${id} aria-label="Remove ${name}"`, 'btn small text-danger')}</div></article>`;
 }
 export function renderBlocks(state) {
   const all = allBlocks(state), active = order(state).map(id => all.find(block => block.id === id)).filter(Boolean), available = all.filter(block => !order(state).includes(block.id));
   const written = hostBlocks(state)?.panels?.custom ?? {};
   const kept = keptBlocks(state.values), shown = kept.filter(block => !block.hidden).map(block => block.id);
-  const tabs = windowTabs(shown, { abilities: systemOn(state.values, 'abilities'), layout: systemOn(state.values, 'layout') }), hidden = active.filter(block => !shown.includes(block.id));
+  const tabs = windowTabs(shown, { abilities: systemOn(state.values, 'abilities'), layout: systemOn(state.values, 'layout') }), bar = BAR_BLOCKS.filter(id => shown.includes(id)), hidden = active.filter(block => !shown.includes(block.id));
+  const notShown = hidden.length ? `<p class="s-stack-hidden">Not shown: ${esc(hidden.map(block => block.name).join(', '))}.</p>` : '';
   const tab = id => { const auto = AUTOMATIC[id], block = auto ?? all.find(item => item.id === id); return `<li><span class="s-stack-summary-icon">${icon(block.symbol)}</span><span>${esc(block.name)}</span>${auto ? `<span class="s-stack-summary-status is-quiet">${esc(auto.with)}</span>` : ''}</li>`; };
-  return `<div class="s-block-layout"><div>${card('Your blocks', 'Each one is a tab in the World State window. Hidden takes the tab away; Remove stops the story from keeping it.',
+  return `<div class="s-block-layout"><div>${card('Your blocks', 'Each one is a tab in the World State window. Character thoughts and Bonds are in the Character State bar under each reply instead. Hidden takes a block out of sight; Remove stops the story from keeping it.',
     active.length ? `<div class="s-block-stack">${active.map((block, at) => blockRow(state, block, at, at === active.length - 1, block.custom ? saysNow(written[block.id]) : '')).join('')}</div>`
       : `<div class="s-empty"><h3>No blocks yet</h3><p>Add one below. Until then, the story keeps nothing here.</p></div>`)}
  ${card('Add a block', available.length ? 'Blocks you took out are here, with everything they had.' : 'Every ready-made block is in use. Make one of your own for anything else you want the story to keep.',
     `${available.length ? `<div class="s-preset-chips">${available.map(block => btn(`${icon(block.symbol)} ${esc(block.name)}`, 'story:block-add', `data-id="${esc(block.id)}"`, 's-chip')).join('')}</div>` : ''}${btn(`${icon('plus')} Create custom block`, 'story:block-new', '', 'btn secondary')}`)}</div>
  <div>${card('World State window', tabs.length ? `${tabs.length} ${tabs.length === 1 ? 'tab' : 'tabs'}, in this order.` : '',
-    tabs.length ? `<ol class="s-stack-summary">${tabs.map(tab).join('')}</ol>${hidden.length ? `<p class="s-stack-hidden">Without a tab: ${esc(hidden.map(block => block.name).join(', '))}.</p>` : ''}` : '<div class="s-preview-launch"><p>No tab is shown. Add a block, switch one on, or set one to Shown.</p></div>')}
+    tabs.length ? `<ol class="s-stack-summary">${tabs.map(tab).join('')}</ol>${notShown}` : '<div class="s-preview-launch"><p>No tab is shown. Add a block, switch one on, or set one to Shown.</p></div>')}
+ ${bar.length ? card('Character State bar', 'Under each reply.', `<ol class="s-stack-summary">${bar.map(tab).join('')}</ol>`) : ''}
  ${card('What a reply is asked for', 'Character thoughts and your custom blocks are written by each story reply, where the story never shows them.', `<div class="s-card-actions">${btn(`${icon('eye')} See what the AI receives`, 'story:block-prompt', 'data-focus-key="blocks:prompt"', 'btn secondary')}</div>`)}
  </div></div>`;
 }
@@ -73,7 +75,7 @@ const label = (text, control, help = '') => `<label class="s-modal-field"><span>
 const options = (list, value) => list.map(([id, name]) => `<option value="${id}" ${id === value ? 'selected' : ''}>${name}</option>`).join('');
 function editor(api, block = null) {
   const kind = block?.kind === 'text' ? 'text' : 'fields', limit = (key, text) => Math.max(BLOCK_LIMITS[key], String(text ?? '').length);
-  api.modal({ title: block ? 'Edit custom block' : 'Create custom block', body: `<div class="s-modal-form" data-block-id="${esc(block?.id || '')}">
+  api.modal({ title: block ? 'Edit custom block' : 'Create custom block', body: `<div class="s-modal-form" data-guard-changes data-block-id="${esc(block?.id || '')}">
     ${label('Name', `<input name="block-name" maxlength="${limit('name', block?.label)}" value="${esc(block?.label || '')}" placeholder="e.g. Travel log">`, 'The name of its tab.')}
     ${label('What it keeps', `<textarea name="block-desc" rows="2" maxlength="${limit('desc', block?.desc)}" placeholder="e.g. How far we have come and what the road was like">${esc(block?.desc || '')}</textarea>`)}
     <div class="s-grid s-grid-two">${label('Content', `<select name="block-kind">${options([['fields', 'Fields'], ['text', 'Free text']], kind)}</select>`)}

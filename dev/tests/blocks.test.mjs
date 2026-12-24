@@ -113,7 +113,9 @@ test('A tag is made from any name, and none that means something else in a reply
 });
 
 test('The tabs of the window follow the shown blocks, with the ones that come by themselves', () => {
-  assert.deepEqual(windowTabs(['world', 'inventory', 'chatter'], { abilities: true }), ['world', 'inventory', 'abilities', 'chatter', 'layout']);
+  // Character thoughts and Bonds are in the bar under each reply, not in the window.
+  assert.deepEqual(windowTabs(['world', 'inventory', 'chatter', 'bonds'], { abilities: true }), ['world', 'layout', 'inventory', 'abilities']);
+  assert.deepEqual(windowTabs(['chatter', 'bonds']), []);
   assert.deepEqual(windowTabs(['blk_1']), ['blk_1']);
   assert.deepEqual(windowTabs(['blk_1'], { abilities: true }), ['blk_1', 'abilities']);
   // Abilities has its own switch, so its tab stays when everything else is off. The floor plan needs the World State.
@@ -147,7 +149,7 @@ test('The page adds, edits, hides, orders and deletes custom blocks, and what it
   save({ id: log1.id, 'block-name': 'Road', 'block-tag': 'Travel_log', 'block-visibility': 'hidden' }); assert.equal(log.at(-1), 'Block saved.');
   assert.deepEqual(v['blockStack.custom'].map(item => item.label), ['Road', 'Garden'], 'an edited block keeps its place');
   assert.match(html(), /<h3>Road<\/h3><span class="s-block-status">No tab\. Every reply still writes it\./);
-  assert.match(html(), /Without a tab: Road\./);
+  assert.match(html(), /Not shown: Road\./);
   save({ id: log1.id, 'block-name': 'Road', 'block-tag': 'Road_log' }); assert.match(log.at(-1), /starts over/);
   act('block-up', { id: garden.id }); assert.equal(v['blockStack.order'].at(-2), garden.id);
   act('block-remove', { id: garden.id }); assert.ok(!v['blockStack.order'].includes(garden.id) && v['blockStack.custom'].length === 2);
@@ -302,4 +304,27 @@ test('A dark theme with dim text is still a dark page', () => {
   assert.equal(lightPage(page('rgb(90, 60, 40)', 'rgba(250, 245, 230, 0.95)')), true);
   assert.equal(lightPage(page('rgb(200, 200, 200)', 'rgba(0, 0, 0, 0)')), false);
   assert.equal(lightPage({}), false);
+});
+
+test('People whose name is also an ordinary word keep their thoughts', () => {
+  const second = name => parseChatter(`Mira: First thought.\n${name}: Second thought.`);
+  for (const name of ['Will', 'Bo', 'Can', 'May', 'Ale', 'Will Byers', 'Dr. Will Graham', 'He Xuan', 'So Yeon', 'That Guard', 'No Face', 'The Will', 'Will of Arden', 'Will (to Bo)', '何玄']) assert.deepEqual(second(name), [{ name: 'Mira', text: 'First thought.' }, { name, text: 'Second thought.' }], name);
+  assert.deepEqual(parseChatter('Will: Late again.\nBo: Hm.'), [{ name: 'Will', text: 'Late again.' }, { name: 'Bo', text: 'Hm.' }], 'also the first of all');
+  // The rest of a thought that has a colon in it still belongs to the thought above.
+  for (const name of ['But Mira', 'So Mira', 'So', 'But', 'Well', 'Then', 'He', 'One thing', 'What I want', 'Maybe Will', 'He is sure of one thing', 'It Is']) assert.deepEqual(second(name), [{ name: 'Mira', text: `First thought. ${name}: Second thought.` }], name);
+  assert.deepEqual(parseChatter('Mira: Alone.\nNo One: x'), [{ name: 'Mira', text: 'Alone.' }]);
+});
+
+test('A guard called Hans is not the guard, and two people are not one, in the other languages as well', () => {
+  const color = (name, hex) => wrote('Colors_Update', `${name} = ${hex}`), read = createColorsReader();
+  for (const [a, b] of [['Wache', 'Wache Hans'], ['Wächter', 'Wächter Otto'], ['Soldat', 'Soldat Otto'], ['Guardia', 'Guardia Pablo'], ['Marchand', 'Marchand Paul'], ['Стражник', 'Стражник Иван'], ['Strażniczka', 'Strażniczka Anna'], ['兵士', '兵士 ルカ'], ['경비병', '경비병 민준'],
+    ['Emilia', 'Emilia e Luca'], ['Emilia', 'Emilia och Lukas'], ['Emilia', 'Emilia en Lukas'], ['Эмилия', 'Эмилия и Лукаш'], ['Емілія', 'Емілія та Лукаш'], ['إميليا', 'إميليا ولوكاش'], ['אמיליה', 'אמיליה ולוקאש']])
+    assert.deepEqual(read([color(a, '#AA0000'), color(b, '#00AA00')]).map(row => [row.name, row.color]), [[a, '#AA0000'], [b, '#00AA00']], `${a} / ${b}`);
+  // A fuller name is still the same person.
+  for (const [a, b] of [['Emilia', 'Emilia Tivey'], ['Julius Juukulius', 'Ritter Julius Juukulius'], ['Hauptmann Voss', 'Hauptmann Karl Voss'], ['Robert', 'Robert E Lee'], ['Эмилия', 'Эмилия Тиви'], ['خالد', 'خالد وليد']]) assert.ok(sameSpeaker(a, b), `${a} / ${b}`);
+});
+test('While no speaker has a color, the reply is told how to give one', () => {
+  const on = { 'addons.color': true, 'dialogueColors.assignments': [] }, first = palettePrompt(on, []);
+  assert.match(first, /No speaker has a color yet\. Wrap every spoken quotation[^\n]*<font color="#RRGGBB">"…"<\/font>/);
+  assert.doesNotMatch(palettePrompt(on, [{ name: 'Rem', color: '#75BFFF', index: 0 }]), /#RRGGBB">/);
 });

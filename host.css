@@ -65,7 +65,23 @@ body.meg-chomu-busy #leftSendForm > #radiance-within-hud-button::after {
   border: 1px solid #8c79609c; border-radius: 12px; box-shadow: 0 18px 50px #000b, 0 0 0 1px #00000040;
 }
 #radiance-hud-window.is-big { top: 3vh !important; left: 2vw !important; right: auto !important; width: 96vw !important; height: 94vh !important; transform: none !important; resize: none; }
+/* SillyTavern gives every element the theme's text shadow; a light one blurs the text here. */
+#radiance-hud-window, #radiance-hud-window *, #radiance-dock-tab, #radiance-dock-tab * { text-shadow: none; }
 #radiance-hud-window:focus { outline: none; }
+/* Beside the chat ("Open in the Background"): locked in the free space next to the chat column, under
+   SillyTavern's bar, side drawers and menus. host-dock.js measures the place; host-dock.css lays it out. */
+#radiance-hud-window.is-docked, #radiance-dock-tab { z-index: 28; }
+#radiance-hud-window.is-docked { min-width: 0; min-height: 0; max-width: none; max-height: none; resize: none; border-radius: 10px; box-shadow: none; }
+body:has(#right-nav-panel.openDrawer) :is(#radiance-hud-window.is-docked, #radiance-dock-tab)[data-side="right"],
+body:has(#left-nav-panel.openDrawer) :is(#radiance-hud-window.is-docked, #radiance-dock-tab)[data-side="left"] { visibility: hidden; }
+#radiance-dock-tab {
+  position: fixed; top: 50%; transform: translateY(-50%); display: flex; align-items: center; gap: 8px; width: 24px; padding: 12px 0; writing-mode: vertical-rl;
+  color: #f2e8ce; background: #0d1d2f; border: 1px solid #8c79609c; font: 600 13px/22px var(--mainFontFamily, sans-serif); cursor: pointer;
+}
+#radiance-dock-tab i { color: #f1cc83; font-size: 13px; }
+#radiance-dock-tab[data-side="right"] { right: 0; border-right: 0; border-radius: 8px 0 0 8px; }
+#radiance-dock-tab[data-side="left"] { left: 0; border-left: 0; border-radius: 0 8px 8px 0; }
+#radiance-dock-tab:is(:hover, :focus-visible) { background: #213549; outline: none; border-color: #f4d291; }
 #radiance-hud-window .radiance-hud-head {
   display: flex; align-items: center; gap: .55rem; padding: .45rem .55rem .45rem .5rem; flex: none;
   background: linear-gradient(120deg, #fff5da0a, transparent), #081826;
@@ -174,35 +190,6 @@ body.meg-chomu-busy #leftSendForm > #radiance-within-hud-button::after {
 #radiance-hud-window .rp-wealth { margin-bottom: 20px; }
 /* Your own card: its details in two columns. */
 #radiance-hud-window .rp-you:not(.is-compact) .rp-facts { grid-template-columns: repeat(auto-fill, minmax(max(320px, calc((100% - 20px) / 2)), 1fr)); column-gap: 20px; }
-/* The Bonds tab: a bar with who is shown and Edit, then one row per person. */
-#radiance-hud-window .rp-bonds-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin-bottom: 14px; padding: 10px 14px; border: 1px solid #dce6ef1c; border-radius: 9px; background: #c5d6e305; }
-#radiance-hud-window .rp-bonds-bar h3 { font-size: 1rem; color: #f5e6c9; }
-#radiance-hud-window .rp-bonds-bar p { color: #9fb3c2; font-size: .8125rem; }
-#radiance-hud-window .rp-bonds-tools { display: flex; align-items: center; gap: 10px; }
-#radiance-hud-window .rp-bonds-tools .segmented { padding: 3px; }
-#radiance-hud-window .rp-bonds-tools .segmented button { padding: 5px 11px; font-size: .8125rem; }
-#radiance-hud-window .rp-bonds-tools .segmented b { margin-left: 3px; color: #ecc77e; font-weight: 700; }
-#radiance-hud-window .rp-bond-rows { display: grid; gap: 10px; }
-#radiance-hud-window .rp-bond-row { display: grid; grid-template-columns: minmax(180px, 240px) minmax(0, 1fr); border: 1px solid #dce6ef22; border-radius: 9px; background: linear-gradient(150deg, #dce9ef05, transparent), #0c1a26; min-width: 0; }
-#radiance-hud-window .rp-bond-side { display: grid; align-content: start; justify-items: start; gap: 8px; padding: 12px 14px; border-right: 1px solid #dce6ef13; min-width: 0; }
-#radiance-hud-window .rp-bond-side > header { display: flex; align-items: center; gap: 9px; min-width: 0; }
-#radiance-hud-window .rp-bond-side h3 { font-size: .95rem; color: #f0e6cf; overflow-wrap: anywhere; }
-#radiance-hud-window .rp-bond-side .rp-character-tag { margin-left: 0; padding: 2px 8px; }
-#radiance-hud-window .rp-character-tag.is-away { color: #9fb3c2; background: transparent; }
-#radiance-hud-window .rp-bond-words { display: grid; gap: 6px; width: 100%; }
-#radiance-hud-window .rp-bond-words > div { display: grid; gap: 1px; min-width: 0; }
-#radiance-hud-window .rp-bond-words dt { color: #9eb3c3; font-size: .6875rem; text-transform: uppercase; letter-spacing: .06em; }
-#radiance-hud-window .rp-bond-words dd { color: #e0e7eb; font-size: .8125rem; line-height: 1.5; overflow-wrap: anywhere; }
-#radiance-hud-window .rp-bond-main { display: grid; align-content: start; gap: 4px; padding: 12px 14px; min-width: 0; }
-#radiance-hud-window .rp-bond-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px 18px; }
-#radiance-hud-window .rp-bond-grid .rp-bond-meter > span { font-size: .75rem; text-transform: uppercase; letter-spacing: .05em; }
-#radiance-hud-window .rp-bond-grid .rp-bond-meter > strong { font-size: .9375rem; }
-#radiance-hud-window .rp-bond-grid .rp-meter-track { height: 6px; }
-#radiance-hud-window .rp-bond-main .rp-bond-last { margin: 8px 0 0; }
-#radiance-hud-window .rp-bond-more { margin: 12px 0 0; }
-#radiance-hud-window .rp-link { color: #f1cc83; text-decoration: underline; text-underline-offset: 2px; }
-#radiance-hud-window .rp-link:hover { color: #fff1ce; }
-@media (max-width: 700px) { #radiance-hud-window .rp-bond-row { grid-template-columns: 1fr; } #radiance-hud-window .rp-bond-side { border-right: 0; border-bottom: 1px solid #dce6ef13; } }
 /* Notes above the panels: Radiance Within is off, or Megumin Suite is also on. */
 .rw-ext .rw-live-note { display: grid; gap: .55rem; justify-items: start; margin: 12px 14px 0; padding: 11px 14px; border: 1px solid var(--border); border-radius: 9px; background: #e0eaf106; color: var(--muted); font-size: .875rem; line-height: 1.6; }
 .rw-ext .rw-live-note.is-warning { border-color: #f4d29140; border-left: 3px solid #e7c47a; background: #f1d3900a; color: #e8dcc0; }
@@ -354,16 +341,6 @@ body.meg-chomu-busy #leftSendForm > #radiance-within-hud-button::after {
 #radiance-hud-window .rp-ability details[open] summary .icon { transform: rotate(180deg); }
 #radiance-hud-window .rp-ability-more { padding: 10px 0 8px; }
 #radiance-hud-window .rp-ability-more .w-log { grid-template-columns: minmax(0, 1fr); gap: 5px; }
-/* Character thoughts in a chat: three to a row, each with the thinker's mood. */
-#radiance-hud-window .rp-thought-grid.is-live { grid-template-columns: repeat(auto-fill, minmax(max(250px, calc((100% - 24px) / 3)), 1fr)); align-items: start; gap: 12px; }
-#radiance-hud-window .rp-thought-grid.is-live .rp-thought { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-color: #dce6ef22; background: linear-gradient(150deg, #dce9ef05, transparent), #0c1a26; }
-#radiance-hud-window .rp-thought-grid.is-live .rp-thought > header { display: flex; align-items: center; gap: 10px; }
-#radiance-hud-window .rp-thought-grid.is-live .rp-thought > header > div { display: grid; gap: 1px; min-width: 0; }
-#radiance-hud-window .rp-thought-grid.is-live .rp-thought h3 { margin: 0; color: #f0e6cf; font-size: .9375rem; overflow-wrap: anywhere; }
-#radiance-hud-window .rp-thought-mood { color: #9fb3c2; font-size: .75rem; line-height: 1.4; }
-#radiance-hud-window .rp-thought-grid.is-live blockquote { margin: 0; padding: 2px 0 2px 12px; border-left: 2px solid #e7c47a66; color: #ece6d6; font-size: .9375rem; line-height: 1.6; }
-#radiance-hud-window .rp-thought-grid.is-live + .rp-panel-foot > span { display: inline-flex; align-items: center; gap: 7px; }
-#radiance-hud-window .rp-thought-grid.is-live + .rp-panel-foot .icon { width: 14px; height: 14px; color: #d9c79f; flex: none; }
 /* Quests & Tasks in a chat: a slim header, the filters beside it, the cards two to a row in the tabs' own look. */
 #radiance-hud-window .qt-hud .qt-journal-header { align-items: center; margin-bottom: 14px; }
 #radiance-hud-window .qt-hud .qt-journal-header h2 { display: none; }

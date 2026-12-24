@@ -1,6 +1,7 @@
 import { BLOCK_PLACEMENT, isStoryReply, locateHiddenBlocks, withoutHiddenBlocks } from './ui/reply-blocks.js';
 import { findSpeaker, foldSpeaker, freeColors, isHex, SPEAKER_LIMITS, tellingWords } from './ui/speaker-colors.js';
 import { namedIn } from './ui/story-names.js';
+import { attachStorySlot } from './native-story-slot.js';
 // A multi-speaker roleplay cannot be attributed by the author of a chat turn.
 // Restrict automatic display corrections to one bare quoted utterance sent by
 // an identified card. Narration, markup, scene panels and mixed voices defer.
@@ -74,7 +75,6 @@ export function attachDialogue({getContext, currentScope, document, storage, ena
 // the colors the story chose are read from the active transcript, so a swipe,
 // edit or deleted reply changes them with it.
 const PALETTE_SLOT = 'radiance-within:dialogue-colors';
-const PALETTE_TYPES = ['normal', 'swipe', 'regenerate', 'continue'];
 const oneLine = (value, size) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, size);
 // "Emilia = #C8B5F1", "Emilia: `#c8b5f1`", "1. Emilia = <font color="#C8B5F1">", "Guard #1 (#AA0000)".
 function colorLine(line) {
@@ -159,7 +159,7 @@ export function palettePrompt(values, story = [], { recent = '', light = false }
   const all = paletteRows(values, story), rows = paletteFor(all, recent), free = freeColors(all.map(row => row.color), { light });
   const lines = rows.map(row => `- ${row.name}: <font color="${row.color}">${row.avoid ? ` (never ${row.avoid})` : ''}`);
   return ['<Dialogue_Colors>',
-    ...(rows.length ? ['These speakers already have a color. Wrap their quoted speech in exactly that color, every time they speak:', ...lines] : ['No speaker has a color yet.']),
+    ...(rows.length ? ['These speakers already have a color. Wrap their quoted speech in exactly that color, every time they speak:', ...lines] : ['No speaker has a color yet. Wrap every spoken quotation whose speaker is clear in <font color="#RRGGBB">"…"</font>, with a color of its own for each speaker.']),
     `When this reply gives a color to a speaker who is not listed here, keep the one they already have in the replies above. Without one, choose a color that suits them, reads well on a ${light ? 'light' : 'dark'} background and is easy to tell from everyone else's${free.length ? ` (${free.join(', ')} are still far from all of them)` : ''}. Report it either way ${BLOCK_PLACEMENT}, inside an HTML comment the reader never sees, one line per new speaker, using the name the story knows them by:`,
     '<!--', '<Colors_Update>', 'Name = #RRGGBB', '</Colors_Update>', '-->',
     'Leave the block out when nobody new is colored.', '</Dialogue_Colors>'].join('\n');
@@ -179,19 +179,10 @@ export function lightPage(doc) {
   } catch { return false; }
 }
 export function attachDialoguePrompt({ getContext, currentScope, storage, isReleaseSelected, document: doc = globalThis.document }) {
-  const { eventSource, eventTypes, event_types } = getContext();
-  const types = eventTypes ?? event_types;
-  const listeners = [];
-  let epoch = 0, slot = false, disposed = false;
   const readColors = createColorsReader();
-  const on = (key, fn) => { if (types?.[key]) { listeners.push([types[key], fn]); eventSource.on(types[key], fn); } };
   function values(scope) {
     if (!scope || currentScope() !== scope) return null;
     try { const v = JSON.parse(storage.getItem(scope))?.values; return v && typeof v === 'object' ? v : null; } catch { return null; }
-  }
-  function clear() {
-    epoch++;
-    if (slot) { slot = false; getContext().setExtensionPrompt(PALETTE_SLOT, '', -1, 0, false, 0); }
   }
   // A swipe or regeneration replaces the last reply, so its own colors do not count yet.
   function promptFor(scope, type) {
@@ -202,27 +193,10 @@ export function attachDialoguePrompt({ getContext, currentScope, storage, isRele
     const recent = (Array.isArray(chat) ? chat : []).slice(-6).filter((message, at, list) => typeof message?.mes === 'string' && !(skip >= 0 && at === list.length - 1)).map(message => withoutHiddenBlocks(message.mes.slice(0, 100000)).replace(/<[^>]{0,200}>/g, ' ')).join(' ');
     return palettePrompt(v, readColors(chat, { skip }), { recent, light: lightPage(doc) });
   }
-  async function start(type, options, dryRun) {
-    if (dryRun !== false) return;
-    clear();
-    const kind = type || 'normal';
-    if (!PALETTE_TYPES.includes(kind) || options?.automatic_trigger || options?.quiet_prompt || options?.quietToLoud || options?.signal?.aborted) return;
-    const scope = currentScope(), chat = getContext().chat, version = epoch;
-    const current = () => !disposed && version === epoch && getContext().chat === chat && !options?.signal?.aborted;
-    try {
-      if (await isReleaseSelected() !== true || !current()) return;
-      const prompt = promptFor(scope, kind);
-      if (!prompt || !current()) return;
-      slot = true;
-      // ST 1.19 IN_CHAT, depth zero, system role. Excluded from World Info scanning.
-      getContext().setExtensionPrompt(PALETTE_SLOT, prompt, 1, 0, false, 0, async () => current() && await isReleaseSelected() === true && current());
-    } catch { if (version === epoch) clear(); }
-  }
-  on('GENERATION_STARTED', start);
-  for (const type of ['CHAT_COMPLETION_SETTINGS_READY', 'GENERATION_ENDED', 'GENERATION_STOPPED', 'CHAT_CHANGED', 'CHAT_LOADED', 'CHAT_DELETED', 'GROUP_CHAT_DELETED', 'CHAT_RENAMED']) on(type, clear);
+  const slot = attachStorySlot({ getContext, currentScope, isReleaseSelected, name: PALETTE_SLOT, isOn: scope => values(scope)?.['addons.color'] === true, write: promptFor });
   return {
     // The colors the story chose in the active transcript, for the Dialogue Colors page.
     read() { return { story: readColors(getContext().chat) }; },
-    dispose() { disposed = true; clear(); for (const [type, fn] of listeners.splice(0)) (eventSource.removeListener ?? eventSource.off).call(eventSource, type, fn); },
+    dispose: slot.dispose,
   };
 }

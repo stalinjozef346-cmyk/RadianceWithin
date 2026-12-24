@@ -1,6 +1,6 @@
 // The story systems, each with one switch that looks and reads the same everywhere: at the top of
 // the system's own page and in the list on the Settings page. Off, nothing about the system is sent
-// to the AI or read from replies, its tab leaves the World State window, and its records are kept.
+// to the AI or read from replies, it leaves the World State window or the Character State bar, and its records are kept.
 import { icon, esc } from './ui.js';
 import { inStack } from './reply-panels.js';
 
@@ -48,7 +48,8 @@ export function systemRow(state, id, desc = '') {
   return `<div class="setting-row sys-row ${on ? 'is-on' : 'is-off'}"><div class="setting-copy"><span class="setting-label">${icon(system.symbol)}${esc(system.title)} Toggle <span class="sys-state"><b class="${on ? 'is-now' : ''}">ON</b>/<b class="${on ? '' : 'is-now'}">OFF</b></span></span>${desc ? `<p>${esc(desc)}</p>` : ''}</div><button type="button" class="switch ${on ? 'on' : ''}" role="switch" aria-checked="${on}" aria-label="${esc(label)}" data-action="system:toggle" data-system="${esc(id)}" data-focus-key="system:${esc(id)}"><span></span></button></div>`;
 }
 // The switch as every system's page shows it, first thing under the page's title.
-export const systemSwitch = (state, id) => `<section class="panel sys-switch"><div class="panel-body">${systemRow(state, id)}</div></section>`;
+// more: rows of the page's own right under it.
+export const systemSwitch = (state, id, more = '') => `<section class="panel sys-switch"><div class="panel-body">${systemRow(state, id)}${more}</div></section>`;
 // What a page shows while its system is off.
 export const OFF_TEXT = 'Nothing about it is sent to the AI or read from replies. Everything recorded so far is kept, and is back when you switch it on.';
 export function systemOff(state, id) {

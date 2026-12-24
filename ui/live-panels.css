@@ -43,7 +43,7 @@
 .rp-thought-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:13px}
 .rp-thought{background:linear-gradient(145deg,#cbdce20a,transparent),#0c1e2e;border:1px solid #dce6ef1c;border-radius:9px;padding:17px}
 .rp-thought>header{display:flex;align-items:center;gap:10px}
-.rp-thought h3{color:#d4e1e7;font-size:.875rem;flex:1;overflow-wrap:anywhere}
+.rp-thought h4{color:#d4e1e7;font-size:.875rem;flex:1;overflow-wrap:anywhere}
 .rp-thought header>.icon{width:16px;height:16px;color:#9ebaca}
 .rp-thought blockquote{margin:19px 0 15px;font-family:Georgia,serif;font-size:1rem;font-style:italic;line-height:1.8;color:#ccd8de}
 .rp-thought>span{font-size:.75rem;color:#8faabd}
@@ -72,7 +72,7 @@
 .rp-character>header{flex-wrap:wrap}
 .rp-character h3{flex:1;min-width:100px}
 .rp-character-tag{margin-left:auto;max-width:100%}
-.rp-section-label,.rp-thought h3,.rp-custom-heading p{font-size:.875rem}
+.rp-section-label,.rp-thought h4,.rp-custom-heading p{font-size:.875rem}
 /* The running story clock. */
 .rp-live-dot{width:7px;height:7px;border-radius:50%;background:#7fd3ad;box-shadow:0 0 6px #7fd3ad99;animation:rp-live 2s ease-in-out infinite}
 @keyframes rp-live{0%,100%{opacity:.45}50%{opacity:1}}
@@ -83,3 +83,16 @@
 .rp-custom-meter strong{font-size:.875rem;color:#f0d79e;font-variant-numeric:tabular-nums}
 .rp-custom-meter strong small{font-size:.75rem;font-weight:400;color:#95aec2}
 .rp-custom-meter>small{font-size:.75rem;color:#9fb6c7;line-height:1.5}
+
+/* What the story wrote takes its direction from its own script, as SillyTavern's messages do: Arabic and
+   Hebrew read from the right, with their marks at the right end. Text in other scripts is drawn as before.
+   Names and short values keep their place beside their label; longer prose is set from the right as well. */
+.rw-ext{text-align:left}
+.rw-ext :is(dd,blockquote,strong,h3,h4),
+.rp-scene-mood>p,.rp-character-mood,.rp-thought-mood,.rp-away li>span,.rp-threads>li,.rp-reply-changes li>span,
+.rp-inv-group li>span,.rp-inv-group li small,.rp-inv-changes li>span,.w-log li>b,.rp-bond-last>span,.rp-custom-text,
+.rp-ability-does,.rp-ability-type,.rp-ability-more :is(li>span,p),
+.qt-title-button,.qt-meta>span,.qt-objective-copy>div>span,.qt-last-change>span,.qt-changes span,.qt-description,.qt-additional-text,
+.bs-live-picked>p,.bs-treatment-note>span,.bs-live-now-body>small,.bs-history-note,.bs-ring-name>span,
+.bl-person-copy>small,.bl-item-row>span{unicode-bidi:plaintext}
+.rw-ext blockquote,.rp-custom-text,.qt-description,.qt-additional-text{text-align:start}

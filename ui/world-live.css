@@ -94,6 +94,8 @@
 :is(#radiance-hud-window, .w-live) .rp-scene-box.is-coin .rp-scene-label .icon { color: #e7c47a; }
 :is(#radiance-hud-window, .w-live) .rp-scene-box.is-coin.is-empty strong { color: #7f97a8; }
 :is(#radiance-hud-window, .w-live) .rp-inv-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(240px, calc((100% - 24px) / 3)), 1fr)); align-items: start; gap: 12px; }
+/* On the Inventory page each item has its edit buttons beside the name. */
+:is(#radiance-hud-window, .w-live) .rp-inv-groups:has(.w-item-tools) { grid-template-columns: repeat(auto-fill, minmax(max(330px, calc((100% - 24px) / 3)), 1fr)); }
 :is(#radiance-hud-window, .w-live) .rp-inv-group { display: flex; flex-direction: column; min-width: 0; border: 1px solid #dce6ef22; border-radius: 9px; background: linear-gradient(150deg, #dce9ef05, transparent), #0c1a26; }
 :is(#radiance-hud-window, .w-live) .rp-inv-group > header { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid #dce6ef13; }
 :is(#radiance-hud-window, .w-live) .rp-inv-group > header .icon { width: 15px; height: 15px; color: #d9c79f; flex: none; }

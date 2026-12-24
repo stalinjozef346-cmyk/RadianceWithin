@@ -24,9 +24,11 @@ import { attachWriting } from './native-writing.js';
 import { attachHistoryFilter, attachSecretFilter } from './history-filter.js';
 import { attachReplyVeil } from './ui/reply-veil.js';
 import { attachHostButtons } from './host-buttons.js';
+import { attachCharacterState } from './host-character-state.js';
 import { freshChatState, normalizeState } from './ui/workspace-state.js';
+import { dockSettings } from './ui/world-dock.js';
 import { isStoryReply, replyStamps, stamp } from './ui/reply-blocks.js';
-import { PREFERENCES_KEY, preferencesKey, preferencesOf, shareSettings, withPreferences } from './preferences.js';
+import { PREFERENCES_KEY, keepOwnSettings, preferencesKey, preferencesOf, sameSettings, shareSettings, withPreferences } from './preferences.js';
 import { branchValues } from './chat-branch.js';
 import { createPublicContext } from './story-runtime-context.js';
 import { createHostVersionStore, frameStatus, installFrame } from './engine-versions.js';
@@ -72,6 +74,7 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
   let worldState = null;
   let historyFilter = null, secretFilter = null, replyVeil = null;
   let buttons = null;
+  let characterState = null;
   let returnTo = null;
   let bonds = null;
   let abilities = null;
@@ -145,7 +148,7 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
   // A chat whose workspace was never saved runs on the defaults the workspace shows for it,
   // so tracking that reads as on is on from the first reply, before anything is saved.
   // Your choices carry over: a new chat starts from the settings last saved in any chat of
-  // your SillyTavern account (blocks, fields, switches, story currencies, Writing Check),
+  // your SillyTavern account (blocks, fields, switches, Writing Check),
   // with nothing tracked yet. A copy an earlier version kept for every account goes to the
   // first account that reads it.
   // A branch or checkpoint starts from the chat it was made from instead: its settings and
@@ -200,8 +203,9 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
     return text;
   };
   // Without a chat the workspace opens on the settings new chats start from. Its key is never
-  // stored: a save there keeps the carried settings only, and its text lasts while it is open.
-  let homeText = null;
+  // stored: a save there keeps the carried settings only. Its text lasts until they change
+  // elsewhere, in another tab: a window that still shows the old ones cannot save over them.
+  let homeText = null, homeFrom = null;
   const isHome = key => scopeParts(key)?.[1] === 'home';
   // One set of settings for every bot and chat, chosen on the Settings page and kept with the
   // extension's SillyTavern settings.
@@ -218,9 +222,18 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
     sharedTexts.set(key, {from: text, prefs, text: result});
     return result;
   }
+  // The settings a saved chat goes by. One an earlier version saved lacks what was added since,
+  // so it is read the way its pages read it.
+  function settingsOf(text) {
+    try { return preferencesOf(JSON.stringify(normalizeState(JSON.parse(text), {nativeMode: true}))); } catch { return preferencesOf(text); }
+  }
   const settled = {
     getItem: key => {
-      if (isHome(key)) return homeText ??= freshState(key, true);
+      if (isHome(key)) {
+        const prefs = ownPreferences(key);
+        if (homeText === null || prefs !== homeFrom) { homeText = freshState(key, true); homeFrom = prefs; }
+        return homeText;
+      }
       const stored = storage.getItem(key);
       return sharedText(key, stored === null && typeof key === 'string' && key === currentScope() ? freshState(key) : stored);
     },
@@ -228,26 +241,30 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
       const prefs = preferencesOf(value), own = ownPreferencesKey(key);
       if (isHome(key)) {
         if (prefs && own) storage.setItem(own, prefs);
-        homeText = value;
+        homeText = value; homeFrom = ownPreferences(key);
         freshTexts = new Map();
         return;
       }
       if (prefs && own && sharing()) {
-        // Every chat reads these, so the chat is saved only once they are.
-        const before = storage.getItem(own);
+        // Every chat reads these, so the chat is saved only once they are. What was changed is
+        // everyone's: the chat's own settings stay in its save as they were.
+        const before = storage.getItem(own), kept = keepOwnSettings(value, settingsOf(storage.getItem(key) ?? freshState(key)));
         storage.setItem(own, prefs);
-        try { storage.setItem(key, value); } catch (error) {
+        try { storage.setItem(key, kept); } catch (error) {
           if (before !== null) try { storage.setItem(own, before); } catch { /* The newer settings stay. */ }
           throw error;
         }
         freshTexts = new Map();
+        // Read back as it was saved, so the open workspace knows it.
+        sharedTexts.set(key, {from: kept, prefs, text: value});
         return;
       }
       // Only a changed setting reaches new chats: opening a page in an older chat saves it too.
-      const last = prefs && own ? preferencesOf(settled.getItem(key)) : null;
+      const last = prefs && own ? settled.getItem(key) : null;
+      const same = last !== null && (preferencesOf(last) === prefs || sameSettings(settingsOf(last), prefs));
       storage.setItem(key, value);
       freshTexts = new Map();
-      if (prefs && own && prefs !== last) try { storage.setItem(own, prefs); } catch { /* The chat itself was saved. */ }
+      if (prefs && own && !same) try { storage.setItem(own, prefs); } catch { /* The chat itself was saved. */ }
     },
   };
   // On: what this chat uses becomes everyone's. Off: this chat keeps what it shows, and the
@@ -263,6 +280,32 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
     freshTexts = new Map(); sharedTexts = new Map();
     ctx.saveSettingsDebounced?.();
     return true;
+  }
+  // From its first story reply on, a chat keeps the settings it is played with, also when its
+  // workspace was never opened: later changes in other chats leave it alone.
+  function keepPlayed() {
+    const scope = currentScope();
+    if (!scope || !selectedRelease(getContext()) || storage.getItem(scope) !== null) return;
+    try { const text = freshState(scope); if (storage.getItem(scope) === null) storage.setItem(scope, text); } catch { /* Tried again at the next reply. */ }
+  }
+  // "Open in the Background" (ui/world-dock.js): yours for the whole account, the same in every chat.
+  const dock = () => dockSettings(getContext()?.extensionSettings?.radianceWithin?.dock);
+  function setDock(patch) {
+    const ctx = getContext();
+    if (!ctx?.extensionSettings || !patch || typeof patch !== 'object') return false;
+    (ctx.extensionSettings.radianceWithin ??= {}).dock = dockSettings({...dock(), ...patch});
+    ctx.saveSettingsDebounced?.();
+    buttons?.dockChanged?.();
+    return true;
+  }
+  // What the trackers read the story from. A swipe or a regeneration is told the story without the
+  // reply it replaces, so while that state is read for the window that reply stands empty.
+  let toldChat = null;
+  const storyContext = () => toldChat ? {...getContext(), chat: toldChat} : getContext();
+  function replyStarting(mode) {
+    const chat = getContext().chat;
+    if (mode && ['swipe', 'regenerate'].includes(mode) && chat?.[chat.length - 1]?.is_user === false) toldChat = [...chat.slice(0, -1), {is_user: true, is_system: true, name: '', mes: ''}];
+    try { buttons?.replyStarting?.(!!mode); } finally { toldChat = null; }
   }
   const listeners = [];
   const context = getContext();
@@ -376,10 +419,11 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
       readActiveLore: () => readActiveLore(getContext),
       freshState: alone => freshState(scope, alone),
       closeWorkspace: () => setTimeout(() => { if (active?.scope === scope) dismiss(); }, 0),
-      didSave: () => {dialogue?.refresh(); sounds?.refresh(); language?.refresh(); notebook?.refresh(); worldState?.refresh(); bonds?.refresh(); abilities?.refresh(); fame?.refresh(); rivals?.refresh(); family?.refresh(); relations?.refresh(); quests?.refresh(); seeds?.refresh(); writing?.refresh(); buttons?.refresh?.();},
+      didSave: () => {dialogue?.refresh(); sounds?.refresh(); language?.refresh(); notebook?.refresh(); worldState?.refresh(); bonds?.refresh(); abilities?.refresh(); fame?.refresh(); rivals?.refresh(); family?.refresh(); relations?.refresh(); quests?.refresh(); seeds?.refresh(); writing?.refresh(); buttons?.refresh?.(); characterState?.refresh();},
       dev,
       hasChat: !home,
-      sharing, setSharing: on => { const done = setSharing(on === true, scope); if (done) { notifyFrame(); buttons?.refresh?.(); } return done; },
+      dock: () => ({...dock(), room: buttons?.dockRoom?.() ?? 'none'}), setDock,
+      sharing, setSharing: on => { const done = setSharing(on === true, scope); if (done) { notifyFrame(); buttons?.refresh?.(); characterState?.refresh(); } return done; },
       // Without a chat there are no replies, records or speakers to read.
       ...(home ? Object.fromEntries(CHAT_READERS.map(name => [name, () => null])) : {}),
     });
@@ -452,7 +496,7 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
     dialogue = attachDialogue({getContext,currentScope,document,storage:settled,
       enabledForContext: () => selectedRelease(getContext())});
     dialogue.refresh();
-    const nativeServices = {getContext,currentScope,storage:settled,isReleaseSelected:()=>radianceActive(getContext()),onUpdate:notifyFrame};
+    const nativeServices = {getContext:storyContext,currentScope,storage:settled,isReleaseSelected:()=>radianceActive(getContext()),onUpdate:notifyFrame};
     requests = createStoryRequests(nativeServices);
     sounds = attachSounds(nativeServices);
     language = attachLanguage(nativeServices);
@@ -496,7 +540,7 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
     }
     // World State and Quick access beside SillyTavern's buttons by the message box.
     buttons = attachHostButtons({document, hostWindow, local: storage,
-      readValues: () => { const scope = currentScope(); if (!scope) return {}; try { return JSON.parse(settled.getItem(scope))?.values ?? {}; } catch { return {}; } },
+      readValues: () => { const scope = workspaceScope(); if (!scope) return {}; try { return JSON.parse(settled.getItem(scope))?.values ?? {}; } catch { return {}; } },
       openWorkspace: (page, from) => { void openEditor(typeof page === 'string' && page ? page : null, from); },
       releaseActive: () => selectedRelease(getContext()),
       useRelease: () => useRelease(getContext),
@@ -504,10 +548,15 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
       readScene: () => scene?.view() ?? null,
       readBody: () => body?.view() ?? null,
       readQuests: () => quests?.view() ?? null,
-      readBonds: () => bonds?.view() ?? null,
       readAbilities: () => abilities?.view() ?? null,
       readLayout: () => ({worldState: worldState?.read(), colors: palette?.read()}),
-      presetName: () => selectedPresetName(getContext())});
+      presetName: () => selectedPresetName(getContext()),
+      readDock: dock, chatKey: currentScope});
+    // Character thoughts and Bonds in a bar at the end of each reply.
+    characterState = attachCharacterState({document, hostWindow, local: storage, getContext,
+      // Without the time of the save: every page opened in the workspace saves it anew.
+      readState: () => { const scope = currentScope(); return scope ? `${scope}\n${settled.getItem(scope)?.replace(/"lastSaved":"[^"]*",?/, '')}` : null; },
+      openWorkspace: (page, from) => { void openEditor(page, from); }, scene, bonds, world: worldState});
     void versionStore.ensureLoaded();
     try { live.register(); } catch { /* The section check reports a missing slot. */ }
     const cleanup = await attachRuntime(getContext(), {live});
@@ -523,6 +572,7 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
     dismiss(true);
     entry?.remove();
     buttons?.dispose();
+    characterState?.dispose();
     requests?.dispose();
     dialogue?.dispose();
     sounds?.dispose();
@@ -763,11 +813,12 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
   on('GENERATION_STARTED', (type, options, dryRun) => {
     const mode = type || 'normal';
     if (dryRun) return;
-    if (options?.quiet_prompt || !['normal', 'continue', 'regenerate', 'swipe'].includes(mode)) return;
+    if (options?.quiet_prompt || !['normal', 'continue', 'regenerate', 'swipe'].includes(mode)) { replyStarting(null); return; }
     // Auto-continue and group chats start the next generation as soon as a reply is
     // saved: a Continue still waiting for its end is settled first.
     settleContinue('final');
     if (mode === 'continue') startContinue(); else continuing = null;
+    replyStarting(mode);
   });
   on('GENERATION_STOPPED', () => {
     settleContinue(); notifyFrame();
@@ -777,6 +828,8 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
   on('MESSAGE_RECEIVED', (_index, type) => {
     // The continued text is saved: its dates are final.
     if (type === 'continue' || type === 'appendFinal') settleContinue('final');
+    // A greeting, a line sent by a command or a picture is no story reply yet.
+    if (!['first_message', 'command', 'extension'].includes(type)) keepPlayed();
     notifyFrame();
   });
   onFirst('GENERATION_ENDED', () => { settleContinue('end'); notifyFrame(); });
@@ -786,7 +839,9 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
   hostWindow.addEventListener('pagehide', dispose);
   for (const event of ['CHARACTER_MESSAGE_RENDERED','MESSAGE_SWIPED','MESSAGE_EDITED','MESSAGE_DELETED','MORE_MESSAGES_LOADED','OAI_PRESET_CHANGED_AFTER']) on(event,()=>dialogue?.refresh());
   // The World State pop-up follows replies, edits, swipes and the preset in use.
-  for (const event of ['MESSAGE_RECEIVED','MESSAGE_SWIPED','MESSAGE_EDITED','MESSAGE_UPDATED','MESSAGE_DELETED','OAI_PRESET_CHANGED_AFTER','GENERATION_ENDED']) on(event,()=>buttons?.refresh?.());
+  for (const event of ['MESSAGE_RECEIVED','MESSAGE_SWIPED','MESSAGE_SWIPE_DELETED','MESSAGE_EDITED','MESSAGE_UPDATED','MESSAGE_DELETED','OAI_PRESET_CHANGED_AFTER','GENERATION_ENDED']) on(event,()=>buttons?.refresh?.());
+  // The bar under each reply follows the same, and what SillyTavern draws again without saying so.
+  for (const event of ['CHAT_CHANGED','CHAT_LOADED','PERSONA_CHANGED','MESSAGE_RECEIVED','CHARACTER_MESSAGE_RENDERED','MESSAGE_SWIPED','MESSAGE_SWIPE_DELETED','MESSAGE_EDITED','MESSAGE_UPDATED','MESSAGE_DELETED','MORE_MESSAGES_LOADED','GENERATION_ENDED','GENERATION_STOPPED']) on(event,()=>characterState?.refresh());
   if (types.APP_READY) on('APP_READY', ready);
   else void ready();
   return {dispose, get disposed() { return disposed; }};

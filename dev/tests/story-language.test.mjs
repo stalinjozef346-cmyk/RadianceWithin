@@ -14,6 +14,7 @@ import { freshChatState, normalizeState } from '../extension/ui/workspace-state.
 import { handleLanguageInput, renderSettings } from '../extension/ui/settings-panel.js';
 import { preferencesOf, shareSettings, withPreferences } from '../extension/preferences.js';
 import { parseWorldReply } from '../extension/ui/world-model.js';
+import { readPlace } from '../extension/ui/building-track.js';
 import { parseBondsReply } from '../extension/ui/bonds-model.js';
 import { parseQuestsReply } from '../extension/ui/quest-tracking.js';
 import { parseBodyReply } from '../extension/ui/body-tracking.js';
@@ -160,12 +161,17 @@ test('the request check still passes with the rules in the tags', async () => {
 test('the trackers read a Polish reply that keeps to the rule, all of it', () => {
   const rule = languageRule('Polish');
   assert.match(rule, /When and Due are in English too/); assert.match(rule, /English month names or the invented ones/); assert.match(rule, /Only the free text in their fields is in Polish/);
+  // What the readers depend on, and the names already written down.
+  assert.match(rule, /Loc ends with the kind of building and the room in English/); assert.match(rule, /Digits and the marks : \| \( \) are the plain ASCII ones/); assert.match(rule, /Ages are in digits, as age 24/); assert.match(rule, /already in the records keeps exactly the spelling it has there/);
+  assert.ok(rule.length < 1500, `${rule.length} characters`);
   const ops = (parse, tag, lines, count) => {
     const read = parse(`Tekst.\n\n<!--\n<${tag}>\n${lines.join('\n')}\n</${tag}>\n-->`), found = read.blocks.flatMap(block => block.ops);
     assert.equal(found.length, count, tag); assert.equal(read.blocks.reduce((sum, block) => sum + block.dropped, 0), 0, tag);
     return found;
   };
-  const world = ops(parseWorldReply, 'World_Update', ['Date: 14 September, Year 812', 'Clock: 18:40', 'Season: Wczesna jesień', 'Loc: Karczma nad rzeką', 'Scene phase: Rising', 'Ari.Hands: Empty', 'Emilia.Mood: zmęczona', 'Thread+: Odnaleźć zaginiony pierścień'], 8);
+  const world = ops(parseWorldReply, 'World_Update', ['Date: 14 September, Year 812', 'Clock: 18:40', 'Season: Wczesna jesień', 'Loc: Karczma nad rzeką Inn, common room', 'Scene phase: Rising', 'Ari.Hands: Empty', 'Emilia.Mood: zmęczona', 'Thread+: Odnaleźć zaginiony pierścień'], 8);
+  const place = readPlace(world[3].value);
+  assert.deepEqual([place.status, place.building, place.room], ['inside', 'Karczma nad rzeką Inn', 'Common room'], 'the floor plan finds the building');
   assert.equal(world[1].value, '18:40'); assert.equal(world[2].value, 'Wczesna jesień');
   ops(parseWorldReply, 'Inventory_Update', ['Item+: Klucz do piwnicy x1 (kieszeń) | Why: od karczmarza', 'Wealth: 12 srebro | Why: reszta'], 2);
   ops(parseBondsReply, 'Bonds_Update', ['Emilia.Trust: +2 (Ari dotrzymał słowa)'], 1);

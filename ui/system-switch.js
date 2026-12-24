@@ -1,7 +1,7 @@
 // Switching a story system on or off, the same way from its page, the Settings page and the block
 // stack. Off, what the story did with it so far is taken into its records first. Back on, it goes
 // on from there: what replies say about it while it is off in this chat never counts.
-import { systemOf, systemOn } from './systems.js';
+import { SYSTEMS, systemOf, systemOn } from './systems.js';
 import { handleWorldAction } from './world-panels.js';
 import { absorbBonds } from './bonds-panels.js';
 import { absorb as absorbAbilities } from './abilities.js';
@@ -54,6 +54,26 @@ export function leaveSystem(state, id) {
   if (!systemOn(state.values, id) || state.nativeMode && state.host?.hasChat === false) return;
   RECORDS[id]?.takeIn(state);
   state.values['systems.left'] = [...new Set([...left(state), id])];
+}
+// Whether this chat's replies, or the character's own status block, say anything about it.
+function told(state, record) {
+  try { const host = state.host?.[record.read]; return [host?.replies, host?.card].some(list => Array.isArray(list) && list.length > 0); } catch { return false; }
+}
+// For a copy that leaves the chat, such as an export: what the story tracked by itself is written into
+// the records of this state, and every switch stays as it is. One that was switched off from another
+// chat is read as when it comes back on: its replies still count.
+export function takeInStory(state) {
+  const v = state.values, switches = [...SYSTEMS.map(system => system.key), 'blockStack.order'].filter(key => Object.hasOwn(v, key));
+  for (const [id, record] of Object.entries(RECORDS)) {
+    if (!told(state, record) || !systemOn(v, id) && left(state).includes(id)) continue;
+    const { key, block } = systemOf(id), before = { ...v };
+    v[key] = true;
+    if (block) v['blockStack.order'] = withBlock(Array.isArray(v['blockStack.order']) ? v['blockStack.order'] : [], block);
+    try { record.takeIn(state); }
+    catch { for (const name of Object.keys(v)) delete v[name]; Object.assign(v, before); /* Its saved records go along as they are. */ }
+    for (const name of switches) v[name] = before[name];
+  }
+  return state;
 }
 // Replies written while it was off here are left out. Where it was switched off from another chat,
 // its records were not brought up to then, so every reply still counts.

@@ -10,10 +10,9 @@ import {
 import { addMinutes, clockValue, sceneTime, storyClock } from './world-clock.js';
 import { findStatusBlock } from './card-status.js';
 import { storyPeople } from './story-people.js';
+import { systemOn } from './systems.js';
 // Planted Seeds is a sealed section of this page (seeds.js reads the story time from here).
 import { renderSeedsSection } from './seeds.js';
-import { bondsTracked } from './bonds-model.js';
-import { bondsView } from './bonds-panels.js';
 import { getCurrencies, renderCurrencies } from './world-currency.js';
 // The World State window's own panels: both pages draw them, with their edit buttons.
 import { renderLiveInventory, renderLiveWorld } from './live-panels.js';
@@ -120,8 +119,9 @@ export function worldPlaces(state) {
   return {
     tracking: state.nativeMode === true && tracking(state), requested: order(state).includes('world'), locationOff: off.has('location'),
     location: off.has('location') ? '' : view.scene.location || '', latest, history,
-    cast: view.cast.filter(person => person.present).map(person => ({ name: person.name, position: person.position || '' })),
-    user: userName(state), userPosition: view.player?.position || '',
+    // What a part that is switched off last held says nothing about now.
+    cast: off.has('cast') ? [] : presentOf(view).map(person => ({ name: person.name, position: off.has('position') ? '' : person.position || '' })),
+    user: userName(state), userPosition: off.has('player') || off.has('position') ? '' : view.player?.position || '',
   };
 }
 // The author's save: the stored clock now holds the time shown, and runs on from this moment.
@@ -178,9 +178,11 @@ const EVENT_TEXT = {
   'threads-full': at => `Reply ${at} opened a thread while ${WORLD_LIMITS.threads} were open, so it was left out.`,
   'wealth-full': at => `Reply ${at} named a new currency while ${WORLD_LIMITS.currencies} were already carried, so it was left out.`,
   'item-unknown': (at, name) => `Reply ${at} used up or gave away ${name ? `“${name}”` : 'something'}, which is not in the inventory, so nothing changed.`,
+  'world-long': (at, count) => `Reply ${at} wrote more than ${WORLD_LIMITS.ops} lines about the scene, so its last ${count} were left out.`,
+  'inventory-long': (at, count) => `Reply ${at} wrote more than ${WORLD_LIMITS.ops} lines about your belongings, so its last ${count} were left out.`,
   replaced: at => `Reply ${at} changed after your last edit. Its scene changes count, but its item and money changes were already counted, so check the Inventory.`,
 };
-const PART_EVENTS = { world: ['cast-full', 'threads-full'], inventory: ['items-full', 'wealth-full', 'item-unknown', 'replaced'] };
+const PART_EVENTS = { world: ['cast-full', 'threads-full', 'world-long'], inventory: ['inventory-long', 'items-full', 'wealth-full', 'item-unknown', 'replaced'] };
 function trackingStatus(state, view, part) {
   if (!state.host) return note(`In a chat with the Radiance Within preset selected, each story reply receives ${part === 'world' ? 'the scene' : 'your belongings'} and reports what changed. This page shows the sample ${part === 'world' ? 'scene' : 'inventory'}.`);
   if (state.host.releaseStatus?.state === 'not-selected') return note('The Radiance Within preset is not selected in SillyTavern, so story replies do not receive this yet.');
@@ -214,10 +216,6 @@ function watchFolds() {
   document.addEventListener('toggle', event => { const id = event.target?.dataset?.rpFold; if (id) folds[id] = event.target.open; }, true);
 }
 const presentOf = view => view.cast.filter(person => person.present);
-// The bonds that moved in the latest reply stand among its changes, as in the window.
-function bondsNow(state) {
-  try { return bondsTracked(state.values) ? { tracking: true, view: bondsView(state) } : null; } catch { return null; }
-}
 function clockSource(state, view) {
   if (!view.clock.clock) return '';
   const fed = view.fed.time ?? view.fed.clock;
@@ -305,7 +303,7 @@ export function phaseRow(view, off = new Set()) {
 function renderWorldPage(state) {
   watchFolds();
   const view = worldView(state), off = offList(state);
-  const live = { off, folds, user: userName(state), changes: state.host?.worldChanges ?? null, bonds: bondsNow(state), tools: worldTools(state, view, off) };
+  const live = { off, folds, user: userName(state), changes: state.host?.worldChanges ?? null, tools: worldTools(state, view, off) };
   return livePanel(renderLiveWorld(state, { world: view, people: off.has('cast') ? [] : presentOf(view) }, live)) +
     renderSeedsSection(state) + trackingCard(state, view, 'world') + statusCard(state) + partsCard(state);
 }
@@ -416,7 +414,7 @@ export function handleWorldAction(action, el, api) {
       : on ? 'World State is off for this chat. Everything recorded so far is kept.' : 'World State is on.');
   } else if (a === 'prompt') {
     const view = worldView(api.state), preview = !api.state.host;
-    const text = worldPrompt(view, { user: userName(api.state), ...worldParts(api.state), off: get(api.state, 'world.off', []), card: get(api.state, 'world.card', []), cardTitle: get(api.state, 'world.cardTitle', ''), clockRunning: view.clock.running, clockRuns: clockRuns(api.state), known: storyPeople(api.state, userName(api.state)) });
+    const text = worldPrompt(view, { user: userName(api.state), ...worldParts(api.state), off: get(api.state, 'world.off', []), card: get(api.state, 'world.card', []), cardTitle: get(api.state, 'world.cardTitle', ''), clockRunning: view.clock.running, clockRuns: clockRuns(api.state), known: storyPeople(api.state, userName(api.state)), body: systemOn(api.state.values, 'body'), quests: systemOn(api.state.values, 'quests') });
     api.modal({ title: 'What the AI receives', size: 'wide', body: `${preview ? note('In a chat, each story reply receives this text. {{user}} becomes your persona’s name.') : ''}${text ? `<pre class="s-notebook-prompt">${esc(text)}</pre>` : note('World State and Inventory are off, so replies receive nothing about them.')}`, footer: btn('Close', 'close-modal', '', 'btn secondary') });
   } else if (a === 'scene-edit') {
     const view = worldView(api.state);

@@ -15,7 +15,7 @@ import { createRivalsReader } from '../extension/native-rivals.js';
 import { createSeedsReader } from '../extension/native-seeds.js';
 import { createWorldReader } from '../extension/native-world.js';
 import { freshChatState } from '../extension/ui/workspace-state.js';
-import { renderLivePanels } from '../extension/ui/live-panels.js';
+import { renderCharacterState } from '../extension/ui/live-panels.js';
 import { createRelationsReader } from '../extension/native-relations.js';
 import { projectRelations, relationsPrompt } from '../extension/ui/relations-tracking.js';
 import { initialOf } from '../extension/ui/ui.js';
@@ -77,10 +77,11 @@ test('every part of a branch is checked against the replies it was made with', (
   for (const name of Object.keys(readers)) assert.ok(!kept(branchValues(values, chat.slice(0, 1))).includes(`${name}.absorbed`), `${name} is rebuilt from an earlier point`);
 });
 
-test('with nobody around, the pop-up says so instead of waiting for thoughts', () => {
-  const draw = chatter => renderLivePanels({ values: {}, nativeMode: true }, { blocks: [{ id: 'chatter' }], tab: 'chatter', panels: { at: 1, chatter, custom: {} }, world: { cast: [], items: [] } });
-  assert.match(draw([]), /Nobody else has a part in the last story reply/);
-  assert.match(draw(null), /has no character thoughts yet/);
+test('with nobody around, the Character State bar has nothing to show, and says nobody is there once bonds are kept', () => {
+  assert.equal(renderCharacterState({ thoughts: [], bonds: null }), '');
+  const bonds = { fields: [], people: [{ name: 'Rem', values: {}, log: [], addedAt: 1 }], here: [], starting: [], known: true, at: 9 };
+  assert.match(renderCharacterState({ bonds }), /In this scene <b>0<\/b>[^]*All characters <b>1<\/b>[^]*Nobody else is in this scene\./);
+  assert.doesNotMatch(renderCharacterState({ bonds }), /Character thoughts/);
 });
 
 test('a couple that was one before the story told of them is not "since today"', () => {

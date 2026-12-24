@@ -12,7 +12,7 @@ export const GIVER_KINDS = metadata([{ id: 'guild', label: 'Guild' }, { id: 'npc
 export const REWARD_MODES = metadata([{ id: 'unspecified', label: 'Not specified' }, { id: 'none', label: 'No reward offered' }, { id: 'specified', label: 'Specified reward' }]);
 export const QUEST_LIMITS = Object.freeze({
   records: 80, objectives: 12, id: 80, title: 140, giverName: 120,
-  description: 1600, additionalInfo: 1600, location: 160, deadline: 120,
+  description: 1600, additionalInfo: 1600, location: 160, deadline: 120, dueFrom: 80,
   notes: 1200, rewardText: 600, objectiveText: 240, count: 1000000,
   log: 20, logText: 240,
   totalChars: 800000,
@@ -113,20 +113,22 @@ function normalizeQuest(item, strict) {
   const additionalInfo = optionalText(item, 'additionalInfo', QUEST_LIMITS.additionalInfo, 'Additional information', strict);
   const location = optionalText(item, 'location', QUEST_LIMITS.location, 'Quest location', strict);
   const deadline = optionalText(item, 'deadline', QUEST_LIMITS.deadline, 'Quest deadline', strict);
+  // The story time the deadline was given at: "within 5 days" counts from there.
+  const dueFrom = optionalText(item, 'dueFrom', QUEST_LIMITS.dueFrom, 'Start of the quest deadline', strict);
   const notes = optionalText(item, 'notes', QUEST_LIMITS.notes, 'Quest notes', strict);
   if (!isRecord(item.giver)) return reject('Add the NPC, guild or other giver.', strict);
   const giverKind = option(item.giver.kind, giverKinds, 'Giver type', strict);
   const giverName = text(item.giver.name, QUEST_LIMITS.giverName, 'Giver name', strict, true);
   const objectives = normalizeObjectives(item.objectives, strict);
   const reward = normalizeReward(item.reward, strict);
-  if ([id, kind, title, status, description, additionalInfo, location, deadline, notes, giverKind, giverName, objectives, reward].some(value => value === null)) return null;
+  if ([id, kind, title, status, description, additionalInfo, location, deadline, dueFrom, notes, giverKind, giverName, objectives, reward].some(value => value === null)) return null;
   const log = normalizeLog(own(item, 'log') ? item.log : undefined, strict);
   const allMet = objectives.every(objective => objective.current === objective.target);
   if ((status === 'ready' || status === 'completed') && !allMet) {
     reject('Ready-to-report or completed quests need every objective fulfilled. Correct the progress or use In progress.', strict);
     status = 'active';
   } else if (status === 'active' && allMet) status = 'ready';
-  return { id, kind, title, description, additionalInfo, giver: { kind: giverKind, name: giverName }, location, deadline, status, objectives, reward, notes,
+  return { id, kind, title, description, additionalInfo, giver: { kind: giverKind, name: giverName }, location, deadline, ...(deadline && dueFrom ? { dueFrom } : {}), status, objectives, reward, notes,
     ...(log.length ? { log } : {}) };
 }
 

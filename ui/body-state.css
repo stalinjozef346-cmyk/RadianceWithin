@@ -175,7 +175,7 @@
 .bs-editor textarea{min-height:84px}
 .bs-editor .bs-color-input{width:80px;height:41px;padding:4px;cursor:pointer}
 .bs-severity-field{display:grid;gap:9px}
-.bs-severity-scale{display:grid;grid-template-columns:repeat(auto-fit,minmax(74px,1fr));gap:6px}
+.bs-severity-scale{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
 .bs-severity-step{display:flex;flex-direction:column;align-items:stretch;gap:8px;padding:8px 9px 9px;border:1px solid var(--border);border-radius:7px;background:#0c2032;color:#aebfca;font-size:.75rem;line-height:1.3;text-align:left}
 .bs-severity-step>i{display:block;height:6px;border-radius:3px;background:var(--injury-color);opacity:.7}
 .bs-severity-step>i>.icon{display:none}

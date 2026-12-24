@@ -8,7 +8,7 @@
 // block; this module reads those lines and projects them over the stored list
 // the way World State and Bonds do (see docs/abilities.md). Nothing here
 // touches the DOM, so the same code runs in the workspace and in the host.
-import { BLOCK_PLACEMENT, locateHiddenBlocks, replyKey, takenIn } from './reply-blocks.js';
+import { BLOCK_PLACEMENT, locateHiddenBlocks, plainWidth, replyKey, takenIn } from './reply-blocks.js';
 import { validEmbeddedPortrait } from './portrait-model.js';
 import { isPlayerName, sameItem, sameName } from './world-model.js';
 import { namedBlocks } from './story-names.js';
@@ -242,14 +242,14 @@ const TYPE_WORDS = /^(?:spell|skill|technique|passive|talent|ritual|art|power|ab
 const typeOrReason = inside => TYPE_WORDS.test(inside) || (/^[\p{Lu}]/u.test(inside) && inside.split(/\s+/).length <= 2 && TYPE_WORDS.test(inside.split(/\s+/).at(-1))) ? 'type' : 'reason';
 const NOT_A_PERSON = /^(?:who|which|that|after|when|while|because|since|as|by|in|at|on|from|during|through)\b/i;
 // The people a reveal names: "Mira, Old Tomas and the smith". A clause is not a person.
-const people = text => text.split(/\s*(?:,|\band\b|&|\+)\s*/i).map(line).filter(Boolean);
+const people = text => text.split(/\s*(?:[,，、]|\band\b|&|\+)\s*/i).map(line).filter(Boolean);
 // "Known to: Rem and Puck", "everyone", "only Subaru".
 const knowers = value => people(squash(value).replace(/^(?:only|just)\s+/i, '').replace(/\s*\([^()]*\)\s*$/, '')).filter(who => !NOT_A_PERSON.test(who) && who.split(/\s+/).length <= 4 && !NONE.test(who) && !/^(?:nobody|no one|no-one|none yet)$/i.test(who) && !PLACEHOLDER.test(who)).slice(0, ABILITY_LIMITS.known);
 // Several reports on one line ("…; Lost: Shadow Step") are read one by one, and a
 // report written over several lines ("Learned: Shamak", then "Type: Spell") as one.
 function reportRows(body) {
   const rows = [];
-  for (const raw of body.replace(/\r\n?/g, '\n').split('\n').flatMap(text => unmark(text.replace(/<[^<>]*>/g, '')).split(new RegExp(`;\\s*(?=(?:${VERB_ALT})\\s*:)`, 'i')))) {
+  for (const raw of plainWidth(body).replace(/\r\n?/g, '\n').split('\n').flatMap(text => unmark(text.replace(/<[^<>]*>/g, '')).split(new RegExp(`;\\s*(?=(?:${VERB_ALT})\\s*:)`, 'i')))) {
     const row = raw.trim(), pair = /^(?:[-*•]\s*)?([A-Za-z][A-Za-z ]{1,24}?)\s*:\s*(.+)$/.exec(row);
     const goesOn = pair && rows.length && VERB.test(rows.at(-1)) && reportLabel(pair[1]) && (!VERB.test(row) || (/^known to$/i.test(pair[1]) && !/→|[-=]>/.test(pair[2])));
     if (goesOn) rows[rows.length - 1] += ` | ${row.replace(/^[-*•]\s*/, '')}`;
@@ -302,7 +302,7 @@ function abilityOps(body, dropped) {
       continue;
     }
     // "Learned: Cooking, sewing, cleaning" and "Used: Shamak, Minya" name several.
-    const list = (op === 'learned' || op === 'used') && !Object.keys(fields).length && !/[():]/.test(head) ? head.split(/\s*,\s*/).filter(Boolean) : [];
+    const list = (op === 'learned' || op === 'used') && !Object.keys(fields).length && !/[():]/.test(head) ? head.split(/\s*[,，、]\s*/).filter(Boolean) : [];
     if (list.length > 1 && list.every(item => realName(item) && item.split(/\s+/).length <= 4)) {
       for (const item of list) ops.push({ op, name: clip(item.replace(/^and\s+/i, ''), ABILITY_LIMITS.name), reason: clip(reason, ABILITY_LIMITS.reason), ...(op === 'learned' ? { fields: {} } : {}), ...(known ? { known } : {}), ...mine });
       continue;

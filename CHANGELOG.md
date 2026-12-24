@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.0 (2026-12-24)
+
+- Character State: a bar at the end of every reply shows what the people in it thought and, under that, their bonds with you. A click opens or closes it. The newest is open, older ones are closed. Bonds and Character thoughts left the World State window, so nothing is shown twice.
+- World State can stay open beside the chat: "Open in the Background YES/NO" on the World State page, with a size from 60 to 140 percent and a side. It is locked in place in the free space next to the chat, never covers it, and is brought up to date when a reply starts and when it ends. With too little space it becomes a small tab at the edge.
+- Replies no longer go out without their tracker instructions when another extension generates something at the same moment.
+- Switching off "Use the same settings with every bot and chat" gives each chat its own settings back. Exports contain what the story has tracked. Currencies no longer spread to other bots' chats.
+- Long chats are much faster: the first reply in a chat of 2000 messages waits about 0.7 seconds instead of 6.
+- Reading replies: scenes with many people, money in languages that change word endings, names in brackets, full-width signs, similar quest titles, bond changes marked major, body resources in any script and ages in every listed language.
+- Quest deadlines count down with the story's clock.
+- Messages of the extension show above open dialogs, every editor asks before it drops what you typed, and several small layout faults are gone.
+- Right-to-left languages are laid out correctly.
+
+All tests passed on this version.
+
 ## 0.3.0 (2026-12-24)
 
 - Every system has one switch, "[System name] Toggle ON/OFF", at the top of its page and in a Systems list in Settings. Building Layout can be switched off now. While a system is off, nothing about it is sent to the AI or read from replies, and its tab leaves the World State window.

@@ -4,7 +4,7 @@
 // player's character found out, in a hidden <Relations_Update> block. Nothing is
 // written back here: the workspace reads the active transcript, so swipes, edits
 // and deleted replies count as shown.
-import { playerWords, projectRelations, parseRelationsReply, relationsOn, relationsPrompt, relationsReplyEntries, relationsTracking, namesOnly } from './ui/relations-tracking.js';
+import { playerWords, projectRelations, parseRelationsReply, relationsOn, relationsPrompt, relationsReplyEntries, relationsTracking, namesOnly, youngPeople } from './ui/relations-tracking.js';
 import { familyOn } from './ui/family-tracking.js';
 import { personaNames, withFamily } from './native-family.js';
 import { nearRivals } from './native-rivals.js';
@@ -14,12 +14,12 @@ import { isPlayerName, projectWorld, storedWorld } from './ui/world-model.js';
 import { projectBonds, storedBonds } from './ui/bonds-model.js';
 import { systemOn } from './ui/systems.js';
 import { isRivalPartner, rivalNameWords, rivalPlayerPartners } from './ui/rival-model.js';
-import { createStoryTime } from './native-story-time.js';
+import { storyTime } from './native-story-time.js';
 import { hiddenMark, isStoryReply } from './ui/reply-blocks.js';
 import { hasNamed } from './ui/story-names.js';
+import { attachStorySlot } from './native-story-slot.js';
 
 const SLOT = 'radiance-within:relations';
-const STORY_TYPES = ['normal', 'swipe', 'regenerate', 'continue'];
 
 // Every reply version that carries a Relations update, oldest first.
 export function createRelationsReader() {
@@ -43,7 +43,7 @@ export function createRelationsReader() {
   };
 }
 // The records of a chat's saved values with the replies' reports on top.
-export const relationsOf = (values, replies, { user = '', aliases = [], partners = [], timeAt = null } = {}) => projectRelations(values?.['npcRelations.data'], relationsTracking(values) ? replies : [], { absorbed: values?.['npcRelations.absorbed'], user, aliases, partners, timeAt });
+export const relationsOf = (values, replies, { user = '', aliases = [], partners = [], young = [], timeAt = null } = {}) => projectRelations(values?.['npcRelations.data'], relationsTracking(values) ? replies : [], { absorbed: values?.['npcRelations.absorbed'], user, aliases, partners, young, timeAt });
 
 // Who keeps coming back: named in several replies, over some time. Somebody met
 // once is not.
@@ -74,12 +74,7 @@ export function silenceAfter(chat, replies, skip = -1) {
 }
 
 export function attachRelations({ getContext, currentScope, storage, isReleaseSelected }) {
-  const { eventSource, eventTypes, event_types } = getContext();
-  const types = eventTypes ?? event_types;
-  const listeners = [];
-  const read = createRelationsReader(), storyTime = createStoryTime(), readWorld = createWorldReader(), readBonds = createBondsReader();
-  let epoch = 0, slot = false, owner = null, disposed = false;
-  const on = (key, fn) => { if (types?.[key]) { listeners.push([types[key], fn]); eventSource.on(types[key], fn); } };
+  const read = createRelationsReader(), readWorld = createWorldReader(), readBonds = createBondsReader();
   function values(scope) {
     if (!scope || currentScope() !== scope) return null;
     try { const v = JSON.parse(storage.getItem(scope))?.values; return v && typeof v === 'object' ? v : null; } catch { return null; }
@@ -87,15 +82,13 @@ export function attachRelations({ getContext, currentScope, storage, isReleaseSe
   const enabled = scope => relationsOn(values(scope));
   const userName = () => { const name = getContext().name1; return typeof name === 'string' ? name.trim().slice(0, 80) : ''; };
   const partnersOf = (v, chat, skip, user) => { try { return [...rivalPlayerPartners(withFamily(v, chat, { skip, user }))]; } catch { return []; } };
-  function clear() {
-    epoch++;
-    owner = null;
-    if (slot) { slot = false; getContext().setExtensionPrompt(SLOT, '', -1, 0, false, 0); }
-  }
+  const castOf = (v, chat, skip, user) => { try { return worldParts(v).world ? projectWorld(storedWorld(v), readWorld(chat, { skip }), { absorbed: v['world.absorbed'], playerNames: [user], currencies: v['world.currencies'], tail: worldTail(v) }).cast : []; } catch { return []; } };
+  // Whom the family records and the World State know to be under 18.
+  const youngOf = (v, chat, skip, user) => { try { return youngPeople(withFamily(v, chat, { skip, user }), castOf(v, chat, skip, user)); } catch { return []; } };
   // Everyone the World State and Bonds of this chat know, without the player's partners. One that is off names nobody.
   function people(v, chat, skip, user, partners) {
     const names = new Set();
-    if (worldParts(v).world) try { for (const person of projectWorld(storedWorld(v), readWorld(chat, { skip }), { absorbed: v['world.absorbed'], playerNames: [user], currencies: v['world.currencies'], tail: worldTail(v) }).cast) names.add(person.name); } catch { /* no World State */ }
+    for (const person of castOf(v, chat, skip, user)) names.add(person.name);
     if (systemOn(v, 'bonds')) try { for (const person of projectBonds(storedBonds(v), readBonds(chat, { skip }), { fields: v['blockFields.bonds'], absorbed: v['bonds.absorbed'], playerNames: [user] }).people) names.add(person.name); } catch { /* no Bonds */ }
     // "The old woman in green" has no name yet.
     return [...names].filter(name => typeof name === 'string' && name.trim() && !/^(?:[Tt]he|[Aa]n?|[Ss]ome)\s+\p{Ll}/u.test(name.trim()) && !isPlayerName(name, [user]) && !(partners.length && isRivalPartner(name, new Set(partners))));
@@ -109,29 +102,11 @@ export function attachRelations({ getContext, currentScope, storage, isReleaseSe
     const last = Array.isArray(chat) ? chat.length - 1 : -1;
     const skip = ['swipe', 'regenerate'].includes(type) && chat?.[last]?.is_user === false ? last : -1;
     const user = userName(), aliases = personaNames(chat, user), replies = read(chat, { skip, names: playerWords(user, aliases) }), time = storyTime(v, chat, skip, user);
-    const partners = partnersOf(v, chat, skip, user), view = relationsOf(v, replies, { user, aliases, partners, timeAt: time.timeAt });
+    const partners = partnersOf(v, chat, skip, user), view = relationsOf(v, replies, { user, aliases, partners, young: () => youngOf(v, chat, skip, user), timeAt: time.timeAt });
     const names = view.data.actors.map(actor => actor.name);
     return relationsPrompt(view, { user, tracking: relationsTracking(v), family: familyOn(v), notebook: v['notebook.tracking'] !== false, near: nearRivals(chat, names, skip), now: time.now, silence: silenceAfter(chat, replies, skip), regulars: () => recurring(chat, people(v, chat, skip, user, partners), skip, [user, ...aliases]) });
   }
-  async function start(type, options, dryRun) {
-    if (dryRun !== false) return;
-    clear();
-    const kind = type || 'normal';
-    if (!STORY_TYPES.includes(kind) || options?.automatic_trigger || options?.quiet_prompt || options?.quietToLoud || options?.signal?.aborted) return;
-    const scope = currentScope(), chat = getContext().chat, version = epoch;
-    const current = () => !disposed && version === epoch && getContext().chat === chat && enabled(scope) && !options?.signal?.aborted;
-    if (!current()) return;
-    try {
-      if (await isReleaseSelected() !== true || !current()) return;
-      const prompt = promptFor(scope, kind);
-      if (!prompt || !current()) return;
-      owner = scope; slot = true;
-      // ST 1.19 IN_CHAT, depth zero, system role. Excluded from World Info scanning.
-      getContext().setExtensionPrompt(SLOT, prompt, 1, 0, false, 0, async () => current() && await isReleaseSelected() === true && current());
-    } catch { if (version === epoch) clear(); }
-  }
-  on('GENERATION_STARTED', start);
-  for (const type of ['CHAT_COMPLETION_SETTINGS_READY', 'GENERATION_ENDED', 'GENERATION_STOPPED', 'CHAT_CHANGED', 'CHAT_LOADED', 'CHAT_DELETED', 'GROUP_CHAT_DELETED', 'CHAT_RENAMED', 'PERSONA_CHANGED']) on(type, clear);
+  const slot = attachStorySlot({ getContext, currentScope, isReleaseSelected, name: SLOT, isOn: enabled, write: promptFor });
   return {
     // Relations updates in the active transcript, for the workspace to show, with
     // the story time at each reply that reported something.
@@ -140,10 +115,11 @@ export function attachRelations({ getContext, currentScope, storage, isReleaseSe
       const time = on ? storyTime(v, chat, -1, user) : null;
       if (time) for (const { index } of replies) if (!(index in times)) times[index] = time.timeAt(index);
       const partners = on ? partnersOf(v, chat, -1, user) : [];
-      const names = on ? relationsOf(v, replies, { user, aliases, partners }).data.actors.map(actor => actor.name) : [];
-      return { replies, latest: Array.isArray(chat) ? chat.length : 0, user, aliases, times, now: time?.now || '', near: names.length ? nearRivals(chat, names) : [], partners, silence: silenceAfter(chat, replies), regulars: () => on && Array.isArray(chat) ? recurring(chat, people(v, chat, -1, user, partners), -1, [user, ...aliases]) : [] };
+      const young = on && replies.length ? youngOf(v, chat, -1, user) : [];
+      const names = on ? relationsOf(v, replies, { user, aliases, partners, young }).data.actors.map(actor => actor.name) : [];
+      return { replies, latest: Array.isArray(chat) ? chat.length : 0, user, aliases, times, now: time?.now || '', near: names.length ? nearRivals(chat, names) : [], partners, young, silence: silenceAfter(chat, replies), regulars: () => on && Array.isArray(chat) ? recurring(chat, people(v, chat, -1, user, partners), -1, [user, ...aliases]) : [] };
     },
-    refresh() { if (slot && !enabled(owner)) clear(); },
-    dispose() { disposed = true; clear(); for (const [type, fn] of listeners) (eventSource.removeListener ?? eventSource.off).call(eventSource, type, fn); },
+    refresh: slot.refresh,
+    dispose: slot.dispose,
   };
 }

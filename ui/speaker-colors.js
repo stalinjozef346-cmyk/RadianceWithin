@@ -13,17 +13,46 @@ leader boss chief captain commander general king queen prince princess lord lady
 merchant trader shopkeeper vendor seller peddler innkeeper barkeep bartender barmaid tavernkeeper waiter waitress cook chef baker butcher smith blacksmith farmer fisherman miner carpenter servant maid butler steward messenger courier coachman stablehand gardener customer patron host hostess receptionist secretary student teacher professor doctor scholar librarian apprentice assistant villager townsman peasant slave prisoner
 goblin orc ogre troll elf dwarf demon devil angel spirit ghost skeleton zombie vampire dragon golem slime beast monster creature wolf dog cat bird robot android machine system narrator computer clone twin sister brother mother father son daughter wife husband
 mężczyzna kobieta chłopiec dziewczyna dziecko strażnik żołnierz kupiec bandyta karczmarz kowal wieśniak nieznajomy głos rycerz służąca kapitan przywódca`.split(/\s+/).map(word => nameParts(word).core[0]));
-const JOINED = /\s(?:and|&|\+|i|oraz|und|et|y)\s|[&/+,、，・]/iu;
+// The same words in the other languages a story can be written in: "Wache Hans" is not the
+// guard called "Wache". Words that are first or family names as well (Rey, Kovács, Adam) are left out.
+const FOREIGN_ROLES = new Set(`mann frau junge mädchen kind fremder fremde stimme menge wache wächter wachmann soldat ritter räuber dieb händler kaufmann wirt wirtin gastwirt schmied diener dienerin magd dienstmädchen knecht bote botin hauptmann kapitän anführer priester priesterin heiler heilerin arzt ärztin alte greis könig königin prinz prinzessin erzähler
+homme femme garçon fille enfant étranger étrangère voix foule garde gardien soldat chevalier bandit voleur marchand marchande aubergiste tavernier forgeron serviteur servante domestique capitaine chef prêtre prêtresse guérisseur guérisseuse médecin vieillard vieille roi reine narrateur
+hombre mujer niño niña chico chica muchacho muchacha extraño extraña desconocido desconocida multitud guardia soldado caballero bandido ladrón ladrona mercader comerciante posadero posadera tabernero herrero criado criada sirviente sirvienta capitán sacerdote sacerdotisa curandero curandera médico médica anciano anciana princesa narrador narradora
+uomo donna ragazzo ragazza bambino bambina straniero straniera sconosciuto sconosciuta folla soldato cavaliere ladro mercante oste ostessa locandiere fabbro servo serva cameriera cameriere capitano capo prete guaritore guaritrice medico vecchio vecchia principe principessa narratore
+homem mulher menino menina rapaz moça garoto garota estranho estranha guarda soldado cavaleiro ladrão mercador comerciante taverneiro estalajadeiro ferreiro criada empregada capitão líder curandeira velho velha rainha
+vrouw jongen meisje vreemdeling stem menigte wachter bewaker soldaat ridder rover dief koopman handelaar herbergier waard smid bediende dienaar meid kapitein hoofdman priesteres genezer oude koning koningin prinses verteller
+kvinna kvinde kvinne pojke flicka barn dreng pige gutt jente främling fremmed röst stemme vakt vagt soldat riddare ridder rövare røver tjuv tyv handlare köpman købmand kjøpmann värd krovært smed tjänare tjener piga tjenestepige kapten kaptajn kaptein präst prest läkare læge lege gammal gammel gamle drottning dronning dronningen berättare fortæller forteller
+mies nainen poika tyttö lapsi muukalainen ääni vartija sotilas ritari rosvo varas kauppias seppä palvelija kapteeni päällikkö pappi parantaja lääkäri vanha kuningas kuningatar kertoja
+férfi nő fiú lány gyerek idegen hang őr katona lovag rabló tolvaj kereskedő fogadós szolga szolgáló orvos gyógyító öreg király királynő
+άντρας γυναίκα αγόρι κορίτσι παιδί ξένος ξένη φωνή φρουρός στρατιώτης ιππότης ληστής κλέφτης έμπορος πανδοχέας σιδεράς υπηρέτης υπηρέτρια καπετάνιος ιερέας γιατρός γέρος γριά βασιλιάς βασίλισσα αφηγητής
+muž žena chlapec dívka dítě cizinec hlas strážný stráž voják rytíř lupič zloděj obchodník kupec hostinský hostinská kovář sluha služka kapitán velitel kněz léčitel lékař stařec stařena král královna princezna vypravěč
+żebrak kupcowa strażniczka karczmarka służący pokojówka dowódca kapłan kapłanka uzdrowiciel uzdrowicielka lekarz lekarka medyk starzec staruszka staruszek stary stara król królowa książę księżniczka złodziej zbój posłaniec narrator głosy tłum chłop chłopka młodzieniec dziewczynka nieznajoma obcy gość
+мужчина женщина мальчик девочка девушка парень ребёнок ребенок незнакомец незнакомка голос толпа стражник стражница стража охранник страж солдат воин рыцарь разбойник бандит вор купец торговец торговка трактирщик трактирщица кузнец слуга служанка горничная капитан командир священник жрец жрица лекарь врач целитель целительница старик старуха старушка король королева принц принцесса рассказчик
+чоловік жінка хлопчик хлопець дівчинка дівчина дитина незнайомець незнайомка натовп вартовий охоронець солдат лицар розбійник злодій купець торговець корчмар шинкар слуга служниця капітан священник лікар цілитель старий стара дід королева принцеса оповідач
+kadın çocuk kız yabancı ses kalabalık bekçi muhafız nöbetçi asker şövalye haydut hırsız tüccar hancı demirci hizmetçi kaptan rahip şifacı yaşlı ihtiyar kral kraliçe anlatıcı
+bărbat femeie băiat fată copil străin străină voce mulțime gardian paznic soldat cavaler bandit hoț negustor hangiu fierar servitor servitoare căpitan preot vindecător bătrân bătrână rege regină
+pria wanita perempuan orang asing suara penjaga pengawal prajurit ksatria perampok pencuri pedagang pelayan kapten pendeta tabib kakek nenek
+lính canh thương nhân
+رجل امرأة ولد بنت فتاة طفل غريب صوت حارس جندي لص تاجر حداد خادم خادمة قائد كاهن طبيب عجوز ملكة الرجل المرأة الفتاة الحارس الجندي الفارس اللص التاجر الحداد الخادم الخادمة القائد الطبيب العجوز الملك
+איש אישה ילד ילדה נער נערה זר זרה קול שומר חייל גנב סוחר נפח משרת משרתת מפקד כומר רופא זקן זקנה מלך מלכה השומר החייל הסוחר
+आदमी औरत लड़का लड़की बच्चा अजनबी आवाज़ पहरेदार सैनिक डाकू चोर व्यापारी लोहार नौकर नौकरानी कप्तान पुजारी वैद्य बूढ़ा बूढ़ी
+男 女 男性 女性 少年 少女 子供 老人 老婆 声 兵士 衛兵 番兵 門番 騎士 山賊 盗賊 商人 店主 宿屋 鍛冶屋 召使い メイド 侍女 隊長 船長 司祭 神官 医者 女王 王子 王女 ナレーター
+男人 女人 男孩 女孩 孩子 陌生人 声音 守卫 衛兵 守衛 士兵 骑士 山贼 强盗 小偷 老板 老板娘 掌柜 铁匠 仆人 女仆 队长 船长 牧师 医生 老头 国王 旁白
+남자 여자 소년 소녀 아이 노인 목소리 경비병 문지기 병사 기사 산적 도적 도둑 상인 주인 대장장이 하인 하녀 대장 선장 사제 의사 여왕 왕자 공주
+ผู้ชาย ผู้หญิง เด็ก ทหาร ทหารยาม ยาม อัศวิน โจร พ่อค้า แม่ค้า ช่างตีเหล็ก คนรับใช้ หัวหน้า นักบวช หมอ คนแปลกหน้า`.split(/\s+/).map(word => nameParts(word).core[0]));
+// Two people in one name. The short words count in small letters only: "Robert E Lee" is one.
+const JOINED = /\s(?:and|oraz|und|et)\s|[&/+,、，・]/iu, JOINED_SMALL = /\s(?:i|y|e|a|en|og|och|ja|es|és|ve|și|şi|dan|và|и|й|і|та|και|κι|और|และ)\s|\sو(?:\s|(?!ليد|ائل|سام|سيم|فاء|رد|جدي|هيب|هبة|عد)\p{L}{2})|\sו(?!יקטור|ינר|ייס|יס|ולף)\p{L}{2}/u;
+const together = name => JOINED.test(name) || JOINED_SMALL.test(name);
 const unnamed = name => /^(?:the|an?|some|one|another)\s/i.test(name) || !/\p{Lu}|\p{Lo}/u.test(name);
 export function sameSpeaker(a, b) {
   if (foldSpeaker(a) === foldSpeaker(b)) return true;
-  if (JOINED.test(squash(a)) || JOINED.test(squash(b))) return false;
+  if (together(squash(a)) || together(squash(b))) return false;
   const { how, weak, marked } = compareNames(a, b);
   if (!how || weak || marked || unnamed(squash(a)) || unnamed(squash(b))) return false;
   // "Julius" is Julius Juukulius, but "Stark" may be any Stark, and a guard any guard.
   const [short, long] = [a, b].map(name => nameParts(name).core).sort((x, y) => x.length - y.length);
   if (how === 'same') return !short.every(word => ROLES.has(word));
-  return !short.some(word => ROLES.has(word)) && !long.some(word => !short.includes(word) && ROLES.has(word)) && !(short.length === 1 && long.at(-1) === short[0]);
+  return !short.some(word => ROLES.has(word)) && !short.every(word => FOREIGN_ROLES.has(word)) && !long.some(word => !short.includes(word) && ROLES.has(word)) && !(short.length === 1 && long.at(-1) === short[0]);
 }
 // The one entry a name means: the same words first, else the only one it fits. "Natsuki"
 // fits two Natsukis, so it is neither.

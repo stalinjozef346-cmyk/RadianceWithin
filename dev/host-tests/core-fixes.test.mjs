@@ -104,10 +104,11 @@ test('Reset starts from your carried settings, and another tab saving never make
   const h = await mount({ storage });
   let w = await h.open();
   const state = w.bridge.load();
-  state.values['world.currencies'] = ['crowns', 'marks'];
+  state.values['notebook.maxTruths'] = 2; state.values['world.currencies'] = ['crowns', 'marks'];
   w.bridge.save(state);
   // Reset reads the same starting state a new chat gets, so the carried settings stay.
-  assert.deepEqual(w.bridge.fresh().values['world.currencies'], ['crowns', 'marks']);
+  assert.equal(w.bridge.fresh().values['notebook.maxTruths'], 2);
+  assert.deepEqual(w.bridge.fresh().values['world.currencies'], [], 'the currencies belong to the story that is cleared');
   h.close(); await tick();
 
   h.st.characters[0].chat = 'Never saved';
@@ -115,7 +116,7 @@ test('Reset starts from your carried settings, and another tab saving never make
   w = await h.open();
   const fresh = w.bridge.load();
   // Another tab saves a different chat and changes the carried settings meanwhile.
-  storage.setItem('radiance-within:preferences', JSON.stringify({ 'world.currencies': ['shells'] }));
+  storage.setItem('radiance-within:preferences', JSON.stringify({ 'notebook.maxTruths': 5 }));
   fresh.values['demo.world.location'] = 'Harbour';
   assert.doesNotThrow(() => w.bridge.save(fresh));
 });

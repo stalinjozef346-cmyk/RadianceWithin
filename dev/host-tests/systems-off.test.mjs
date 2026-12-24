@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { boot, tick } from './st-sim.mjs';
 import { SYSTEMS, systemOn } from '../extension/ui/systems.js';
-import { switchSystem } from '../extension/ui/system-switch.js';
+import { switchSystem, takeInStory } from '../extension/ui/system-switch.js';
 import { normalizeState } from '../extension/ui/workspace-state.js';
 import { keptBlocks } from '../extension/ui/reply-panels.js';
 import { renderWorldCard } from '../extension/host-world-card.js';
@@ -122,9 +122,10 @@ async function story(texts = [BEFORE]) {
 }
 const window = values => {
   const data = { user: 'Ari', tracking: true, parts: { world: systemOn(values, 'world'), inventory: systemOn(values, 'inventory') }, view: { scene: {}, cast: [], items: [] } };
-  return tab => { const html = renderWorldCard(data, { tab, scene: { blocks: keptBlocks(values).filter(block => !block.hidden) }, values, bonds: systemOn(values, 'bonds') ? { tracking: true, view: { people: [], fields: [] } } : null, abilities: systemOn(values, 'abilities') ? { view: { items: [] } } : null }); return { html, tabs: [...html.matchAll(/data-rw-tab="([^"]+)"/g)].map(match => match[1]), open: /data-rw-panel="([^"]+)"/.exec(html)?.[1] }; };
+  return tab => { const html = renderWorldCard(data, { tab, scene: { blocks: keptBlocks(values).filter(block => !block.hidden) }, values, abilities: systemOn(values, 'abilities') ? { view: { items: [] } } : null }); return { html, tabs: [...html.matchAll(/data-rw-tab="([^"]+)"/g)].map(match => match[1]), open: /data-rw-panel="([^"]+)"/.exec(html)?.[1] }; };
 };
-const WINDOW = ['world', 'layout', 'inventory', 'quests', 'body', 'abilities', 'bonds'];
+// Bonds has no tab: it is in the bar under each reply (character-state.test.mjs).
+const WINDOW = ['world', 'layout', 'inventory', 'quests', 'body', 'abilities'];
 
 test('There are sixteen systems, each covered here', () => {
   assert.equal(SYSTEMS.length, 16);
@@ -207,5 +208,44 @@ test('Switched off from another chat, a system comes back with everything this c
   assert.deepEqual(state.values['systems.left'], []);
   switchSystem(state, 'bonds', true); await save();
   assert.ok(READ.bonds.has(state, BEFORE));
+  st.host.dispose();
+});
+
+test('A copy to export holds all the story tracked, and shows it in a chat without those replies', async () => {
+  const { st, state, flip, says, save } = await story();
+  await flip('quests', false);
+  await says(WHILE);
+  // One more is off by a choice made in another chat, so its records were not brought up to it.
+  state.values['bonds.tracking'] = false; await save();
+  const before = JSON.stringify(state.values), copy = takeInStory({ ...state, values: structuredClone(state.values) });
+  assert.equal(JSON.stringify(state.values), before, 'the chat stays as it is');
+  for (const { key } of SYSTEMS) assert.equal(copy.values[key], state.values[key], key);
+  assert.deepEqual(copy.values['blockStack.order'], state.values['blockStack.order']);
+  const file = JSON.parse(JSON.stringify(normalizeState(copy, { strict: true, nativeMode: true })));
+  const other = { ...normalizeState(file, { strict: true, nativeMode: true }), nativeMode: true, host: {} };
+  for (const id of ['bonds', 'quests']) switchSystem(other, id, true);
+  for (const [id, { has, live }] of Object.entries(READ)) if (has && !live) {
+    if (id !== 'world') assert.ok(has(other, BEFORE), `${id}: from the first reply`);
+    assert.equal(has(other, WHILE), id !== 'quests', `${id}: from the second`);
+  }
+  // Taken in, they do not count a second time where the replies are.
+  const again = { ...state, values: structuredClone(copy.values) };
+  assert.equal(JSON.stringify(takeInStory({ ...again, values: structuredClone(again.values) }).values['inventory.items']), JSON.stringify(copy.values['inventory.items']));
+  st.host.dispose();
+});
+
+test('A chat no reply has written in yet is exported as it is', async () => {
+  const { st, state } = await story([]);
+  const before = JSON.stringify(state.values);
+  assert.equal(JSON.stringify(takeInStory({ ...state, values: structuredClone(state.values) }).values), before);
+  st.host.dispose();
+});
+
+test('A system whose records cannot be brought up to now is exported as it was saved', async () => {
+  const { st, state } = await story();
+  const host = new Proxy(state.host, { get: (from, name) => { if (name === 'abilities') return { tracking: true, replies: [{ key: 'x', index: 1, get ops() { throw new Error('unreadable'); } }] }; return from[name]; } });
+  const copy = takeInStory({ ...state, host, values: structuredClone(state.values) });
+  assert.deepEqual(copy.values['abilities.items'], state.values['abilities.items']);
+  assert.ok(copy.values['bonds.people'].some(person => person.name === BEFORE.bond));
   st.host.dispose();
 });

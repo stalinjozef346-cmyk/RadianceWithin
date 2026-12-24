@@ -31,7 +31,7 @@ import { nameBook, nameLine, namingRule, underName } from './story-names.js';
 
 export const WORLD_KEY = /^w[0-9a-f]{16}$/;
 export const WORLD_ABSORBED_MAX = 20000;
-export const WORLD_LIMITS = Object.freeze({ cast: 24, items: 60, threads: 8, currencies: 12, qty: 9999, amount: 1e12, name: 80, item: 80, note: 80, why: 140, log: 60, thread: 200, ops: 48 });
+export const WORLD_LIMITS = Object.freeze({ cast: 24, items: 60, threads: 8, currencies: 12, qty: 9999, amount: 1e12, name: 80, item: 80, note: 80, why: 140, log: 60, thread: 200, ops: 240 });
 export const SCENE_FIELDS = Object.freeze([
   { id: 'date', line: 'Date', label: 'Calendar', size: 80 },
   { id: 'season', line: 'Season', label: 'Season', size: 60 },
@@ -151,13 +151,24 @@ export function cardValue(item, value) {
 // reading afterwards does not undo their edit, a new one does.
 export const cardSignature = entry => `${entry?.path === true ? '→' : ''}${labelFold(entry?.label)}|${squash(entry?.value).slice(0, CARD_LIMITS.value)}`;
 // ------------------------------------------------------------------- text --
-const squash = text => String(text ?? '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').replace(/\s+/g, ' ').trim();
+// The same few names are compared thousands of times in a long chat, so what each reads as is kept.
+const remembered = make => {
+  const kept = new Map();
+  return text => {
+    if (typeof text !== 'string' || text.length > 200) return make(text);
+    let known = kept.get(text);
+    if (known === undefined) { if (kept.size > 5000) kept.clear(); kept.set(text, known = make(text)); }
+    return known;
+  };
+};
+const squash = remembered(text => String(text ?? '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').replace(/\s+/g, ' ').trim());
 const clip = (text, size) => { const clean = squash(text); return clean.length > size ? clean.slice(0, size - 1).trimEnd() + '…' : clean; };
-const fold = text => squash(text).toLowerCase().replace(/^(?:the|a|an)\s+/, '');
+const folded = text => squash(text).toLowerCase().replace(/^(?:the|a|an)\s+/, '');
+const fold = remembered(folded);
 const words = text => fold(text).split(/[^\p{L}\p{N}'-]+/u).filter(Boolean);
 const VES = { knives: 'knife', loaves: 'loaf', leaves: 'leaf', scarves: 'scarf', wolves: 'wolf', shelves: 'shelf', halves: 'half', wives: 'wife', lives: 'life', thieves: 'thief', elves: 'elf', calves: 'calf', hooves: 'hoof' };
 const singular = word => VES[word] ?? (word.length > 3 && word.endsWith('s') && !word.endsWith('ss') ? /[^aeiou]ies$/.test(word) && word.length > 4 ? `${word.slice(0, -3)}y` : /(?:ch|sh|x|z|ss|[^aeiou]o)es$/.test(word) ? word.slice(0, -2) : word.slice(0, -1) : word);
-const itemFold = text => words(text).map(singular).join(' ');
+const itemFold = remembered(text => words(text).map(singular).join(' '));
 
 // What a character holds, and nothing else: at most one thing per hand. A
 // part is dropped when it is put somewhere other than the hands (in a pocket,
@@ -190,7 +201,7 @@ function listParts(text) {
     .map(part => part.replace(/^\s*(?:and|plus)\s+/i, '').replace(/[.]+\s*$/, '').trim()).filter(Boolean);
 }
 export function handsParts(text) {
-  const clean = squash(text).replace(/^["'“”]+|["'“”]+$/g, '');
+  const clean = stripQuotes(squash(text));
   if (!clean) return { value: '', dropped: 0 };
   if (EMPTY_HANDS.test(clean)) return { value: 'Empty', dropped: 0 };
   const parts = [];
@@ -331,7 +342,8 @@ export function recordChange(log, change) {
 const ON_THEM = /^(?:(?:carried|kept|worn)\s+)?(?:(?:on|with)\s+(?:him|her|them|you|me|it)(?:self|selves)?|on\s+(?:(?:his|her|their|my|your)\s+)?person|on\s+hand|carried(?:\s+(?:along|openly|loose))?|person)$/i;
 const CONDITION = /^(?:slightly |completely |fully |mostly |badly |nearly |almost |half[- ]|partly |partially |still |very |now )?(?:broken|cracked|empty|full|eaten|used|unused|worn|damaged|torn|sealed|unsealed|open(?:ed)?|unopened|new|old|dead|locked|unlocked|folded|wrapped|wet|dry|dirty|clean|lit|unlit|rusty|rusted|sharp|dull|charged|uncharged|intact|bent|burn[et]d?|stained|fresh|stale|spoiled|warm|cold|repaired|mended|depleted|drained|discharged|dying|low|missing|without|no|un(?:powered|usable|touched|lit)|powered|switched|turned|contain(?:s|ing)|holding|filled|with)\b(?!\s+(?:on|in|at|inside|under|across)\b)/i;
 // "(tracksuit pocket, dead battery)" says both: where it is kept, and what it is like.
-const noteParts = (note, like) => squash(note).split(/\s*[,;]\s*/).filter(part => part && CONDITION.test(part) === like).join(', ');
+// A size, such as "10 m", is what it is like.
+const noteParts = (note, like) => squash(note).split(/\s*(?:;|,(?!\d))\s*/).filter(part => part && (CONDITION.test(part) || MEASURE.test(part)) === like).join(', ');
 export const conditionOf = note => noteParts(note, true);
 export function placeOf(note) {
   const said = noteParts(note, false);
@@ -455,8 +467,11 @@ export function rebaseWorld(before, full, wanted, { minutes = 0 } = {}) {
 
 // ---------------------------------------------------------------- parsing --
 const plainLine = line => line.replace(/^([^:：]{1,120})：\s*/, '$1: ').replace(/<[^>]*>/g, '').replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '').replace(/\*+|__|`/g, '').replace(/(^|[\s:])_(?=\S)|(?<=\S)_(?=[\s:]|$)/g, '$1').trim();
-const stripQuotes = value => value.replace(/^["'“”]+|["'“”]+$/g, '').trim();
-const UNCHANGED = /^(?:same|unchanged|no changes?|n\/a|-+)\.?$/i;
+// Full-width signs and digits, as Chinese and Japanese lines have them: "回復薬ｘ２（鞄）".
+const narrow = text => text.replace(/[０-９ｘＸ（）：；｜＋－＝．／＃]/g, sign => String.fromCharCode(sign.charCodeAt(0) - 0xfee0)).replace(/(?<=\d)，(?=\d{3}(?!\d))/g, ',');
+// Marks around the whole value go; `"Loud" and merry` keeps its own.
+const stripQuotes = value => { const inner = value.replace(/^["'“”„]+|["'“”]+$/g, '').trim(); return /["“”„]/.test(inner) ? value.trim() : inner; };
+const UNCHANGED = /^(?:same|unchanged|no changes?|n\/a|-+)[.。]?$/i;
 // The preset fills a template's unknown fields with "unknown" or "none": a season
 // that is not known yet is no season, so the story can still record it later.
 const NO_SEASON = /^(?:unknown|none|unclear|unspecified|undetermined|not (?:yet )?(?:established|known|clear|stated|specified|mentioned|shown)|tbd|tba|\?+|—|–)\.?$/i;
@@ -466,12 +481,13 @@ const PLACEHOLDERS = new Set(['the new time', 'the new place', 'the new weather'
   'the new total of a currency that changed, such as 12 silver', 'name = where they went',
   'the new date, only when a new day begins', 'the full date with day, month and year, only when a new day begins', 'the full date with day, month and year', 'the new time as hh:mm on a 24-hour clock', 'hh:mm', 'where they went, back soon', 'name = where they went, back soon',
   'early simmer, building, midpoint tension, climax or breather', 'setup, escalation, complication, crisis or resolution',
-  'the new season, only when it turns', 'the season']);
+  'the new season, only when it turns', 'the season',
+  'the time as hh:mm on a 24-hour clock', 'where the scene is', 'the weather', 'the scene’s mood', "the scene's mood", 'what they wear', 'where they are', 'an open goal', 'an open question or tension', 'a new open question or tension', '#number of a thread that is settled or no longer matters']);
 // A value that is only a [bracketed] or <angled> slot is a template, not a change.
 // Several slots with only separators between them ("[item] x[N] ([where])") are a template too.
 const SLOT = /\[[^\]]*\]|<[^>]*>|\{\{[^}]*\}\}/g;
 const onlySlots = value => /\[[^\]]*\]|<[^>]*>|\{\{[^}]*\}\}/.test(value) && !value.replace(SLOT, '').replace(/(?:^|\s|\])x(?=\s|\[|$)|[\s×·,;:()\-–—\/|.+]+/gi, '').trim();
-const placeholder = value => { if (onlySlots(squash(value))) return true; const v = squash(value).toLowerCase().replace(/[.!]+$/, ''); return PLACEHOLDERS.has(v) || /^(?:\[[^\]]*\]|<[^>]*>|\{\{[^}]*\}\})$/.test(squash(value)) || /^(?:where .{1,80} is now|what .{1,80} holds now|how they see .{1,80} now, in a few words)$/.test(v); };
+const placeholder = value => { if (onlySlots(squash(value))) return true; const v = squash(value).toLowerCase().replace(/[.!]+$/, ''); return PLACEHOLDERS.has(v) || /^(?:\[[^\]]*\]|<[^>]*>|\{\{[^}]*\}\})$/.test(squash(value)) || /^(?:the new total of a currency that changed\b.*|how much of each currency\b.*|what .{1,80} wears|the state .{1,80} is in|where .{1,80} is now|what .{1,80} holds now|how they see .{1,80} now, in a few words)$/.test(v); };
 const SCENE_ALIAS = {
   date: 'date', calendar: 'date', day: 'date', 'current date': 'date', clock: 'clock', 'current time': 'clock',
   season: 'season', 'current season': 'season', 'time of year': 'season',
@@ -495,17 +511,18 @@ function characterField(name) {
   if (Object.hasOwn(FIELD_ALIAS, key)) return FIELD_ALIAS[key];
   return OPINION_FIELD.test(key) ? 'opinion' : null;
 }
-const bareName = name => squash(name).replace(/^\[+|\]+$/g, '').replace(/^["'“”]+|["'“”]+$/g, '').trim();
+const bareName = name => stripQuotes(squash(name).replace(/^\[+|\]+$/g, ''));
 
 function offscreenEntry(value) {
-  const match = /^(.+?)\s*(?:=|:|\s[-–—]\s|\()\s*(.*?)\)?$/.exec(value);
+  // "Jo (the cook) = in the kitchen" keeps the bracket in the name; without a sign it says where: "Tomas (in the yard)".
+  const match = /^((?:[^()（）=:＝：]|[(（][^()（）]*[)）])+?)\s*(?:[=:＝：]|\s[-–—]\s)\s*(.*)$/.exec(value) ?? /^(.+?)\s*[(（]\s*(.*?)[)）]?$/.exec(value);
   const name = bareName(match ? match[1] : value);
   return name && name.length <= WORLD_LIMITS.name ? { name, note: clip(match ? match[2] : '', 160) } : null;
 }
 // "Rem = in the kitchen; Ram = in the garden" is two people, each with where they went; in
 // "Rem, Ram = in the kitchen" both went there.
 function offscreenEntries(value) {
-  const entries = value.split(/\s*[;,]\s*(?=[\p{Lu}\p{Lo}][^=;,]{0,60}\s=\s)/u).map(offscreenEntry).filter(entry => entry && fold(entry.name) !== 'name');
+  const entries = value.split(/\s*[;,；，、]\s*(?=[\p{Lu}\p{Lo}][^=;,＝；，、]{0,60}(?:\s=\s|＝|(?<=\p{Lo})=))/u).map(offscreenEntry).filter(entry => entry && fold(entry.name) !== 'name');
   for (let i = entries.length - 2; i >= 0; i--) entries[i].note ||= entries[i + 1].note;
   return entries;
 }
@@ -517,7 +534,7 @@ function worldOps(body, dropped) {
     if (!clean || UNCHANGED.test(clean)) continue;
     const match = /^([^:=]{1,120}?)\s*[:=]\s*(.*)$/.exec(clean);
     if (!match) continue;
-    const key = squash(match[1]), value = stripQuotes(squash(match[2]));
+    const key = squash(match[1].replace(/[．＃０-９]/g, sign => narrow(sign))), value = stripQuotes(squash(match[2]));
     if (!value || placeholder(value)) continue;
     // "Thread #2: …" is how the current state lists an open thread: copying one back keeps it,
     // other words are what it says now. "Thread-: #2" and "Thread-: #2, #5" close by number.
@@ -525,8 +542,8 @@ function worldOps(body, dropped) {
     if (thread) {
       // "Thread #2: settled" closes it as well.
       const [, plus, minus, own, plusAfter, minusAfter] = thread, closes = !!(minus || minusAfter) || (!!own && !plus && !plusAfter && /^(?:done|settled|resolved|closed|completed?|finished|over|dropped|no longer matters)[.!]*$/i.test(value));
-      const listed = /^((?:(?:threads?\s*)?#?\s*\d{1,2}\s*(?:,|&|\band\b|$)\s*)+)$/i.exec(value), first = /^(?:#\s*(?=\d{1,2}\b)|(?=\d{1,2}\s*[.:)–—-]\s))(\d{1,2})[\s.:)–—-]*(.*)$/.exec(value);
-      if (closes && listed) for (const [number] of value.matchAll(/\d{1,2}/g)) ops.push({ op: 'thread-', text: '', number: Number(number) });
+      const listed = /^((?:(?:threads?\s*)?#?\s*\d{1,2}\s*(?:,|&|\band\b|$)\s*)+)$/i.exec(narrow(value).replace(/[，、]/g, ',')), first = /^(?:#\s*(?=\d{1,2}\b)|(?=\d{1,2}\s*[.:)–—-]\s))(\d{1,2})[\s.:)–—-]*(.*)$/.exec(value.replace(/^[＃#]?\s*[０-９\d]{1,2}(?=[\s.:)–—-]|$)/, start => narrow(start)));
+      if (closes && listed) for (const [number] of narrow(value).matchAll(/\d{1,2}/g)) ops.push({ op: 'thread-', text: '', number: Number(number) });
       else {
         const number = Number(own ?? (closes ? first?.[1] : 0) ?? 0), words = clip(first && (closes || first[2]) ? first[2] : value, WORLD_LIMITS.thread);
         ops.push({ op: closes ? 'thread-' : 'thread+', text: words, ...(number && !plus && !plusAfter ? { number } : {}) });
@@ -535,7 +552,7 @@ function worldOps(body, dropped) {
     }
     if (/^off[- ]?screen\s*\+?$/i.test(key)) { for (const entry of offscreenEntries(value)) { const kept = belongingsParts(entry.note); dropped.count += kept.dropped; ops.push({ op: 'offscreen', ...entry, note: kept.value }); } continue; }
     // Someone who leaves for a long time leaves the World State; so does an Offscreen- line.
-    if (/^(?:off[- ]?screen\s*[-–]|left|gone|departed|leaves|leaving)$/i.test(key)) { for (const entry of offscreenEntries(value)) ops.push({ op: 'forget', name: entry.name }); continue; }
+    if (/^(?:off[- ]?screen\s*[-–]|left|gone|departed|leaves|leaving)$/i.test(key)) { for (const { name, note } of offscreenEntries(value)) ops.push({ op: 'forget', name, ...(note ? { note } : {}) }); continue; }
     const given = nameLine(clean);
     if (given) { ops.push({ op: 'named', ...given }); continue; }
     const dot = key.lastIndexOf('.');
@@ -578,10 +595,11 @@ function worldOps(body, dropped) {
 const COUNTS = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, 'a dozen': 12, 'half a dozen': 6 };
 const COUNT_WORD = '(?:half a dozen|a dozen|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)';
 const UNIT = '(?:mm|cm|m|km|g|kg|lbs?|oz|ml|l|ft|feet|foot|inch(?:es)?|met(?:er|re)s?|yards?|lit(?:er|re)s?|pages?|years?|days?|hours?|minutes?|percent|%)(?![\\p{L}\\p{N}])';
+const MEASURE = new RegExp(`^(?:about\\s+|~\\s*)?\\d[\\d.,/]*\\s*${UNIT}$`, 'iu');
 const LEAD_NUMBER = new RegExp(`^(?:[x×]\\s*)?(\\d{1,6})\\s*[x×]?\\s+(?!${UNIT})(?:of\\s+)?(?=\\S)`, 'iu');
 const LEAD_WORD = new RegExp(`^(${COUNT_WORD})\\s+(?!${UNIT})(?:of\\s+)?(?=\\S)`, 'iu');
 const TAIL_NUMBER = /\s*[x×]\s*(\d{1,6})$/i;
-const counted = part => LEAD_NUMBER.test(part) || LEAD_WORD.test(part) || TAIL_NUMBER.test(part.replace(/\s*\([^()]*\)\s*$/, '')) || /\(\s*[x×]?\s*\d{1,6}\s*\)/.test(part);
+const counted = part => LEAD_NUMBER.test(part) || LEAD_WORD.test(part) || TAIL_NUMBER.test(part.replace(/\s*\([^()]*\)\s*$/, '')) || /\(\s*[x×]?\s*\d{1,6}\s*\)|\d\s*[個个개]/.test(part);
 // "Rope, in his backpack" and "Phone in his jacket pocket" say where it is kept.
 const KEPT = /^(.{2,}?)(?:\s*[,–—]\s*|\s+-\s+|\s+)((?:(?:stowed|tucked|kept|packed|stored|left|hanging|strapped|slung|sheathed|worn|carried|clipped)\s+)?(?:in|inside|into|on|at|from|under|behind|across|around|over)\s+.{2,78})$/i;
 // "(bought at the market)" and "(eaten)" say why, not where.
@@ -591,7 +609,7 @@ const REASON = /^(?:bought|purchased|found|given|gifts?|gifted|received|taken|st
 // "rope", "arrows x12", "12 arrows", "two apples", "bread ×2 (in the satchel)", "Rope (x2)", "Apple (all)".
 function itemEntry(value) {
   // "Apple: 3", "りんご3個" and a Cyrillic "х3" count like "Apple x3".
-  let rest = squash(value).replace(/[.]+$/, '').replace(/\s*:\s*(\d{1,6})$/, ' x$1').replace(/\s*(\d{1,6})\s*[個个개]$/, ' x$1').replace(/(?<=^|\s)[хХ](?=\s*\d)|(?<=\d)[хХ](?=\s)/g, 'x'), note = '', why = '', qty = null, all = false;
+  let rest = squash(value).replace(/[.。]+$/, '').replace(/\s*:\s*(\d{1,6})$/, ' x$1').replace(/\s*(\d{1,6})\s*[個个개](?=\s*(?:\(|$))/, ' x$1').replace(/(?<=^|\s)[хХ](?=\s*\d)|(?<=\d)[хХ](?=\s)/g, 'x'), note = '', why = '', qty = null, all = false;
   // "Rope → backpack" is the rope with its new place, "Apple x5 → x3" the apples with how many are left.
   const steps = rest.replace(/\([^()]*\)/g, inside => `(${latestOf(inside.slice(1, -1)).trim()})`).split(/\s*(?:→|➔|➜|[-=]+>)\s*/);
   if (steps.length > 1 && steps[0] && steps.at(-1)) {
@@ -626,10 +644,10 @@ function itemEntry(value) {
 function itemEntries(value, several = false, lost = false) {
   // "x1,000" is one number, not two things.
   return value.replace(/(\d),(?=\d{3}(?!\d))/g, '$1').split(/\s*;\s*/).filter(Boolean).flatMap(part => {
-    const things = listParts(part).flatMap(item => item.split(new RegExp(`\\s+(?:and|plus)\\s+(?=\\d|${COUNT_WORD}\\s)`, 'i')));
+    const things = listParts(part.replace(/\s*[，、]\s*/g, ', ')).flatMap(item => item.split(new RegExp(`\\s+(?:and|plus)\\s+(?=\\d|${COUNT_WORD}\\s)`, 'i')));
     if (things.length < 2 || (things.filter(counted).length < 2 && !several)) {
       // One name, unless the inventory turns out to hold each of them ("Rope and apple").
-      const entry = itemEntry(part), each = !lost ? [] : part.replace(/\([^()]*\)/g, ' ').split(/\s*(?:,|&|\band\b)\s*/i).filter(Boolean).map(itemEntry);
+      const entry = itemEntry(part), each = !lost ? [] : part.replace(/\([^()]*\)/g, ' ').split(/\s*(?:[,，、&]|\band\b)\s*/i).filter(Boolean).map(itemEntry);
       return [entry && each.length > 1 && each.every(Boolean) ? { ...entry, each } : entry];
     }
     const items = things.map(itemEntry).filter(Boolean), last = items.at(-1);
@@ -641,17 +659,17 @@ function itemEntries(value, several = false, lost = false) {
 // "… | Why: bought at the market | Where: backpack": the first part, and what the others say.
 const LINE_FIELDS = [['why', /^(?:why|reason|because|how|for|from|source|note)$/i], ['note', /^(?:where|place|kept|location)$/i], ['qty', /^(?:qty|quantity|count|how many|amount)$/i]];
 function lineFields(value) {
-  const [head, ...rest] = value.split('|').map(squash), said = { head };
+  const [head, ...rest] = value.split(/[|｜]/).map(squash), said = { head: narrow(head) };
   for (const part of rest) {
-    const pair = /^([^:]{1,20}?)\s*:\s*(.*)$/.exec(part), key = pair ? LINE_FIELDS.find(([, pattern]) => pattern.test(pair[1]))?.[0] : 'why', text = pair && key ? pair[2] : part;
+    const pair = /^([^:：]{1,20}?)\s*[:：]\s*(.*)$/.exec(part), key = pair ? LINE_FIELDS.find(([, pattern]) => pattern.test(pair[1]))?.[0] : 'why', text = pair && key ? pair[2] : part;
     if (!key || !text || placeholder(text) || UNCHANGED.test(text) || /^(?:none|unknown)\.?$/i.test(text)) continue;
-    if (key === 'qty') { if (/^\d{1,6}$/.test(text)) said.qty = Number(text); } else said[key] = text;
+    if (key === 'qty') { if (/^\d{1,6}$/.test(narrow(text))) said.qty = Number(narrow(text)); } else said[key] = key === 'note' ? narrow(text) : text;
   }
   return said;
 }
 
 const SYMBOLS = { '$': 'dollars', '€': 'euros', '£': 'pounds', '¥': 'yen', '₹': 'rupees', '₩': 'won', '₽': 'rubles', '₺': 'lira', '₫': 'dong', '₱': 'pesos', '₴': 'hryvnia', '₪': 'shekels', '฿': 'baht' };
-const COIN_TAIL = /\s+(?:coins?|pieces?|marks?)$/i;
+const COIN_TAIL = /\s+(?:coins?|pieces?)$/i;
 // "1,250.75", "1.250,75", "1 250" and "12,50" as numbers, or null. Three digits after the last sign
 // are thousands, fewer are the part after the point.
 const NUMBER = "\\d+(?:[.,'’ \\u00a0\\u202f]\\d+)*";
@@ -678,7 +696,7 @@ const NAME_FIRST = new RegExp(`^([\\p{L}\\p{Sc}][\\p{L}\\p{M}\\p{Sc}'’ -]{0,38
 function wealthParts(value) {
   const result = [];
   // A comma between digits belongs to the number.
-  const listed = squash(value).replace(/\([^)]*\)/g, ' ').split(/\s*(?:,(?!\d)|(?<!\d),|;|、|·|&|\/(?=\s*\d)|\s\+\s|\band\b)\s*|\s+(?:und|et|y|e|и|і|i|och|og|oraz|en)\s+/i).map(part => part.trim());
+  const listed = squash(narrow(value)).replace(/\([^)]*\)/g, ' ').split(/\s*(?:,(?!\d)|(?<!\d),|;|，|、|·|&|\/(?=\s*\d)|\s\+\s|\band\b)\s*|\s+(?:und|et|y|e|и|і|i|och|og|oraz|en)\s+/i).map(part => part.trim());
   // "1 gold 20 silver" is two of them.
   for (const raw of listed.flatMap(part => PAIRS.test(part) ? part.match(PAIR) : [part])) {
     let part = raw.replace(/[.]+$/, '').replace(/[−–](?=\s*\d)/g, '-').replace(/^(?:about|around|roughly|approximately|approx\.?|exactly|only|now|total(?:\s+of)?|[~≈])\s*/i, '').trim();
@@ -717,15 +735,16 @@ function inventoryOps(body, dropped) {
   const ops = [];
   for (const line of body.split('\n')) {
     const clean = plainLine(line);
-    if (!clean || UNCHANGED.test(clean) || /^(?:none|nothing(?: changed)?|empty)\.?$/i.test(clean)) continue;
+    if (!clean || UNCHANGED.test(clean) || /^(?:none|nothing(?: changed)?|empty)[.。]?$/i.test(clean)) continue;
     const match = /^([^:|=]{1,60}?)\s*[:=]\s*(.*)$/.exec(clean) ?? (/^\+\s*\p{L}/u.test(clean) || /^\+\s*\d/.test(clean) ? [clean, 'item+', clean.slice(1)] : null);
     if (!match) { if (/\p{L}/u.test(clean)) dropped.count++; continue; }
-    let key = squash(match[1]).toLowerCase(), who = '';
+    const lead = narrow(match[1]);
+    let key = squash(lead).toLowerCase(), who = '';
     const { head: value, ...said } = lineFields(squash(match[2]));
     if (!value || UNCHANGED.test(value) || placeholder(value)) continue;
     // "Kai.Item+: rope" is Kai's own line only when Kai is the player.
-    const dot = match[1].lastIndexOf('.');
-    if (dot > 0 && inventoryKey(squash(match[1].slice(dot + 1)).toLowerCase())) { who = squash(match[1].slice(0, dot)); key = squash(match[1].slice(dot + 1)).toLowerCase(); }
+    const dot = lead.lastIndexOf('.');
+    if (dot > 0 && inventoryKey(squash(lead.slice(dot + 1)).toLowerCase())) { who = squash(lead.slice(0, dot)); key = squash(lead.slice(dot + 1)).toLowerCase(); }
     const extra = { ...(said.why ? { why: clip(said.why, WORLD_LIMITS.why) } : {}), ...(who ? { who } : {}) };
     const item = (op, entry) => ops.push({ op, ...entry, ...(said.qty !== undefined && entry.qty === null ? { qty: said.qty } : {}), ...(said.note && !entry.note ? { note: clip(said.note, WORLD_LIMITS.note) } : {}), ...extra });
     const several = /^(?:new )?items\b/.test(key);
@@ -733,7 +752,7 @@ function inventoryOps(body, dropped) {
     else if (LOST.test(key)) for (const entry of itemEntries(value.replace(/\s[-−–](\d{1,6})(?=\s*(?:\(|$))/, ' x$1'), several, true)) {
       // Where it was kept does not say why it went; anything else in brackets does.
       const { note, ...rest } = entry;
-      item('item-', { ...rest, ...(note && !rest.why && !PLACED.test(`in ${note}`) ? { why: note } : {}) });
+      item('item-', { ...rest, ...(note ? { was: note } : {}), ...(note && !rest.why && !PLACED.test(`in ${note}`) ? { why: note } : {}) });
     } else if (KEPT_KEY.test(key)) {
       // "Items:" may list several, as the current inventory does; each is set, none removed.
       const entries = itemEntries(value, several);
@@ -750,11 +769,13 @@ function inventoryOps(body, dropped) {
       const entries = wealthParts(value);
       // "Gold: 12" and "Gold: 5 coins" name their currency in the key.
       if (!entries.length && named && amountOf(value) !== null) entries.push({ currency: named, amount: amountOf(value), change: /^[+-]/.test(value) });
+      // "12 crowns, 3 gold crowns": two names alike on one line are two currencies, never one written twice.
+      const apart = ({ currency }) => entries.some(other => !sameCurrency(other.currency, currency) && (kinCurrency(other.currency, currency) || kindOf(other.currency, currency) || kindOf(currency, other.currency)));
       for (const { nameFirst, change, ...entry } of entries) {
         // Under "Gold:", anything but gold or plain coins ("Gold: Mira 30") is not the player's money.
         if (named && !GENERIC_MONEY.test(entry.currency) && !sameCurrency(entry.currency, named)) { dropped.count++; continue; }
         // "Wealth: -2 silver" is two silver less, never a total of nothing.
-        const op = { op: change ? entry.amount < 0 ? 'wealth-' : sign === 'wealth' ? 'wealth+' : sign : sign, ...entry, amount: Math.abs(entry.amount), currency: named && GENERIC_MONEY.test(entry.currency) ? named : entry.currency, ...extra };
+        const op = { op: change ? entry.amount < 0 ? 'wealth-' : sign === 'wealth' ? 'wealth+' : sign : sign, ...entry, amount: Math.abs(entry.amount), currency: named && GENERIC_MONEY.test(entry.currency) ? named : entry.currency, ...(apart(entry) ? { apart: true } : {}), ...extra };
         if (nameFirst && /^\p{Lu}/u.test(entry.currency) && !KNOWN_MONEY.test(entry.currency)) op.maybePerson = true;
         ops.push(op);
       }
@@ -776,8 +797,8 @@ export function parseWorldReply(text) {
   const blocks = [];
   for (const block of found) {
     const dropped = { count: 0 }, part = WORLD_TAGS.has(block.name) ? 'world' : 'inventory';
-    const ops = (part === 'world' ? worldOps(block.body, dropped) : inventoryOps(block.body, dropped)).slice(0, WORLD_LIMITS.ops);
-    if (ops.length || dropped.count) blocks.push({ part, ops, dropped: dropped.count, raw: located.source.slice(block.start, block.end) });
+    const read = part === 'world' ? worldOps(block.body, dropped) : inventoryOps(block.body, dropped), ops = read.slice(0, WORLD_LIMITS.ops), over = read.length - ops.length;
+    if (ops.length || dropped.count) blocks.push({ part, ops, dropped: dropped.count, ...(over ? { over } : {}), raw: located.source.slice(block.start, block.end) });
   }
   if (!blocks.length) return null;
   return { blocks, ops: blocks.flatMap(block => block.ops), dropped: blocks.reduce((sum, block) => sum + block.dropped, 0), raw: blocks.map(block => block.raw).join('\n') };
@@ -793,7 +814,7 @@ export function worldReplyEntries(message, parsed, index) {
   return (parsed?.blocks || []).map(block => {
     const n = seen.get(block.raw) || 0;
     seen.set(block.raw, n + 1);
-    return { key: worldReplyKey(message, n ? `${block.raw}#${n}` : block.raw), index, part: block.part, ops: block.ops, dropped: block.dropped };
+    return { key: worldReplyKey(message, n ? `${block.raw}#${n}` : block.raw), index, part: block.part, ops: block.ops, dropped: block.dropped, ...(block.over ? { over: block.over } : {}) };
   });
 }
 
@@ -830,17 +851,52 @@ function findItem(items, name, loose = true) {
   }
   return null;
 }
+// A bracket may be part of a listed item's own name: "Rope (10 m) (at the belt)" is the listed
+// "Rope (10 m)", now at the belt, and "Letter (from Mira)" the listed letter, not one with a reason.
+function withBracket(items, op) {
+  for (const { name } of items) {
+    const [, bare, inside] = /^(.+?)\s*[(（]([^()（）]+)[)）]$/.exec(name) ?? [];
+    if (!inside || !sameItem(bare, op.name)) continue;
+    for (const [key, sign] of [['note', ', '], ['was', ', '], ['why', '; ']]) {
+      const said = squash(op[key]), rest = said.slice(inside.length);
+      if (said.toLowerCase().startsWith(inside.toLowerCase()) && (!rest || rest.startsWith(sign))) return { ...op, name, [key]: rest.slice(sign.length) };
+    }
+  }
+  return op;
+}
 // Story currencies are matched by name, singular or plural, so "silvers" and
 // "silver coins" both count as silver.
-const currencyBase = name => singular(fold(SYMBOLS[squash(name)] ?? name).replace(COIN_TAIL, ''));
+const currencyBase = remembered(name => singular(fold(SYMBOLS[squash(name)] ?? name).replace(COIN_TAIL, '')));
 export const sameCurrency = (a, b) => currencyBase(a) === currencyBase(b);
-function findCurrency(wealth, currencies, name) {
-  const said = fold(SYMBOLS[squash(name)] ?? name).replace(COIN_TAIL, '');
-  const same = item => currencyBase(item) === singular(said);
-  const known = wealth.find(item => same(item.currency));
-  if (known) return known.currency;
-  const story = currencies.find(item => same(item)) || currencies.find(item => words(said).map(singular).includes(singular(fold(item))));
-  return story || clip(name, 40);
+// Many languages bend a currency by its number: 12 srebrników, 3 srebrniki; 5 рублей, 3 рубля; 12 Kronen,
+// 1 Krone. Two names are one when they have as many words and each pair of words shares its stem, with
+// only endings of number and case behind it, so "srebro" is no "srebrnik" and "silver" no "silver mark".
+const ENDINGS = new Set(['', ...'a e i o u y á é í ý ů ą ę ě ë ă s es en as or ur us ae ii ów om ům am em im ym ím ami ách ach ech ych ých ich ymi ými imi ego ého ej iem owi ovi а я о е ё и ы у ю ь й і ї ой ей ою ею ом ем ём ам ям ах ях ами ями ов ев ёв ів їв ый ий ая яя ое ее ые ие ых их ым им ого его ому ему ыми ими'.split(' ')]);
+// marka, marek; srebro, sreber; копейка, копеек: a vowel that comes and goes before the last consonant.
+const fleeting = (ends, other) => { const held = /^[eoеёо](\p{L})$/u.exec(ends)?.[1]; return !!held && new RegExp(`^й?${held}[aeioyuęąаеиіоуыя]$`, 'u').test(other); };
+const SHORT_MONEY = { 'zł': 'złoty', 'kč': 'koruna', 'руб': 'рубль' };
+function kinWord(a, b) {
+  if (singular(a) === singular(b)) return true;
+  let stem = 0;
+  while (stem < a.length && a[stem] === b[stem]) stem++;
+  // The endings may begin with the same letters: korona, koronami.
+  for (let at = stem; at >= Math.max(3, stem - 2); at--) {
+    const ends = [a.slice(at), b.slice(at)], fits = end => ENDINGS.has(end) || (/^[nr]$/.test(end) && a[at - 1] === 'e');
+    if (ends.every(end => end.length <= at) && (ends.every(fits) || fleeting(ends[0], ends[1]) || fleeting(ends[1], ends[0]))) return true;
+  }
+  return false;
+}
+const moneyWords = name => { const said = currencyBase(name); return words(SHORT_MONEY[said.replace(/\.$/, '')] ?? said); };
+export function kinCurrency(a, b) {
+  const [x, y] = [moneyWords(a), moneyWords(b)];
+  return x.length > 0 && x.length === y.length && x.every((word, index) => kinWord(word, y[index]));
+}
+// "gold crowns" are the story's "crowns"; "silver marks" are not its "silver".
+const kindOf = (name, item) => { const said = moneyWords(name); return said.length > 1 && said.map(singular).at(-1) === singular(fold(item)); };
+// `apart`: the same line names another currency much like it, so only the same name will do.
+function findCurrency(wealth, currencies, name, apart = false) {
+  const held = wealth.map(item => item.currency), find = test => held.find(test) ?? currencies.find(test);
+  return find(item => sameCurrency(item, name)) ?? (apart ? undefined : find(item => kinCurrency(item, name)) ?? currencies.find(item => kindOf(name, item))) ?? clip(name, 40);
 }
 const threadFold = text => fold(text).replace(/[.!]+$/, '');
 const sameThread = (a, b) => { const x = threadFold(a), y = threadFold(b); return x === y || (y.length >= 8 && x.includes(y)) || (x.length >= 8 && y.includes(x)); };
@@ -860,7 +916,7 @@ const PRESENT_SPLIT = /\s*(?:·|•|,|、|，|;|；|&|\/|\b[Aa][Nn][Dd]\b)\s*|\s
 const WE = '(?:you|us|them|me)';
 const NOBODY = new RegExp(`^(?:none|nobody|no ?one|no-one|n\\/?a|alone|empty(?: room)?|[-–—]+|(?:just|only) ${WE}|(?:just|only)? ?the two of ${WE}|(?:no ?one|nobody|none|no-one)(?: else)?(?: (?:but|besides|except|other than|apart from) ${WE})?|${WE} alone)$`, 'i');
 // "Only Beatrice" and "her knight Julius" are Beatrice and Julius; "you" is nobody new.
-const nameOf = part => bareName(part.replace(/\([^)]*\)/g, ' ').replace(/^[\s.,;:!?…"“”'‘’*_-]+|[\s.,;:!?…"“”'‘’*_-]+$/g, '').replace(/^(?:only|just)\s+/i, '').replace(/^(?:[a-z][\p{L}'’-]*\s+)+(?=\p{Lu})/u, ''));
+const nameOf = part => bareName(part.replace(/[(（][^)）]*[)）]/g, ' ').replace(/^[\s.,;:!?…"“”'‘’*_-]+|[\s.,;:!?…"“”'‘’*_-]+$/g, '').replace(/^(?:only|just)\s+/i, '').replace(/^(?:[a-z][\p{L}'’-]*\s+)+(?=\p{Lu})/u, ''));
 const NOT_A_NAME = /^(?:you|me|us|them|yourself|myself)$/i;
 export function presentNames(value) {
   const whole = squash(value).replace(/[.!…]+$/, '');
@@ -967,6 +1023,19 @@ export const partTracked = (values, part) => part === 'inventory' && values && O
 export const keepsCast = values => partTracked(values, 'world') && !offSet(values?.['world.off']).has('cast');
 export const trackedReplies = (values, replies) => Array.isArray(replies) ? replies.filter(reply => partTracked(values, reply?.part === 'inventory' ? 'inventory' : 'world')) : [];
 
+// The updates the author's save already holds, by key.
+export function heldUpdates(absorbed, list) {
+  const skip = takenIn(absorbed, list);
+  // An older reply rewritten by hand after the author's save has a new key, but its news is older
+  // than what the save took in after it.
+  for (const part of ['world', 'inventory']) {
+    const own = list.filter(reply => (reply?.part === 'inventory') === (part === 'inventory')), last = Math.max(-1, ...own.filter(reply => skip.has(reply.key)).map(reply => reply.index));
+    for (const reply of own) if (reply.index < last) skip.add(reply.key);
+  }
+  return skip;
+}
+const copies = list => list.map(entry => ({ ...entry }));
+
 // Applies each reply's changes, oldest first, on top of the stored world.
 // Reply numbers are counted from 1, as the chat's message numbers are.
 // `tail` is the last reply the author took in ({ index, keys }). When that
@@ -982,9 +1051,13 @@ export const trackedReplies = (values, replies) => Array.isArray(replies) ? repl
 // own story lines first, then its block. A reading the author already saw at
 // their last save (`savedAt`, `savedCard`) does not undo the edit. `from` says that `stored` is
 // the world before the reply at that place (see startingWorld).
-export function projectWorld(stored, replies, { absorbed = [], playerNames = [], currencies = [], tail = null, latest = 0, off = [], card = [], savedAt = -1, savedCard = null, running = null, from = null } = {}) {
+//
+// `partWay` leaves out what is done once at the end, so that the world after a message can be gone
+// on from: `resume` takes such a world instead of `stored`, with only the replies after it (see
+// native-world-history.js).
+export function projectWorld(stored, replies, { absorbed = [], playerNames = [], currencies = [], tail = null, latest = 0, off = [], card = [], savedAt = -1, savedCard = null, running = null, from = null, resume = null, partWay = false } = {}) {
   const base = isRecord(stored) ? stored : storedWorld({});
-  const view = {
+  const view = resume ? { ...resume, scene: { ...resume.scene }, threads: [...resume.threads], player: { ...resume.player }, cast: copies(resume.cast), items: copies(resume.items), wealth: copies(resume.wealth), log: copies(resume.log), events: resume.events.slice(-20), fed: { ...resume.fed } } : {
     scene: { ...(base.scene || {}) }, threads: [...(base.threads || [])],
     player: { ...normalizePlayer(base.player || {}) },
     cast: normalizeCast(base.cast || []).map(person => ({ ...person })),
@@ -998,13 +1071,7 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
   const skipPart = offSet(off);
   for (const field of SCENE_FIELDS) view.scene[field.id] = typeof view.scene[field.id] === 'string' ? view.scene[field.id] : '';
   const list = Array.isArray(replies) ? replies : [];
-  const skip = takenIn(absorbed, list);
-  // An older reply rewritten by hand after the author's save has a new key, but its news is older
-  // than what the save took in after it.
-  for (const part of ['world', 'inventory']) {
-    const own = list.filter(reply => (reply?.part === 'inventory') === (part === 'inventory')), last = Math.max(-1, ...own.filter(reply => skip.has(reply.key)).map(reply => reply.index));
-    for (const reply of own) if (reply.index < last) skip.add(reply.key);
-  }
+  const skip = heldUpdates(absorbed, list);
   const storyCurrencies = Array.isArray(currencies) ? currencies.filter(item => typeof item === 'string' && item.trim()) : [];
   const names = (Array.isArray(playerNames) ? playerNames : []).filter(item => typeof item === 'string' && item.trim());
   const personaWords = new Set(names.flatMap(words));
@@ -1015,7 +1082,8 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
   // With an untaken reply before it, the reply at that place is a new one, written after a few were deleted.
   const replacedAt = from === null && Number.isSafeInteger(tail?.index) && tailKeys.length && !tailKeys.some(key => present.has(key)) && !list.some(reply => reply && reply.index < tail.index && !skip.has(reply.key)) ? tail.index : -1;
   const clockSet = from === null ? running : running && { ...running, savedAt: from };
-  const event = (kind, at, name = '') => { if (!view.events.some(item => item.kind === kind && item.at === at)) view.events.push({ kind, at, ...(name ? { name } : {}) }); };
+  const told = new Set(view.events.map(item => `${item.kind}|${item.at}`));
+  const event = (kind, at, name = '') => { const once = `${kind}|${at}`; if (!told.has(once)) { told.add(once); view.events.push({ kind, at, ...(name ? { name } : {}) }); } };
   const drop = part => { if (part === 'inventory') view.droppedInventory++; else view.droppedWorld++; };
   const room = at => {
     if (view.cast.length < WORLD_LIMITS.cast) return true;
@@ -1031,7 +1099,7 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
   const COINS = /^(?:(?:gold|silver|copper|bronze|platinum|electrum)(?:\s+(?:coins?|pieces?))?|[gscp]p|credits?|dollars?|yen|euros?)$/i;
   const asMoney = op => {
     if (op.op !== 'item+' && op.op !== 'item-') return op;
-    const own = [...storyCurrencies, ...view.wealth.map(item => item.currency)].some(name => sameCurrency(name, op.name));
+    const own = [...storyCurrencies, ...view.wealth.map(item => item.currency)].some(name => kinCurrency(name, op.name));
     const amount = op.qty ?? (/\b(?:coin|piece)$/i.test(op.name) ? 1 : null);
     return amount !== null && (own || COINS.test(op.name)) ? { op: op.op === 'item+' ? 'wealth+' : 'wealth-', currency: op.name.replace(COIN_TAIL, ''), amount, ...(op.why ? { why: op.why } : {}) } : op;
   };
@@ -1055,6 +1123,12 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
     if (parts.some(part => recorded(part) || isPlayer(part))) return parts.filter(part => recorded(part) || isPlayer(part) || proper.includes(part));
     return proper.length === parts.length && (parts.length > 2 || /[&\/]|\s(?!of\b|the\b)\p{Ll}+\s/u.test(name) || parts.every(part => !/\s/.test(part))) ? parts : [name];
   };
+  // Who steps away or leaves: "Jo (the cook)" may be all of a listed name, or Jo and a word about them.
+  const goer = op => {
+    const whole = words(`${op.name} (${op.note})`).join(' '), exact = op.note && view.cast.find(person => words(person.name).join(' ') === whole), short = op.name.replace(/\s*[(（][^()（）]*[)）]/g, '').trim();
+    if (exact) return { ...op, name: exact.name, note: '' };
+    return short && !recorded(op.name) ? { ...op, name: short } : op;
+  };
   const repeated = new Set();
   // The open threads as each reply was given them.
   let listed = [], listedAt = -1;
@@ -1074,6 +1148,7 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
     const dates = givenDates(reply.ops), newDay = dates.some(date => date !== view.scene.date);
     let world = false, inventory = false;
     if (Number.isSafeInteger(reply.dropped) && reply.dropped > 0) { if (part === 'inventory') view.droppedInventory += reply.dropped; else view.droppedWorld += reply.dropped; }
+    if (reply.over > 0) event(`${part}-long`, at, reply.over);
     // The same inventory block twice in one reply counts once.
     if (part === 'inventory') { const same = `${reply.index}|${JSON.stringify(reply.ops)}`; if (repeated.has(same)) continue; repeated.add(same); }
     if (reply.index !== listedAt) { listed = [...view.threads]; listedAt = reply.index; }
@@ -1081,7 +1156,7 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
     for (const raw of [...reply.ops.filter(op => op?.op === 'thread-'), ...reply.ops.filter(op => op?.op !== 'thread-')]) {
       if (!raw || typeof raw.op !== 'string') continue;
       if (raw.op !== 'set' && raw.who && !isPlayer(raw.who)) { drop('inventory'); continue; }
-      const op = asMoney(raw);
+      const op = raw.op === 'offscreen' || raw.op === 'forget' ? goer(raw) : /^item/.test(raw.op) ? asMoney(withBracket(view.items, raw)) : raw;
       if (replacement && part !== 'world' && RELATIVE.has(op.op)) { event('replaced', at); continue; }
       if (op.op === 'scene' && SCENE_FIELDS.some(field => field.id === op.field)) {
         if (skipPart.has(SCENE_PART[op.field])) continue;
@@ -1203,11 +1278,11 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
         // "Wealth: Mira 30" is someone else's money, not a currency: a person's name, or a word of one,
         // or a capitalised name before the amount that the player does not already carry or use.
         const said = fold(op.currency);
-        const familiar = view.wealth.some(item => sameCurrency(item.currency, op.currency)) || storyCurrencies.some(item => sameCurrency(item, op.currency));
+        const familiar = view.wealth.some(item => kinCurrency(item.currency, op.currency)) || storyCurrencies.some(item => kinCurrency(item, op.currency));
         const partOfName = !familiar && !KNOWN_MONEY.test(op.currency) && view.cast.some(person => words(person.name).includes(said));
         const someone = isPlayer(op.currency) || view.cast.some(person => fold(person.name) === said) || partOfName;
         if (someone || (op.maybePerson && !familiar)) { drop('inventory'); continue; }
-        const currency = findCurrency(view.wealth, storyCurrencies, op.currency);
+        const currency = findCurrency(view.wealth, storyCurrencies, op.currency, op.apart);
         let entry = view.wealth.find(item => item.currency === currency);
         if (!entry) {
           if (op.op === 'wealth-') continue;
@@ -1225,6 +1300,7 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
     if (world || inventory) view.lastUpdate = at;
   }
   blocksBefore(Infinity);
+  if (partWay) return view;
   // Off screen keeps only those coming back soon: the most recent few, and
   // none who have been away for OFFSCREEN_LAPSE messages or more. In a chat,
   // someone recorded away before away times were kept has lapsed too. While
@@ -1254,11 +1330,13 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
 
 // Every story currency, then any other currency the player carries.
 export function wealthRows(view, currencies = []) {
-  const rows = [], seen = new Set();
-  for (const name of Array.isArray(currencies) ? currencies : []) {
-    if (typeof name !== 'string' || !name.trim() || seen.has(fold(name))) continue;
+  const rows = [], seen = new Set(), listed = (Array.isArray(currencies) ? currencies : []).filter(name => typeof name === 'string');
+  // A currency listed as "srebrnik" is the "srebrniki" the player carries.
+  const close = name => view.wealth.find(item => kinCurrency(item.currency, name) && !listed.some(other => sameCurrency(other, item.currency)));
+  for (const name of listed) {
+    if (!name.trim() || seen.has(fold(name))) continue;
     seen.add(fold(name));
-    const entry = view.wealth.find(item => sameCurrency(item.currency, name));
+    const entry = view.wealth.find(item => sameCurrency(item.currency, name)) ?? close(name);
     if (entry) seen.add(fold(entry.currency));
     rows.push({ currency: entry?.currency || name, amount: entry?.amount ?? 0, story: true });
   }
@@ -1284,8 +1362,9 @@ function recentlyActive(view) {
 
 // What the story model receives each reply while tracking is on. `off` lists
 // the parts switched off; `card` the lines of the character's own status
-// block. `clockRunning` says whether the clock is already running.
-export function worldPrompt(view, { user = '', world = true, inventory = true, off = [], card = [], cardTitle = '', clockRunning = true, clockRuns = true, known = [] } = {}) {
+// block. `clockRunning` says whether the clock is already running. `body` and `quests`: those systems are
+// on, so injuries and quests are theirs to keep.
+export function worldPrompt(view, { user = '', world = true, inventory = true, off = [], card = [], cardTitle = '', clockRunning = true, clockRuns = true, known = [], body = false, quests = false } = {}) {
   if (!world && !inventory) return '';
   const name = squash(user) || '{{user}}';
   const skip = offSet(off);
@@ -1338,33 +1417,42 @@ export function worldPrompt(view, { user = '', world = true, inventory = true, o
   // With Location switched off, the first thing recorded ends the first fill.
   const empty = world && (on('location') ? !view.scene.location && !view.cast.length && !Object.values(view.player).some(value => typeof value === 'string' && value) : !lines.length);
   const tag = empty ? 'World_State' : 'World_Update';
-  const block = [];
+  // The pop-up shows the day, the month and the year: a date is asked for until it holds all three.
+  const date = dateParts(view.scene.date), fullDate = !!(date.day && date.month && date.year);
+  const block = [], goal = quests ? 'question or tension' : 'goal';
   if (world) {
     block.push(`<${tag}>`);
-    if (ask('date')) block.push('Date: the full date with day, month and year, only when a new day begins');
-    if (ask('season')) block.push('Season: the new season, only when it turns');
-    if (ask('clock')) block.push('Clock: the new time as HH:MM on a 24-hour clock');
-    if (ask('location')) block.push('Loc: the new place');
-    if (ask('weather')) block.push('Wx: the new weather');
-    if (ask('atmosphere')) block.push('Atmosphere: the scene’s new mood');
+    if (ask('date')) block.push(`Date: the full date with day, month and year${fullDate ? ', only when a new day begins' : ''}`);
+    if (ask('season')) block.push(empty && !view.scene.season ? 'Season: the season' : 'Season: the new season, only when it turns');
+    if (ask('clock')) block.push(`Clock: the ${empty && !view.scene.clock ? '' : 'new '}time as HH:MM on a 24-hour clock`);
+    if (ask('location')) block.push(empty ? 'Loc: where the scene is' : 'Loc: the new place');
+    if (ask('weather')) block.push(`Wx: the ${empty ? '' : 'new '}weather`);
+    if (ask('atmosphere')) block.push(`Atmosphere: the scene’s ${empty ? '' : 'new '}mood`);
     if (ask('pace')) block.push(`Scene phase: ${SCENE_PACES.slice(0, -1).join(', ')} or ${SCENE_PACES.at(-1)}`);
     if (ask('arc')) block.push(`Arc: ${ARC_PHASES.slice(0, -1).join(', ')} or ${ARC_PHASES.at(-1)}`);
     if (on('player')) {
+      if (empty && on('outfit')) block.push(`${name}.Outfit: what ${name} wears`);
       if (on('position')) block.push(`${name}.Position: where ${name} is now`);
+      if (empty && ask('condition')) block.push(`${name}.Condition: the state ${name} is in`);
       if (on('hands')) block.push(`${name}.Hands: what ${name} holds now`);
     }
     if (on('cast')) {
+      if (empty && on('outfit')) block.push('Name.Outfit: what they wear');
+      if (empty && on('position')) block.push('Name.Position: where they are');
       if (on('feelings')) block.push('Name.Mood: a word or two');
       if (on('agenda')) block.push('Name.Agenda: what they want right now');
       if (on('hands')) block.push('Name.Hands: what they hold');
       if (on('opinion')) block.push(`Name.Opinion: how they see ${name} now, in a few words`);
-      if (on('offscreen')) block.push('Offscreen: Name = where they went, back soon');
-      block.push('Left: Name');
+      // Nobody recorded yet can step away or leave, and no thread can be settled.
+      if (on('offscreen') && !empty) block.push('Offscreen: Name = where they went, back soon');
+      if (!empty) block.push('Left: Name');
     }
-    if (on('threads')) block.push('Thread+: a new open goal', 'Thread-: #number of a goal that is settled or no longer matters');
+    if (on('threads') && empty && !view.threads.length) block.push(`Thread+: an open ${goal}`);
+    else if (on('threads')) block.push(`Thread+: a new open ${goal}`, `Thread-: #number of a ${quests ? 'thread' : 'goal'} that is settled or no longer matters`);
     block.push(`</${tag}>`);
   }
-  if (inventory) block.push('<Inventory_Update>', 'Item+: item name xN (where it is kept) | Why: how they got it', 'Item-: item name xN | Why: where it went', 'Item: item name (the new place it is kept)', 'Wealth: the new total of a currency that changed, such as 12 silver | Why: what it was for', '</Inventory_Update>');
+  if (first) block.push('<Inventory_Update>', 'Item+: item name xN (where it is kept) | Why: how they got it', 'Wealth: how much of each currency, such as 12 silver', '</Inventory_Update>');
+  else if (inventory) block.push('<Inventory_Update>', 'Item+: item name xN (where it is kept) | Why: how they got it', 'Item-: item name xN | Why: where it went', 'Item: item name (the new place it is kept)', `Wealth: the new total of a currency that changed, such as 12 silver${view.wealth.some(item => item.amount > 0) ? ', with its name spelled exactly as listed' : ''} | Why: what it was for`, '</Inventory_Update>');
   const rules = [];
   if (world) {
     const fields = [];
@@ -1373,22 +1461,23 @@ export function worldPrompt(view, { user = '', world = true, inventory = true, o
     rules.push(...fields);
     if (ask('clock')) rules.push(clockRuns
       ? `The clock runs on its own in real time between replies. Write Clock only when this reply moves time on by more than a few minutes, such as travel, a long talk, a time skip or sleep.${clockRunning ? '' : ' The clock is not running yet, so write Clock in this reply.'}`
-      : 'The clock does not run on its own: write Clock whenever this reply moves time on, with the new time.');
+      : empty && !view.scene.clock ? '' : 'The clock does not run on its own: write Clock whenever this reply moves time on, with the new time.');
+    if (on('player') && ask('condition') && body) rules.push('Condition is a passing state, such as tired or soaked; injuries belong to Body State.');
     if (ask('date')) {
-      // The pop-up shows the day, the month and the year: a date without its year asks for it once.
-      const known = dateParts(view.scene.date);
-      rules.push('Date is the full date in the story’s own calendar: the day, the month and the year, such as 1 May, Year 417. Take the year from the lorebook or the story when they give one; otherwise choose one that fits the setting and keep counting from it. When a new day begins, also write Date.' +
-        (view.scene.date && !(known.day && known.month && known.year) ? ` The date recorded now, “${view.scene.date}”, is missing its ${[!known.day && 'day', !known.month && 'month', !known.year && 'year'].filter(Boolean).join(' and ')}: write Date in full in this reply.` : ''));
+      rules.push('Date is the full date in the story’s own calendar: the day, the month and the year, such as 1 May, Year 417. Take the year from the lorebook or the story when they give one; otherwise choose one that fits the setting and keep counting from it.' +
+        (!view.scene.date ? (empty ? '' : ' No date is recorded yet: write Date in full in this reply.') : ' When a new day begins, also write Date.' +
+          (fullDate ? '' : ` The date recorded now, “${view.scene.date}”, is missing its ${[!date.day && 'day', !date.month && 'month', !date.year && 'year'].filter(Boolean).join(' and ')}: write Date in full in this reply.`)));
     }
     if (ask('season')) rules.push(`Season is the time of year in the story’s own calendar. Write it ${view.scene.season ? 'only when the season turns' : 'once the story makes it clear'}; one day’s weather never changes it.`);
-    if (ask('pace') || ask('arc')) rules.push(`${ask('pace') ? 'Scene phase is where this scene stands' : ''}${ask('pace') && ask('arc') ? '; ' : ''}${ask('arc') ? `${ask('pace') ? 'Arc' : 'Arc is'} where the larger story stands` : ''}. Write ${ask('pace') && ask('arc') ? 'them' : 'it'} only when that shifts.`);
+    if (ask('pace') || ask('arc')) rules.push(`${ask('pace') ? 'Scene phase is where this scene stands' : ''}${ask('pace') && ask('arc') ? '; ' : ''}${ask('arc') ? `${ask('pace') ? 'Arc' : 'Arc is'} where the larger story stands` : ''}.${(ask('pace') && !view.scene.pace) || (ask('arc') && !view.scene.arc) ? '' : ` Write ${ask('pace') && ask('arc') ? 'them' : 'it'} only when that shifts.`}`);
+    if (on('threads') && quests) rules.push('A thread is an open question or tension; quests and tasks belong to the quest journal.');
     if (on('threads') && view.threads.length >= WORLD_LIMITS.threads) rules.push(`All ${WORLD_LIMITS.threads} open threads are taken: close the ones that are settled or no longer matter, or a new one has no place.`);
     if (on('hands') && (on('player') || on('cast'))) rules.push('Hands is only what is held in the hands right now: at most one thing per hand, or Empty. Never list pockets, bags, belts, packs or anything stowed or worn.');
     rules.push(`Never record what anyone else owns or carries beyond their hands: other characters’ belongings stay unknown until the story shows them to ${name}.`);
     if (on('cast') && on('opinion')) rules.push(`Opinion is how that character sees ${name} right now, in a few words, from what they have seen and heard.`);
     // known: people other trackers keep, such as somebody from Bonds who is elsewhere now.
     if (on('cast')) rules.push(namingRule([...view.cast.map(person => person.name), ...known], name));
-    if (on('cast')) rules.push(on('offscreen')
+    if (on('cast')) rules.push(empty ? 'A field line brings that person into the scene.' : on('offscreen')
       ? `A field line brings that person into the scene. Offscreen is only for someone who steps away for a short while and will be back soon, such as to fetch something or use the bathroom, and only for someone already recorded; keep at most ${OFFSCREEN_LIMIT}. Someone who leaves for a long time, or with no return in sight, such as on a long journey, is not off screen: write Left: Name, and they leave the World State until the story brings them back.`
       : 'A field line brings that person into the scene. When someone leaves the scene, write Left: Name, and they leave the World State until the story brings them back.');
   }
@@ -1407,5 +1496,5 @@ export function worldPrompt(view, { user = '', world = true, inventory = true, o
       ? `Updates: nothing is recorded yet, so this roleplay reply’s hidden block is the first fill, in <World_State>: record the scene, ${name} and everyone present with what the story has shown, one line per field, ${BLOCK_PLACEMENT}.${extra} Later replies report only changes, in <World_Update>. An OOC reply has no block:\n`
       : `Updates: write this hidden block in every roleplay reply, ${BLOCK_PLACEMENT}. Write one change per line with its complete new value, and leave out every line that did not change.${extra} When nothing in the World_Update changed, its entire body is exactly No changes. An OOC reply has no block:\n`;
   return parts.join('\n') + '\n' + when +
-    '<!--\n' + block.join('\n') + '\n-->\n' + rules.filter(Boolean).join(' ') + ' Most replies need only a few lines.';
+    '<!--\n' + block.join('\n') + '\n-->\n' + rules.filter(Boolean).join(' ') + (empty ? '' : ' Most replies need only a few lines.');
 }

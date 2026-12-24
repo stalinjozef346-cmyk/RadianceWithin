@@ -160,7 +160,7 @@ test('Each story reply receives Bonds while the block is in the stack with field
   assert.deepEqual([key, position, depth, scan], ['radiance-within:bonds', 1, 0, false]);
   assert.match(text, /how each other character feels about Kai/);
   assert.match(text, /<Current_Bonds>\nNo one yet\.\n<\/Current_Bonds>/);
-  await f.emit('GENERATION_ENDED');
+  await f.emit('CHAT_COMPLETION_SETTINGS_READY', { type: 'normal' });
   assert.equal(f.slot.at(-1)[1], '');
   f.ctx.chat.push({ is_user: true, mes: 'I hand her the lantern.' }, { is_user: false, send_date: 'r1', swipe_id: 0, mes: block('Mira.Trust: +2 (you returned her lantern)') });
   assert.deepEqual(bonds.read().replies.map(reply => reply.index), [1]);

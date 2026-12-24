@@ -1,0 +1,212 @@
+// The Character State bar at the very end of each story reply: what the people in that reply
+// thought (Character thoughts), and under it how they felt about you once it ended (Bonds). One
+// bar with both at once, drawn like the World State window (ui/live-panels.js). The newest is
+// open and older ones are closed, and a closed one is drawn when it is opened.
+//
+// It is only a display: it stands beside the message's text and never in it, so nothing that
+// SillyTavern copies, edits, exports, translates, reads out or sends has it.
+
+import { bondsHere, thinkerMoods } from './host-world-card.js';
+import { PLACE_KEY } from './host-buttons.js';
+import { renderCharacterState } from './ui/live-panels.js';
+import { isStoryReply } from './ui/reply-blocks.js';
+import { icon } from './ui/ui.js';
+
+export const BAR_CLASS = 'radiance-cstate';
+// How long the first bars wait for their styles.
+const STYLES_WAIT = 3000;
+// This near to its end, the chat counts as being at the bottom: SillyTavern's line of swipes comes
+// back under a finished reply without the chat following it.
+const NEAR_BOTTOM = 40;
+
+// A reply of the story: not yours, not a note, and not a picture an image extension posted.
+const isReply = message => isStoryReply(message) && typeof message.mes === 'string' && !message.extra?.type
+  && !(message.extra?.inline_image === false && message.extra.media?.length > 0);
+
+// readState(): the open chat's workspace as saved, with whose it is; null without a chat.
+// scene, bonds, world: what the replies say (native-scene.js, native-bonds.js, native-world.js).
+export function attachCharacterState({ document, hostWindow, local, getContext, readState, openWorkspace = () => {}, scene, bonds, world }) {
+  const root = document.getElementById('chat');
+  if (!root) return { refresh() {}, dispose() {} };
+  const saved = () => { try { const value = JSON.parse(local?.getItem(PLACE_KEY)); return value && typeof value === 'object' ? value : {}; } catch { return {}; } };
+  // Kept where the World State window keeps its size.
+  const remember = patch => { try { local?.setItem(PLACE_KEY, JSON.stringify({ ...saved(), ...patch })); } catch { /* Kept for this visit only. */ } };
+  let ready = false, frame = 0, disposed = false, source = null, newest = null, newestAt = -1, count = 0;
+  // By message: whether the player opened or closed its bar, and whether it stood in the chat finished.
+  const byHand = new WeakMap(), finished = new WeakSet(), marks = new WeakMap(), nothing = new WeakMap();
+  // By bar: its message, its place in the chat, and what it was drawn from.
+  const drawn = new WeakMap();
+
+  // ------------------------------------------------------- what replies say --
+  // A number for each message that stays the same while it and everything before it do.
+  function markAll(chat) {
+    let before = 0;
+    return chat.map(message => {
+      if (!message || typeof message !== 'object') return before;
+      const known = marks.get(message), hidden = !!message.is_system;
+      if (known?.before === before && known.text === message.mes && known.swipe === message.swipe_id && known.hidden === hidden) return before = known.mark;
+      marks.set(message, { before, text: message.mes, swipe: message.swipe_id, hidden, mark: ++count });
+      return before = count;
+    });
+  }
+  // The replies' thoughts and bonds, read once for each change of the chat or the workspace.
+  function read(context, chat) {
+    const state = readState(), at = markAll(chat), last = at.at(-1) ?? 0;
+    if (source && source.state === state && source.last === last && source.user === context?.name1 && source.size === chat.length) return source;
+    const bar = state === null ? null : scene.bar(), history = bar?.bonds ? bonds.history() : null;
+    const same = source?.state === state && source.user === context?.name1;
+    return source = { state, last, user: context?.name1, size: chat.length, at, version: same ? source.version : ++count,
+      on: !!(bar?.thoughts || history), thoughts: bar?.thoughts ?? (() => []), history, met: history ? world.met() : Infinity };
+  }
+  // What a bar shows; '' when there is nothing.
+  function contents(message, index) {
+    const thoughts = source.thoughts(message), people = source.history?.at(index) ?? [], facts = world.at(index);
+    const split = source.history ? bondsHere({ view: { people } }, facts) : null;
+    return renderCharacterState({ thoughts, moods: thinkerMoods(thoughts.map(item => item.name), facts), bondsAll: saved().bondsAll === true,
+      bonds: split && (people.length || split.starting.length) ? { ...split, people, fields: source.history.fields, at: index + 1 } : null });
+  }
+
+  // ------------------------------------------------------------ the replies --
+  // While a reply is being written, or goes on, it has no bar, so its text stands at the end of the chat.
+  function writing(context, chat, index) {
+    const message = chat[index], now = context?.streamingProcessor;
+    // A new swipe that is not written yet.
+    if (Array.isArray(message.swipes) && message.swipes.length && message.swipe_id >= message.swipes.length) return true;
+    if (!now || now.isFinished || now.isStopped || now.abortController?.signal?.aborted || now.type === 'impersonate' || now.type === 'quiet') return false;
+    if (Number.isSafeInteger(now.messageId) && now.messageId >= 0) return now.messageId === index;
+    return index === chat.length - 1 && (!finished.has(message) || now.type === 'swipe');
+  }
+  const isOpen = message => byHand.get(message) ?? (message === newest && saved().stateOpen !== false);
+  const barOf = row => { const block = row.querySelector('.mes_block'); return block ? [...block.children].find(node => node.classList.contains(BAR_CLASS)) ?? null : null; };
+
+  // stay: the bar the player just used, which keeps its place on the screen.
+  function sync(stay = null) {
+    if (disposed || !ready) return;
+    const context = getContext(), chat = Array.isArray(context?.chat) ? context.chat : [], rows = [...root.children].filter(node => node.classList.contains('mes'));
+    const { on, at, version } = read(context, chat), last = chat.findLastIndex(isReply), changes = [];
+    let opened = null;
+    // A reply taken away to be written again does not open the one before it meanwhile.
+    if (!(last < newestAt && document.body.dataset?.generating === 'true' && !chat.includes(newest))) { newest = chat[last] ?? null; newestAt = last; }
+    for (const row of rows) {
+      const index = Number(row.getAttribute('mesid')), message = chat[index], bar = barOf(row), reply = on && isReply(message), now = reply && writing(context, chat, index);
+      if (reply && !now) finished.add(message);
+      const key = `${at[index]}|${version}`;
+      if (!reply || now || nothing.get(message) === key || !(index >= source.met || source.thoughts(message).length || source.history?.at(index).length)) { if (bar) changes.push(() => bar.remove()); continue; }
+      const open = isOpen(message), known = bar && drawn.get(bar), full = `${key}|${open}|${open && saved().bondsAll === true}`;
+      if (known?.key === full && known.message === message) { known.index = index; continue; }
+      const html = open ? contents(message, index) : '';
+      // Known for certain only once it is read: nobody was there after all.
+      if (open && !html && !byHand.has(message)) { nothing.set(message, key); if (bar) changes.push(() => bar.remove()); continue; }
+      changes.push(() => {
+        const node = bar ?? build();
+        drawn.set(node, { key: full, message, index, html: bar ? known?.html : undefined });
+        draw(node, open, html);
+        if (!bar) row.querySelector('.mes_block')?.append(node);
+        if (!bar && open && message === newest) opened = node;
+      });
+    }
+    if (changes.length) keepView(context, stay, () => { for (const change of changes) change(); return opened; });
+  }
+
+  // ---------------------------------------------------------------- the bar --
+  function build() {
+    const bar = document.createElement('div');
+    bar.className = `${BAR_CLASS} rw-ext`;
+    bar.innerHTML = `<button type="button" class="radiance-cstate-head" aria-expanded="false"><span>Character State</span>${icon('down')}</button><div class="radiance-cstate-body" hidden></div>`;
+    bar.addEventListener('click', event => {
+      if (event.target.closest?.('.radiance-cstate-head')) { toggle(bar); return; }
+      const who = event.target.closest?.('[data-rp-bonds]')?.dataset.rpBonds;
+      if (who) { remember({ bondsAll: who === 'all' }); sync(bar); return; }
+      const page = event.target.closest?.('[data-nav]');
+      if (page) openWorkspace(page.dataset.nav, page);
+    });
+    // A button presses itself on these; SillyTavern has shortcuts of its own on them.
+    bar.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation(); });
+    return bar;
+  }
+  function draw(bar, open, html) {
+    const known = drawn.get(bar), body = bar.querySelector('.radiance-cstate-body');
+    bar.classList.toggle('is-open', open);
+    bar.querySelector('.radiance-cstate-head').setAttribute('aria-expanded', String(open));
+    body.hidden = !open;
+    const next = open ? html || '<div class="rp-panel-empty">Nobody else is in this scene.</div>' : '';
+    if (known.html === next) return;
+    known.html = next;
+    // The button in use keeps the focus when the bar is drawn again.
+    const held = body.contains(document.activeElement) ? document.activeElement.dataset : null;
+    body.innerHTML = next;
+    if (held) (held.rpBonds ? body.querySelector(`[data-rp-bonds="${held.rpBonds === 'all' ? 'all' : 'here'}"]`) : body.querySelector('[data-nav]'))?.focus({ preventScroll: true });
+  }
+  function toggle(bar) {
+    const { message } = drawn.get(bar) ?? {};
+    if (!message) return;
+    const open = !bar.classList.contains('is-open');
+    byHand.set(message, open);
+    // The next replies come the way the newest was left.
+    if (message === newest) remember({ stateOpen: open });
+    sync(bar);
+    if (open) reveal(bar);
+  }
+
+  // ---------------------------------------------------------------- scrolling --
+  // Bars come and go without moving what is being read: at the bottom the chat stays there, as
+  // SillyTavern keeps it, and anywhere else the text in view stays where it was. The open bar of
+  // the newest reply takes the lower half of the view at most, so the reply's last lines stay in it.
+  function keepView(context, stay, change) {
+    const follow = context?.powerUserSettings?.auto_scroll_chat_to_bottom !== false && !context?.powerUserSettings?.waifuMode;
+    if (!root.getBoundingClientRect || !root.clientHeight) { change(); return; }
+    const bottom = follow && !stay && root.scrollHeight - root.scrollTop - root.clientHeight <= NEAR_BOTTOM;
+    const top = root.getBoundingClientRect().top, first = stay ?? [...root.querySelectorAll('.mes_text')].find(node => node.getBoundingClientRect().bottom > top + root.clientHeight / 4), was = first?.getBoundingClientRect().top;
+    const opened = change();
+    if (bottom) {
+      const half = opened ? root.scrollTop + opened.getBoundingClientRect().top - top - root.clientHeight / 2 : Infinity;
+      root.scrollTop = Math.max(root.scrollTop, Math.min(root.scrollHeight, half));
+      return;
+    }
+    const moved = first?.isConnected ? first.getBoundingClientRect().top - was : 0;
+    if (moved) root.scrollTop += moved;
+  }
+  // A bar opened at the lower edge comes into view, its line first.
+  function reveal(bar) {
+    if (!bar.getBoundingClientRect) return;
+    const box = bar.getBoundingClientRect(), view = root.getBoundingClientRect(), below = Math.min(box.bottom - view.bottom + 8, box.top - view.top - 8);
+    if (below > 0) root.scrollTop += below;
+  }
+
+  // ------------------------------------------------------------ in step with --
+  // All changes of one frame are drawn at once, before the frame is shown.
+  const later = hostWindow.requestAnimationFrame ? run => hostWindow.requestAnimationFrame(run) : run => setTimeout(run, 0);
+  function refresh() {
+    if (frame || disposed || !ready) return;
+    frame = 1;
+    later(() => { frame = 0; sync(); });
+  }
+  // SillyTavern also draws, moves and hides messages without an event of its own.
+  const observers = !hostWindow.MutationObserver ? [] : [{ childList: true }, { attributes: true, subtree: true, attributeFilter: ['mesid', 'is_system'] }].map(what => {
+    const observer = new hostWindow.MutationObserver(refresh);
+    observer.observe(root, what);
+    return observer;
+  });
+  let sheet = null;
+  try {
+    sheet = document.createElement('link');
+    sheet.rel = 'stylesheet';
+    sheet.href = new URL('./host-character-state.css', import.meta.url).href;
+    sheet.dataset.radianceWithin = 'character-state';
+    (document.head ?? document.body).append(sheet);
+  } catch { /* The bar keeps the plain look. */ }
+  const styled = link => link.sheet !== null || new Promise(done => { for (const type of ['load', 'error']) link.addEventListener(type, done, { once: true }); });
+  const links = [...(document.querySelectorAll?.('link[data-radiance-within]') ?? [])];
+  void Promise.race([Promise.all(links.map(styled)), new Promise(done => setTimeout(done, STYLES_WAIT))]).then(() => { ready = true; refresh(); });
+
+  return {
+    // The chat, the workspace or the persona changed.
+    refresh,
+    dispose() {
+      disposed = true;
+      for (const observer of observers) observer.disconnect();
+      for (const row of root.children) barOf(row)?.remove();
+      sheet?.remove();
+    },
+  };
+}

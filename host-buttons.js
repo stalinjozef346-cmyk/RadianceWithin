@@ -21,17 +21,20 @@ import { handleQuestAction } from './ui/quest-state.js';
 import { handleBuildingPanel, showCurrentRoom } from './ui/building-layout.js';
 import { systemOn } from './ui/systems.js';
 import { tickLiveClocks } from './ui/live-panels.js';
+import { dockSettings } from './ui/world-dock.js';
+import { heldReads, watchDock } from './host-dock.js';
 
 // Megumin draws an empty card it keeps hidden when a reply has no blocks.
 const HUD_CARD = '.meg-blocks:not(.meg-blocks-empty)';
 const MEGUMIN_LAUNCHER = 'prompt-slot-fixed-btn';
 const INLINE_KEY = 'radiance-within:hud-inline';
-const PLACE_KEY = 'radiance-within:hud-window';
+export const PLACE_KEY = 'radiance-within:hud-window';
 const WITHDRAWN_AFTER = 400;
 export const HUD_BUTTON_ID = 'radiance-within-hud-button';
 export const QUICK_BUTTON_ID = 'radiance-within-quick-button';
 export const HUD_WINDOW_ID = 'radiance-hud-window';
 export const QUICK_MENU_ID = 'radiance-quick-menu';
+export const DOCK_TAB_ID = 'radiance-dock-tab';
 export const POPUP_CLASS = 'radiance-hud-popup';
 export const LAUNCHER_HIDDEN_CLASS = 'radiance-hide-megumin-launcher';
 // The workspace stylesheets the pop-up's panels use, in the order the workspace loads them.
@@ -39,6 +42,7 @@ export const PANEL_SHEETS = Object.freeze([
   ['world-state', './ui/world-state.css'], ['bonds', './ui/bonds.css'], ['quest-state', './ui/quest-state.css'],
   ['body-map', './ui/body-diagram.css'], ['body-state', './ui/body-state.css'], ['building-diagram', './ui/building-diagram.css'], ['building-layout', './ui/building-layout.css'],
   ['live-panels', './ui/live-panels.css'], ['world-live', './ui/world-live.css'],
+  ['host-dock', './host-dock.css'],
 ]);
 // The window opens this size until you resize it; the size you leave it at is kept.
 const DEFAULT_SIZE = Object.freeze({width: 1120, height: 820});
@@ -47,8 +51,8 @@ const clockless = html => String(html).replace(/(<strong data-rp-clock[^>]*>)[^<
 
 // The workspace systems reached from Quick access, in the workspace's order.
 // World State and the blocks of your block stack (Inventory, Quests
-// & Tasks, Body State, Bonds, Character thoughts) are tabs of the World State
-// pop-up; the Notebook, which no tab shows, is here.
+// & Tasks, Body State) are tabs of the World State pop-up; the Notebook, which
+// no tab shows, is here. Bonds are in the bar under each reply, with their Edit button.
 export const QUICK_PAGES = Object.freeze([
   {id: 'abilities', title: 'Abilities', icon: 'fa-wand-sparkles'},
   {id: 'family', title: 'Family Tree', icon: 'fa-sitemap'},
@@ -75,10 +79,14 @@ export const RELEASE_MESSAGES = Object.freeze({
 });
 
 export function attachHostButtons({document, hostWindow, local, readValues = () => ({}), openWorkspace = () => {},
-  releaseActive = () => true, useRelease = async () => ({state: 'unavailable'}), readWorld = () => null, readScene = () => null, readBody = () => null, readQuests = () => null, readBonds = () => null, readLayout = () => null, readAbilities = () => null, presetName = () => undefined}) {
+  releaseActive = () => true, useRelease = async () => ({state: 'unavailable'}), readWorld = () => null, readScene = () => null, readBody = () => null, readQuests = () => null, readLayout = () => null, readAbilities = () => null, presetName = () => undefined,
+  readDock = () => null, chatKey = () => null}) {
   const form = document.getElementById('leftSendForm');
   if (!form) return {chatChanged() {}, workspaceOpening() {}, dispose() {}};
   const body = document.body;
+  // While a reply is being written the window beside the chat reads what that reply was told.
+  const held = heldReads({readWorld, readScene, readBody, readQuests, readLayout, readAbilities}, () => body.dataset?.generating === 'true');
+  ({readWorld, readScene, readBody, readQuests, readLayout, readAbilities} = held.reads);
   const read = key => { try { return local?.getItem(key) ?? null; } catch { return null; } };
   const write = (key, value) => { try { local?.setItem(key, value); } catch { /* Kept for this visit only. */ } };
   const cleanups = [];
@@ -129,7 +137,7 @@ export function attachHostButtons({document, hostWindow, local, readValues = () 
   body.classList.toggle(POPUP_CLASS, !inline());
 
   // ----------------------------------------------------- World State window --
-  const hud = {open: false, el: null, content: null, where: null, prev: null, next: null, shown: null, following: true, observer: null, timer: 0, native: false, tick: 0, clockTick: 0, drawn: '', tab: 'world', bodyValues: null, resizer: null, sizeTimer: 0, applied: null, openCards: new Set(), folds: null};
+  const hud = {open: false, docked: false, el: null, content: null, where: null, prev: null, next: null, shown: null, following: true, observer: null, timer: 0, native: false, tick: 0, clockTick: 0, drawn: '', tab: 'world', bodyValues: null, resizer: null, sizeTimer: 0, applied: null, openCards: new Set(), folds: null};
   // Where the window was left, its size, and whether it was made large.
   const saved = () => { try { const value = JSON.parse(read(PLACE_KEY)); return value && typeof value === 'object' ? value : {}; } catch { return {}; } };
   const remember = patch => write(PLACE_KEY, JSON.stringify({...saved(), ...patch}));
@@ -170,7 +178,7 @@ export function attachHostButtons({document, hostWindow, local, readValues = () 
     el.querySelector('.radiance-hud-close').addEventListener('click', () => closeHud());
     el.querySelector('.radiance-hud-page').addEventListener('click', () => { closeHud({focus: false}); openWorkspace(TAB_PAGES[hud.tab] ?? 'blocks', hudButton); });
     const sizeButton = el.querySelector('.radiance-hud-size');
-    sizeButton.addEventListener('click', () => { const big = !el.classList.contains('is-big'); if (big) keepSize(); setBig(el, big); remember({big}); if (!big) keepOnScreen(); });
+    sizeButton.addEventListener('click', () => { if (hud.docked) { openHud(); return; } const big = !el.classList.contains('is-big'); if (big) keepSize(); setBig(el, big); remember({big}); if (!big) keepOnScreen(); });
     // The size you resize it to is kept for next time.
     if (hostWindow.ResizeObserver) {
       hud.resizer = new hostWindow.ResizeObserver(() => { hostWindow.clearTimeout(hud.sizeTimer); hud.sizeTimer = hostWindow.setTimeout(() => { keepSize(); markCut(hud.content); }, 300); });
@@ -227,7 +235,9 @@ export function attachHostButtons({document, hostWindow, local, readValues = () 
       if (!tab || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
       const tabs = [...hud.content.querySelectorAll('[data-rw-tab]')], at = tabs.indexOf(tab);
       const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (at + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+      // SillyTavern would swipe the last reply on an arrow key.
       event.preventDefault();
+      event.stopPropagation();
       showTab(tabs[next].dataset.rwTab);
     });
     // A fold opened or closed is remembered (toggle does not bubble).
@@ -243,9 +253,6 @@ export function attachHostButtons({document, hostWindow, local, readValues = () 
       if (tab) { showTab(tab); return; }
       const more = event.target.closest?.('[data-rp-more]');
       if (more) { openCard(more); return; }
-      // Bonds: the people in this scene, or everyone; kept for next time.
-      const who = event.target.closest?.('[data-rp-bonds]')?.dataset.rpBonds;
-      if (who) { remember({bondsAll: who === 'all'}); hud.drawn = ''; drawNative(); if (who === 'all' || who === 'here') [...hud.content.querySelectorAll('[data-rp-bonds]')].find(item => item.dataset.rpBonds === who && item.closest('.segmented'))?.focus({preventScroll: true}); return; }
       if (bodyClick(event.target) || questClick(event.target) || layoutClick(event.target)) return;
       // A panel's own button names the workspace page it opens.
       const nav = event.target.closest?.('[data-nav]');
@@ -261,14 +268,17 @@ export function attachHostButtons({document, hostWindow, local, readValues = () 
       else if (act === 'use-release') void turnOn().then(() => { hud.drawn = ''; later(); });
     });
     el.addEventListener('keydown', event => {
-      if (event.key === 'Escape') { event.stopPropagation(); closeHud(); }
+      if (event.key === 'Escape' && !hud.docked) { event.stopPropagation(); closeHud(); }
       // A button presses itself on Enter; SillyTavern would press a menu_button a second time.
       else if (event.key === 'Enter') event.stopPropagation();
     });
     dragBy(el, el.querySelector('.radiance-hud-head'));
+    keepTyping(el);
     return el;
   }
   function showTab(id) {
+    // The place kept for the window beside the chat belongs to the tab it was left on.
+    if (id !== hud.tab) dockScroll = 0;
     hud.tab = id;
     hud.drawn = '';
     drawNative();
@@ -298,7 +308,7 @@ export function attachHostButtons({document, hostWindow, local, readValues = () 
   }
   function keepSize() {
     const el = hud.el;
-    if (!el?.isConnected || el.classList.contains('is-big')) return;
+    if (!el?.isConnected || hud.docked || el.classList.contains('is-big')) return;
     const width = Math.round(parseFloat(el.style.width)), height = Math.round(parseFloat(el.style.height));
     if (!Number.isFinite(width) || !Number.isFinite(height)) return;
     if (hud.applied && width === hud.applied.width && height === hud.applied.height) return;
@@ -311,7 +321,7 @@ export function attachHostButtons({document, hostWindow, local, readValues = () 
     if (Number.isFinite(keep.left) && Number.isFinite(keep.top)) place(el, keep.left, keep.top);
     let start = null;
     handle.addEventListener('pointerdown', event => {
-      if (event.button !== 0 || event.target.closest('button, input, label') || el.classList.contains('is-big')) return;
+      if (event.button !== 0 || event.target.closest('button, input, label') || hud.docked || el.classList.contains('is-big')) return;
       const box = el.getBoundingClientRect();
       start = {x: event.clientX, y: event.clientY, left: box.left, top: box.top, id: event.pointerId};
       handle.setPointerCapture?.(event.pointerId);
@@ -394,11 +404,11 @@ export function attachHostButtons({document, hostWindow, local, readValues = () 
   }
   // Keeps the window in step with the chat: a redrawn card, a new reply
   // (followed while the newest is shown), a deleted reply or another chat.
+  const panelShown = () => hud.content.querySelector('[data-rw-panel]')?.dataset.rwPanel;
   // Without Megumin's panels the window shows Radiance Within's own World State.
   function drawNative() {
-    let data = null, bonds = null, scene = null, values = null, abilities = null, active = true, name;
+    let data = null, scene = null, values = null, abilities = null, active = true, name;
     try { data = readWorld(); } catch { data = null; }
-    try { bonds = readBonds(); } catch { bonds = null; }
     try { scene = readScene(); } catch { scene = null; }
     try { abilities = readAbilities(); } catch { abilities = null; }
     try { values = readValues(); } catch { values = null; }
@@ -406,15 +416,17 @@ export function attachHostButtons({document, hostWindow, local, readValues = () 
     for (const projection of [readBody, readQuests]) try { const projected = projection(); if (projected && values) values = {...values, ...projected}; } catch { /* The stored values stand. */ }
     try { active = releaseActive() !== false; } catch { active = true; }
     try { name = presetName(); } catch { name = undefined; }
-    const html = renderWorldCard(data ? {...data, active, presetName: name} : null, {bonds, tab: hud.tab, scene, values, megumin: meguminPresent(), folds: folds(), bondsAll: saved().bondsAll === true, layout: hud.tab === 'layout' && systemOn(values, 'layout') ? readLayout() : null, abilities});
+    const html = renderWorldCard(data ? {...data, active, presetName: name} : null, {tab: hud.tab, scene, values, megumin: meguminPresent(), folds: folds(), layout: hud.tab === 'layout' && systemOn(values, 'layout') ? readLayout() : null, abilities});
     hud.bodyValues = values;
     // The running clock's minutes move on their own (tickLiveClocks), so they alone are no reason to redraw.
     const same = clockless(html);
     if (same === hud.drawn) return;
-    const scroll = hud.content.scrollTop;
+    const scroll = hud.content.scrollTop, before = panelShown();
     const focus = focusKey(hud.content);
     hud.content.innerHTML = html;
-    hud.content.scrollTop = scroll;
+    // A tab drawn again stays where it was read; another tab starts at its top.
+    const shown = panelShown();
+    hud.content.scrollTop = shown === before ? scroll : 0;
     if (hud.tab === 'layout') showCurrentRoom(hud.content);
     hud.drawn = same;
     tickLiveClocks(hud.content);
@@ -422,7 +434,6 @@ export function attachHostButtons({document, hostWindow, local, readValues = () 
     for (const part of hud.content.querySelectorAll('[data-rp-keep]')) if (hud.openCards.has(part.dataset.rpKeep)) part.open = true;
     markCut(hud.content);
     // A tab no longer in the block stack: the panel shown is the one Edit opens.
-    const shown = hud.content.querySelector('[data-rw-panel]')?.dataset.rwPanel;
     if (shown) hud.tab = shown;
     // Focus stays on the same control after a redraw, or on the window, so Escape still closes it.
     if (focus) (findFocus(hud.content, focus) ?? hud.el)?.focus({preventScroll: true});
@@ -481,7 +492,7 @@ export function attachHostButtons({document, hostWindow, local, readValues = () 
     return [...root.querySelectorAll(`[${attr}]`)].find(node => node.getAttribute(attr) === key.value) ?? null;
   }
   function sync() {
-    if (!hud.open) return;
+    if (!hud.open && !hud.docked) return;
     if (hud.native) { drawNative(); return; }
     const shown = hud.shown;
     if (shown && !shown.mes.isConnected) { shown.card.remove(); shown.marker.remove(); hud.shown = null; }
@@ -517,7 +528,7 @@ export function attachHostButtons({document, hostWindow, local, readValues = () 
   // While a reply streams, the chat changes many times a second; the end of the
   // generation redraws the window once (index.js refreshes it then).
   const later = () => {
-    if (hud.timer || hostWindow.document?.body?.dataset?.generating === 'true') return;
+    if (hud.timer || (!hud.docked && hostWindow.document?.body?.dataset?.generating === 'true')) return;
     hud.timer = hostWindow.setTimeout(() => { hud.timer = 0; sync(); }, 40);
   };
   function step(by) {
@@ -531,12 +542,14 @@ export function attachHostButtons({document, hostWindow, local, readValues = () 
   }
   function openHud() {
     closeMenu();
+    if (hud.docked) undock();
+    showEdge(null);
     if (!hud.el) hud.el = buildWindow();
     // Radiance Within's own card, always: with Megumin Suite also switched on, the card says so.
     hud.native = true;
     hud.el.toggleAttribute('data-native', hud.native);
     hud.drawn = '';
-    if (hud.native) { hud.content.replaceChildren(); hud.where.textContent = 'Live'; }
+    if (hud.native) { hud.content.replaceChildren(); sayLive(); }
     body.append(hud.el);
     keepOnScreen();
     hud.open = true;
@@ -576,14 +589,121 @@ export function attachHostButtons({document, hostWindow, local, readValues = () 
     if (hud.tick) { hostWindow.clearInterval(hud.tick); hud.tick = 0; }
     if (hud.clockTick) { hostWindow.clearInterval(hud.clockTick); hud.clockTick = 0; }
     hud.drawn = '';
-    hud.openCards.clear();
-    resetBodySelection();
+    // It goes back to its place beside the chat, with what you had open in it.
+    if (!dock.on) { hud.openCards.clear(); resetBodySelection(); }
     giveBack();
     hud.content?.replaceChildren();
     hud.el?.remove();
     hudButton.setAttribute('aria-expanded', 'false');
     hudButton.classList.remove('is-open');
     if (focus) hudButton.focus({preventScroll: true});
+    placeDock();
+  }
+
+  // ---------------------------------------------- the window beside the chat --
+  // "Open in the Background" on the World State page: while the window is not open as the large
+  // one it stands beside the chat, locked in its place, from the moment SillyTavern has loaded.
+  let dock = dockSettings(null), watch = null, edge = null, dockScroll = 0, chatShown = null, marks = null;
+  // Puts it where there is room now: beside the chat, or a small tab at the edge that opens the large window.
+  function placeDock() {
+    if (!dock.on || hud.open) { if (hud.docked) undock(); showEdge(null); return; }
+    const spot = watch.spot(dock.side);
+    showEdge(spot.room === 'tab' ? spot : null);
+    if (spot.room !== 'panel') { if (hud.docked) undock(); return; }
+    const back = !hud.docked;
+    if (back) standBeside();
+    for (const key of ['left', 'top', 'width', 'height']) { const value = `${spot[key]}px`; if (hud.el.style[key] !== value) hud.el.style[key] = value; }
+    hud.el.style.setProperty('--dock-size', String(dock.size / 100));
+    hud.el.dataset.side = dock.side;
+    if (back) hud.content.scrollTop = dockScroll;
+    markCut(hud.content);
+  }
+  function standBeside() {
+    if (!hud.el) hud.el = buildWindow();
+    const el = hud.el, enlarge = el.querySelector('.radiance-hud-size');
+    setBig(el, false);
+    hud.docked = true;
+    hud.native = true;
+    el.style.cssText = '';
+    el.classList.add('is-docked');
+    el.toggleAttribute('data-native', true);
+    el.setAttribute('role', 'complementary');
+    enlarge.title = 'Open the large window';
+    enlarge.setAttribute('aria-label', enlarge.title);
+    enlarge.removeAttribute('aria-pressed');
+    hud.drawn = '';
+    sayLive();
+    body.append(el);
+    drawNative();
+  }
+  // Out of its place: taken off the page, ready to open as the large window it was before.
+  function undock() {
+    const el = hud.el, keep = saved();
+    dockScroll = hud.content.scrollTop;
+    hud.docked = false;
+    if (hud.timer) { hostWindow.clearTimeout(hud.timer); hud.timer = 0; }
+    hud.drawn = '';
+    hud.content.replaceChildren();
+    el.remove();
+    el.classList.remove('is-docked');
+    delete el.dataset.side;
+    el.setAttribute('role', 'dialog');
+    el.style.cssText = '';
+    applySize(el);
+    if (Number.isFinite(keep.left) && Number.isFinite(keep.top)) place(el, keep.left, keep.top);
+  }
+  function showEdge(spot) {
+    if (!spot) { edge?.remove(); edge = null; return; }
+    if (!edge) {
+      edge = document.createElement('button');
+      edge.type = 'button';
+      edge.id = DOCK_TAB_ID;
+      edge.title = 'Open World State';
+      edge.innerHTML = '<i class="fa-solid fa-earth-europe" aria-hidden="true"></i><span>World State</span>';
+      edge.addEventListener('click', () => openHud());
+      body.append(edge);
+    }
+    edge.dataset.side = dock.side;
+  }
+  // A click in the window beside the chat leaves you typing where you were.
+  function keepTyping(el) {
+    let typing = null;
+    el.addEventListener('mousedown', event => {
+      typing = hud.docked && document.activeElement?.id === 'send_textarea' ? document.activeElement : null;
+      if (typing && event.target.closest?.('button, summary, a, [role="button"]')) event.preventDefault();
+    }, true);
+    el.addEventListener('click', () => { if (typing && hud.docked) typing.focus({preventScroll: true}); typing = null; });
+  }
+  // "Live", or that a reply is being written: until it is finished, the window shows what it was told.
+  function sayLive() {
+    if (!hud.el) return;
+    const writing = held.active, text = writing ? 'Reply in progress' : 'Live';
+    hud.el.classList.toggle('is-writing', writing);
+    if (hud.where.textContent !== text) hud.where.textContent = text;
+  }
+  // SillyTavern marks its page while a reply is being written, and that mark goes whatever way it ends.
+  function replyMark() {
+    if (!held.active) held.drop();
+    if (!hud.docked && !hud.open) return;
+    sayLive();
+    if (held.active) sync(); else later();
+  }
+  // The choices as they are now: applied at once, also behind the open workspace.
+  function setDock() {
+    let given = null;
+    try { given = readDock(); } catch { given = null; }
+    dock = dockSettings(given);
+    if (dock.on && !watch) {
+      watch = watchDock({document, hostWindow, changed: () => { if (dock.on && !hud.open) placeDock(); }});
+      if (hostWindow.MutationObserver) { marks = new hostWindow.MutationObserver(replyMark); marks.observe(body, {attributes: true, attributeFilter: ['data-generating']}); }
+    } else if (!dock.on && watch) {
+      watch.stop(); watch = null;
+      marks?.disconnect(); marks = null;
+      held.drop();
+      hud.openCards.clear();
+      sayLive();
+    }
+    placeDock();
   }
 
   // --------------------------------------------------------- Quick access --
@@ -667,18 +787,45 @@ export function attachHostButtons({document, hostWindow, local, readValues = () 
     if (focus) quickButton.focus({preventScroll: true});
   }
   listen(document, 'pointerdown', event => { if (menu && !menu.contains(event.target) && !quickButton.contains(event.target)) closeMenu({focus: false}); }, true);
-  listen(hostWindow, 'resize', () => { closeMenu({focus: false}); keepOnScreen(); });
+  listen(hostWindow, 'resize', () => { closeMenu({focus: false}); if (hud.open) keepOnScreen(); });
+  setDock();
 
   return {
     // Something the World State card shows changed outside the chat (the preset, a saved workspace).
-    refresh() { if (hud.open) { hud.drawn = ''; later(); } },
+    refresh() { if (hud.open) { hud.drawn = ''; later(); } else if (hud.docked) later(); },
+    // A reply is about to be written (story), or something else is asked of the AI.
+    replyStarting(story) {
+      if (!dock.on) return;
+      if (story) held.hold(); else if (!held.active) held.drop();
+      if (held.active) replyMark();
+    },
+    // The choices of "Open in the Background" changed.
+    dockChanged() { setDock(); },
+    // What it finds beside the chat: 'panel', 'tab', 'none', or 'covered' by SillyTavern's side panel.
+    dockRoom() {
+      if (!dock.on) return 'panel';
+      const room = watch.spot(dock.side).room;
+      return room === 'panel' && document.querySelector(`#${dock.side}-nav-panel.openDrawer`) ? 'covered' : room;
+    },
     // Another chat: the window and the menu close; the card stays with its reply.
-    chatChanged() { closeMenu({focus: false}); closeHud({focus: false}); },
+    chatChanged() {
+      closeMenu({focus: false});
+      closeHud({focus: false});
+      if (!dock.on) return;
+      // Beside the chat it stays, and shows the chat that is open now.
+      const key = chatKey();
+      if (key !== chatShown) { chatShown = key; held.drop(); hud.openCards.clear(); resetBodySelection(); dockScroll = 0; if (hud.docked) hud.content.scrollTop = 0; }
+      if (hud.docked) later();
+    },
     // The workspace is opening: give the card back so the chat is whole.
     workspaceOpening() { closeMenu({focus: false}); closeHud({focus: false}); },
     dispose() {
+      dock = dockSettings(null);
+      watch?.stop();
+      marks?.disconnect();
       closeMenu({focus: false});
       closeHud({focus: false});
+      placeDock();
       for (const undo of cleanups.splice(0)) undo();
       hudButton.remove();
       quickButton.remove();

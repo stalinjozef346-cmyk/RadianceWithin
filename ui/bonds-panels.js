@@ -52,15 +52,19 @@ export function bondsView(state, replies = bondsReplies(state)) {
   return projectBonds(storedBonds(state.values), replies, { fields: get(state, 'blockFields.bonds', []), absorbed: get(state, 'bonds.absorbed', []), playerNames: user ? [user] : [],
     tail: { index: get(state, 'bonds.tailIndex', -1), keys: get(state, 'bonds.tailKeys', []) } });
 }
+// Whether the World State says who is in the scene; with that part off it only holds who was there last.
+const castOn = state => worldOn(state) && keepsCast(state.values);
 // Who is in the scene now, from the World State; nobody while that is off.
-export function presentNames(state) {
-  if (!worldOn(state)) return [];
-  try { return worldView(state).cast.filter(person => person.present).map(person => person.name); } catch { return []; }
+function castOf(state) {
+  if (!castOn(state)) return [];
+  try { return worldView(state).cast; } catch { return []; }
+}
+export function presentNames(state, cast = castOf(state)) {
+  return cast.filter(person => person.present).map(person => person.name);
 }
 // People the story has met who have no bond yet, at the starting values.
-export function metPeople(state, view) {
-  if (!worldOn(state)) return [];
-  try { return startingPeople(view.people, worldView(state).cast); } catch { return []; }
+export function metPeople(state, view, cast = castOf(state)) {
+  try { return startingPeople(view.people, cast); } catch { return []; }
 }
 // The author's own change takes everything the story has done so far into
 // the stored values. Those replies then count once, even after a swipe.
@@ -142,9 +146,9 @@ function paceCard(state, fields) {
     <p class="w-hint">A turning point the story marks major, such as a rescue or a betrayal, may move ${MAJOR_STEPS.rise} times the step for a rise and ${MAJOR_STEPS.drop} times for a drop, past the ten-reply budget, once in about twenty replies for each feeling.</p>`);
 }
 function renderBondsPage(state) {
-  const view = bondsView(state), fields = view.fields, here = presentNames(state);
+  const view = bondsView(state), fields = view.fields, cast = castOf(state), here = presentNames(state, cast);
   const isHere = person => here.some(name => sameName(name, person.name));
-  const people = [...view.people, ...(view.fields.length ? metPeople(state, view) : [])].sort((a, b) => Number(isHere(b)) - Number(isHere(a)) || (b.updatedAt || b.addedAt || 0) - (a.updatedAt || a.addedAt || 0));
+  const people = [...view.people, ...(view.fields.length ? metPeople(state, view, cast) : [])].sort((a, b) => Number(isHere(b)) - Number(isHere(a)) || (b.updatedAt || b.addedAt || 0) - (a.updatedAt || a.addedAt || 0));
   return `<div class="s-world-overview"><div class="s-world-top"><span class="eyebrow">BONDS</span>${badge(state.host ? 'Chat workspace' : 'Local preview')}</div>
     <h3>How the people in your story feel about you</h3>
     <div class="s-world-meta"><span>${icon('users')}${people.length} ${people.length === 1 ? 'person' : 'people'}</span><span>${icon('heart')}${fields.length ? esc(fields.map(field => field.label).join(' · ')) : 'No fields yet'}</span></div>
@@ -182,7 +186,7 @@ export function handleBondsAction(action, el, api) {
   const a = action.slice(6), name = el.dataset.name, fields = bondsFieldsOf(api.state);
   if (a === 'prompt') {
     const view = bondsView(api.state), preview = !api.state.host;
-    const text = bondsPrompt(view, { user: userName(api.state), present: presentNames(api.state), naming: !worldOn(api.state) || !keepsCast(api.state.values) });
+    const text = bondsPrompt(view, { user: userName(api.state), present: presentNames(api.state), naming: !castOn(api.state) });
     api.modal({ title: 'What the AI receives', size: 'wide', body: `${preview ? note('In a chat, each story reply receives this text. {{user}} becomes your persona’s name.') : ''}${text ? `<pre class="s-notebook-prompt">${esc(text)}</pre>` : note('Bonds has no fields yet, so replies receive nothing.')}`, footer: btn('Close', 'close-modal', '', 'btn secondary') });
   } else if (a === 'pace') {
     const label = el.dataset.field, pace = el.dataset.pace;

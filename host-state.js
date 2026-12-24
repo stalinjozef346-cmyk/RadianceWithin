@@ -34,7 +34,7 @@ function validateState(value) {
 }
 
 // One atomic value per scope; an open panel refuses to overwrite an intervening edit.
-export function openWorkspace({key, storage, rawStorage = storage, isCurrent, hasChat = true, sharing, setSharing, parseForFrame = JSON.parse, readPresetName, readPresetMode, readReleaseStatus,
+export function openWorkspace({key, storage, rawStorage = storage, isCurrent, hasChat = true, sharing, setSharing, dock, setDock, parseForFrame = JSON.parse, readPresetName, readPresetMode, readReleaseStatus,
   readStoryUpdates, requestStoryUpdate,
   lookupFamilyCards,
   currentSpeaker, inspectDialogue, didSave, queuePublicContext, publicContextStatus, readNotebook, readWorldState, readWorldChanges, readBonds, readAbilities, readReputation, readRivals, readFamily, readRelations, readSeeds, readBody, readQuests, readColors, readBlocks, readWriting, useRelease, presetEdited, readActiveLore, dev, freshState, closeWorkspace}) {
@@ -43,6 +43,11 @@ export function openWorkspace({key, storage, rawStorage = storage, isCurrent, ha
   let damaged = false;
   function assertCurrent() {
     if (!key || !isCurrent()) throw new Error('This workspace has closed or its chat has changed.');
+  }
+  // What this window shows was changed elsewhere since: nothing of it is saved over the newer one.
+  function assertLatest() {
+    if (storage.getItem(key) === previous) return;
+    throw new Error(hasChat ? 'A newer workspace exists. Export this draft and reopen.' : 'These settings were changed in another tab. Close Radiance Within and open it again to see them.');
   }
   const copy = value => parseForFrame(JSON.stringify(value ?? null));
   // Dev mode input crosses from the workspace frame: keep only the expected text fields.
@@ -65,10 +70,14 @@ export function openWorkspace({key, storage, rawStorage = storage, isCurrent, ha
     setSharing(on) {
       assertCurrent();
       if (!read || damaged) return false;
+      assertLatest();
       const done = setSharing?.(on === true) === true;
       if (done) previous = storage.getItem(key);
       return done;
     },
+    // "Open in the Background": the choices, and what the window finds beside the chat.
+    get dock() { assertCurrent(); return copy(dock?.() ?? null); },
+    setDock(patch) { assertCurrent(); return setDock?.(JSON.parse(JSON.stringify(patch ?? null))) === true; },
     get presetName() {
       assertCurrent();
       return readPresetName?.();
@@ -248,7 +257,7 @@ export function openWorkspace({key, storage, rawStorage = storage, isCurrent, ha
       const persisted = Object.fromEntries(stateFields.filter(key => Object.hasOwn(state, key)).map(key => [key, state[key]]));
       const serialized = JSON.stringify(persisted);
       if (serialized.length > MAX_CODE_UNITS) throw new Error('Workspace too large for this browser. Export a copy.');
-      if (storage.getItem(key) !== previous) throw new Error('A newer workspace exists. Export this draft and reopen.');
+      assertLatest();
       storage.setItem(key, serialized);
       previous = serialized;
       try { didSave?.(); } catch { /* Presentation can refresh on the next render. The save succeeded. */ }

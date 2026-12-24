@@ -224,21 +224,21 @@ test('A branch keeps its parent\'s settings when only a carried Family Tree fail
 
 test('Carried settings stay with their SillyTavern account; an old shared copy goes to the first that reads it', async () => {
   const storage = memoryStorage();
-  storage.setItem('radiance-within:preferences', JSON.stringify({ 'world.currencies': ['old-shells'] }));
+  storage.setItem('radiance-within:preferences', JSON.stringify({ 'notebook.maxTruths': 2 }));
   let h = await mount({ storage, account: 'anna', characters: [{ avatar: 'Alice.png', name: 'Alice', chat: 'A0' }] });
-  let w = await h.open(); assert.deepEqual(w.bridge.load().values['world.currencies'], ['old-shells']); h.close(); await tick();
+  let w = await h.open(); assert.equal(w.bridge.load().values['notebook.maxTruths'], 2); h.close(); await tick();
   assert.equal(storage.getItem('radiance-within:preferences'), null);
-  await save(h, 'Anna', { 'world.currencies': ['anna-crowns'], 'writing.window': '20', 'writing.ignore': ['phrase:private phrase'] });
+  await save(h, 'Anna', { 'notebook.maxTruths': 4, 'writing.window': '20', 'writing.ignore': ['phrase:private phrase'] });
   h.host.dispose();
   h = await mount({ storage, account: 'ben', characters: [{ avatar: 'Alice.png', name: 'Alice', chat: 'B1' }] });
   w = await h.open(); const ben = w.bridge.load(); h.close(); await tick();
-  assert.deepEqual(ben.values['world.currencies'], []);
+  assert.equal(ben.values['notebook.maxTruths'], 3);
   assert.equal(ben.values['writing.window'], '10');
-  await save(h, 'Ben', { 'world.currencies': ['ben-gold'] });
+  await save(h, 'Ben', { 'notebook.maxTruths': 5 });
   h.host.dispose();
   h = await mount({ storage, account: 'anna', characters: [{ avatar: 'Alice.png', name: 'Alice', chat: 'A2' }] });
   w = await h.open(); const anna = w.bridge.load(); h.close(); await tick();
-  assert.deepEqual(anna.values['world.currencies'], ['anna-crowns']);
+  assert.equal(anna.values['notebook.maxTruths'], 4);
   assert.equal(anna.values['writing.window'], '20');
   // A phrasing ignored in one story is no preference: a new chat is read afresh.
   assert.deepEqual(anna.values['writing.ignore'], []);

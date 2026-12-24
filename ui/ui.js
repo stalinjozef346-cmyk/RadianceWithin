@@ -1,4 +1,6 @@
 export const esc = (value = '') => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// A name or value of the story inside a sentence: text that runs right to left stays within its own place.
+export const bdi = value => `<bdi>${esc(value)}</bdi>`;
 const paths = {
  tree:'<path d="M12 8v5m-7 4v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3M12 13v4"/><rect x="9" y="2" width="6" height="6" rx="2"/><rect x="2" y="17" width="6" height="5" rx="1.5"/><rect x="9" y="17" width="6" height="5" rx="1.5"/><rect x="16" y="17" width="6" height="5" rx="1.5"/>',
  activity:'<path d="M3 12h4l3-8 4 16 3-8h4"/>',

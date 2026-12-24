@@ -60,14 +60,14 @@ test('choices in older replies are no longer read, and leave the history the nex
   assert.equal(history[0].mes, 'A.');
 });
 
-test('the pop-up shows a tab for each shown block in order, never Choices, and hides switched-off World State parts', () => {
+test('the pop-up shows a tab for each shown block in order, never Choices, Bonds or Character thoughts, and hides switched-off World State parts', () => {
   const v = values();
   v['blockStack.order'] = ['cyoa', ...v['blockStack.order'], 'chatter'];
   const data = { active: true, tracking: true, parts: { world: true, inventory: true }, off: ['weather', 'arc'], currencies: ['gold'], user: 'Subaru',
     view: { scene: { location: 'Market', weather: 'Rain', arc: 'Setup', pace: 'Building' }, player: {}, cast: [], threads: [], items: [], wealth: [{ currency: 'gold', amount: 3 }] } };
   const scene = { blocks: shownBlocks(v), panels: { choices: ['Ask the guard', 'Leave'] }, sheetFields: [] };
   const world = renderWorldCard(data, { tab: 'world', scene });
-  assert.deepEqual([...world.matchAll(/data-rw-tab="([^"]+)"/g)].map(match => match[1]), ['world', 'inventory', 'quests', 'body', 'bonds', 'chatter', 'layout']);
+  assert.deepEqual([...world.matchAll(/data-rw-tab="([^"]+)"/g)].map(match => match[1]), ['world', 'layout', 'inventory', 'quests', 'body']);
   assert.match(world, /Market/);
   assert.doesNotMatch(world, /Rain/);
   assert.doesNotMatch(world, /Arc phase/);
@@ -96,12 +96,12 @@ test('a new chat starts from the settings saved last, never from tracked story d
   const prefs = preferencesOf(JSON.stringify(saved));
   assert.ok(prefs && !prefs.includes('Phone'));
   const fresh = withPreferences(freshChatState(), prefs);
-  assert.deepEqual(fresh.values['world.currencies'], ['Holy coins', 'gold']);
+  assert.deepEqual(fresh.values['world.currencies'], [], 'each world has its own money');
   assert.deepEqual(fresh.values['blockStack.order'], ['world', 'chatter']);
   assert.equal(fresh.values['blockStack.overrides.chatter.visibility'], 'hidden');
   assert.deepEqual(fresh.values['inventory.items'], []);
   // A damaged copy changes nothing.
-  assert.deepEqual(withPreferences(freshChatState(), '{"world.currencies":"gold"}').values['world.currencies'], []);
+  assert.deepEqual(withPreferences(freshChatState(), '{"blockStack.order":"gold"}').values['blockStack.order'], freshChatState().values['blockStack.order']);
   assert.equal(PREFERENCES_KEY, 'radiance-within:preferences');
 });
 

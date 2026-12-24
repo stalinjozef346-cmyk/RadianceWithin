@@ -12,8 +12,8 @@
 // over the stored list the way Abilities, World State and Bonds do (see
 // docs/seeds.md). Nothing here touches the DOM, so the same code runs in the
 // workspace and in the host.
-import { BLOCK_PLACEMENT, locateHiddenBlocks, replyKey, takenIn } from './reply-blocks.js';
-import { dayName, daysBetween, pointOf, seedDue } from './story-due.js';
+import { BLOCK_PLACEMENT, locateHiddenBlocks, plainWidth, replyKey, takenIn } from './reply-blocks.js';
+import { dayName, dueStands, pointOf, seedDue, spanText } from './story-due.js';
 import { formatClock } from './world-clock.js';
 
 export const SEEDS_KEY = /^s[0-9a-f]{16}$/;
@@ -132,10 +132,10 @@ const VERB = new RegExp(`^\\s*(?:(?:[-*•>#]+|\\d{1,2}[.)])\\s*)*(${VERB_ALT})(
 const ID_FIRST = new RegExp(`^\\s*(?:(?:[-*•>#]+|\\d{1,2}[.)])\\s*)*(${ID_TEXT})\\s*[.:|–—-]?\\s*(${VERB_ALT})\\s*[:|–—]\\s*(.*)$`, 'i');
 const LABEL_LINE = /^\s*(?:[-*•>]+\s*)*([A-Za-z{][A-Za-z{}' ]{0,28}?)\s*:\s*(.+)$/;
 const KINDS = [
-  ['threat', /^(?:threat|danger|attack|ambush|assassination|assassins?|plot|scheme|raid|hunt|revenge|vendetta|betrayal|coup|curse|siege|invasion|conspiracy|trap|kidnapping|theft)s?$/i],
-  ['promise', /^(?:promise|oath|vow|appointment|meeting|date|visit|invitation|pledge|debt|deal)s?$/i],
-  ['canon', /^(?:canon|canon event|canonical event|canon incident|story event|timeline event)s?$/i],
-  ['event', /^(?:event|happening|incident|plan|deadline|seed|other)s?$/i],
+  ['threat', /^(?:threat|danger|attack|ambush|assassination|assassins?|plot|scheme|raid|hunt|revenge|vendetta|betrayal|coup|curse|siege|invasion|conspiracy|trap|kidnapping|theft|威胁|威脅|脅威|위협)s?$/i],
+  ['promise', /^(?:promise|oath|vow|appointment|meeting|date|visit|invitation|pledge|debt|deal|承诺|承諾|约定|約定|約束|약속)s?$/i],
+  ['canon', /^(?:canon|canon event|canonical event|canon incident|story event|timeline event|原作|正史|원작)s?$/i],
+  ['event', /^(?:event|happening|incident|plan|deadline|seed|other|事件|出来事|イベント|사건)s?$/i],
 ];
 const kindOf = value => KINDS.find(([, pattern]) => pattern.test(squash(value)))?.[0] || '';
 const LABELS = [
@@ -147,6 +147,8 @@ const LABELS = [
 ];
 const labelOf = raw => LABELS.find(([, pattern]) => pattern.test(squash(raw)))?.[0] || '';
 const PLACEHOLDER = /^(?:what will happen|what happens|the event|an event|event|description|seed|what could stop or change it|what can change it|how it played out|how .{1,20} learned of it|why it will no longer happen|\[[^\]]*\]|…|\.\.\.|n\/a|none)$/i;
+// "Raid" alone says nothing, but "山贼来袭" and "습격" say what will happen in a few characters.
+const tooShort = what => what.length < (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(what) ? 2 : 6);
 const realText = value => value && !PLACEHOLDER.test(value) && /\p{L}/u.test(value);
 const EMPTY_LINE = /^["'“”‘’(]*(?:none|nothing|no (?:new )?(?:changes?|updates?|seeds?)|nothing (?:new|changed)|unchanged|n\/a|-+|\.+)(?: (?:yet|(?:this|in this) (?:turn|reply|scene)))?[.)]*["'“”‘’]*\.?$/i;
 // "Planted: none needed" plants nothing, and neither does a word on a seed that stays as it is.
@@ -167,7 +169,7 @@ const yes = value => /^(?:yes|y|true|known|aware)\b/i.test(squash(value)) && !/\
 function seedOps(body, dropped) {
   const ops = [];
   // Several reports on one line ("Aware: S1; Attended: S2") are read one by one.
-  const lines = body.replace(/\r\n?/g, '\n').split('\n').flatMap(raw => unmark(raw.replace(/<[^<>]*>/g, '').replace(/：/g, ':').replace(/｜/g, '|')).split(new RegExp(`;\\s*(?=(?:${VERB_ALT})\\s*:)`, 'i')));
+  const lines = body.replace(/\r\n?/g, '\n').split('\n').flatMap(raw => unmark(plainWidth(raw.replace(/<[^<>]*>/g, ''))).split(new RegExp(`;\\s*(?=(?:${VERB_ALT})\\s*:)`, 'i')));
   // A seed written with one part on each line is one line again.
   const rows = [];
   let planting = false, carried = '';
@@ -215,7 +217,7 @@ function seedOps(body, dropped) {
         else if (!when) when = part;
       }
       if (NOTHING_PLANTED.test(what)) continue;
-      if (!realText(what) || what.length < 6) { dropped.count++; continue; }
+      if (!realText(what) || tooShort(what)) { dropped.count++; continue; }
       ops.push({
         op, kind: kind || 'event', what: clip(what, SEED_LIMITS.what),
         when: realText(when) && !/\bN\b/.test(when) ? clip(when, SEED_LIMITS.when) : '',
@@ -350,14 +352,7 @@ export function seedCounts(view) {
 
 // ----------------------------------------------------------------- prompt --
 const plantLine = id => `Planted: ${id} | threat | what will happen | When: within 3 days | Changes it: what could stop or change it | Known: no`;
-const span = minutes => minutes < 90 ? `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}` : `about ${Math.round(minutes / 60)} hours`;
 const STALE_AFTER = 40;
-// Days until a seed is due, below zero once that day is over, or null when nothing says so.
-function daysLeft(due, now) {
-  const gap = due && now ? daysBetween(now, due.from) : null, left = gap === null ? null : gap + due.days;
-  // A night goes on past midnight.
-  return left === -1 && due.late && now.minutes !== null && now.minutes < 300 ? 0 : left;
-}
 function timing(seed, now, latest) {
   const notes = [];
   let counted = false;
@@ -365,14 +360,12 @@ function timing(seed, now, latest) {
   const due = seedDue(seed);
   if (due) {
     const day = dayName(due.from, due.days), clock = due.minutes === null ? '' : formatClock(due.minutes), at = clock && `, ${clock}`;
-    const left = daysLeft(due, now);
+    const { left, minutes, night, passed } = dueStands(due, now);
     counted = left !== null;
-    const over = left === 0 && due.late && now.minutes !== null && now.minutes < 300 && daysBetween(now, due.from) + due.days < 0;
-    const minutes = left === 0 && !over && due.minutes !== null && now.minutes !== null ? due.minutes - now.minutes : null;
     if (left === null) { if (day) notes.push(`due by ${day}${at}`); }
-    else if (left < 0 || (minutes !== null && minutes < 0)) notes.push(`its time has passed: due by ${day || 'then'}${at}, and it is ${dayName(now, 0)}${left === 0 ? `, ${formatClock(now.minutes)}` : ''} now${seed.kind === 'promise' ? '' : `, so it happens now or has already happened off screen${left < 0 ? ': settle it in this reply' : ''}`}`);
-    else if (over) notes.push('due now, in this night');
-    else if (left === 0) notes.push(`due today, ${day}${clock && `${due.exact ? ' at' : ' by'} ${clock}`}${minutes === null ? '' : `, in ${span(minutes)}`}`);
+    else if (passed) notes.push(`its time has passed: due by ${day || 'then'}${at}, and it is ${dayName(now, 0)}${left === 0 ? `, ${formatClock(now.minutes)}` : ''} now${seed.kind === 'promise' ? '' : `, so it happens now or has already happened off screen${left < 0 ? ': settle it in this reply' : ''}`}`);
+    else if (night) notes.push('due now, in this night');
+    else if (left === 0) notes.push(`due today, ${day}${clock && `${due.exact ? ' at' : ' by'} ${clock}`}${minutes === null ? '' : `, in ${spanText(minutes)}`}`);
     else notes.push(`${day ? `due by ${day}${at},` : 'due in'} ${left} ${left === 1 ? 'day' : 'days'}${day ? ' from now' : ''}`);
   }
   if (Number.isSafeInteger(latest) && Number.isSafeInteger(seed.plantedAt) && latest >= seed.plantedAt) {
@@ -430,7 +423,7 @@ export function seedsPrompt(view, { user = '', now = '', latest = null, planting
   if (open.length) {
     out.push('In play:');
     // The ones due soonest come first and in full; the rest in one line each while there is room.
-    const near = seed => { const days = daysLeft(seedDue(seed), today); return days === null ? Infinity : days; };
+    const near = seed => dueStands(seedDue(seed), today).left ?? Infinity;
     const rows = open.map(seed => ({ near: near(seed), full: seedBlock(seed, who, today, latest, true), short: seedBlock(seed, who, today, latest, false) })).sort((a, b) => a.near === b.near ? 0 : a.near - b.near);
     let room = SEED_LIMITS.prompt - out.join('\n').length, left = 0, shortened = 0;
     // Always room for the first four in full.

@@ -1,9 +1,11 @@
-import { card, esc, field, icon } from './ui.js';
+import { card, esc, bdi, field, icon } from './ui.js';
 import { currencyHint } from './world-currency.js';
 import { QUEST_STATUSES, QUEST_KINDS, GIVER_KINDS, REWARD_MODES, QUEST_LIMITS, cleanQuestText, normalizeQuests, getQuests, setQuests, questProgress, questView, withQuestProgress } from './quest-model.js';
 import { bondsView } from './bonds-panels.js';
 import { bondsTracked, signed } from './bonds-model.js';
-import { OWN_GOAL, questBond, questsHost, questsProjection, questsPrompt } from './quest-tracking.js';
+import { OWN_GOAL, dueShown, questBond, questsHost, questsProjection, questsPrompt } from './quest-tracking.js';
+import { systemOn } from './systems.js';
+import { worldView } from './world-panels.js';
 import { foldQuestApprovals, questReplyMarks, withApprovedReports, withdrawReport } from '../story-runtime-approvals.js';
 
 // Quest journal page and the World State pop-up's quest tab. In a chat, the story
@@ -33,6 +35,12 @@ const rewardLabel = record => record.reward.mode === 'unspecified' ? 'Not specif
 // Everyone's bonds in this chat, or null while Bonds is not tracked here.
 function bondPeople(state) {
   try { return state.nativeMode && bondsTracked(state.values) ? bondsView(state).people : null; } catch { return null; }
+}
+// The story time now, for what is left of a deadline. The window brings it with the journal.
+function storyNow(state) {
+  if (!state.nativeMode) return '';
+  if (!state.host) return typeof state.values?.questNow === 'string' ? state.values.questNow : '';
+  try { return systemOn(state.values, 'world') ? worldView(state).scene.time || '' : ''; } catch { return ''; }
 }
 const bondText = bond => bond.fields.map(item => `${item.field} ${signed(item.sum)}`).join(', ');
 const snapshot = api => JSON.stringify(getQuests(api.state));
@@ -194,7 +202,7 @@ function foldText(record, view, part, value, cls, fold) {
   return `<div class="qt-fold ${open ? 'is-open' : ''}"><p class="${cls}" id="${esc(id)}">${esc(value)}</p>${button(open ? 'Show less' : 'Show more', 'more', `data-fold="${esc(key)}" ${keyAttr(view, record.id, part, 'more')} aria-expanded="${open}" aria-controls="${esc(id)}"`, 'qt-text-button qt-fold-toggle')}</div>`;
 }
 // The story's latest change to this quest, with its reason; Details lists them all.
-const changeText = entry => `<strong>Message ${esc(number(entry.at))} · ${esc(entry.text)}</strong>${entry.reason ? `<span>${esc(entry.reason)}</span>` : ''}`;
+const changeText = entry => `<strong>Message ${esc(number(entry.at))} · ${bdi(entry.text)}</strong>${entry.reason ? `<span>${esc(entry.reason)}</span>` : ''}`;
 const lastChange = record => record.log?.length ? `<p class="qt-last-change">${changeText(record.log.at(-1))}</p>` : '';
 // Everything the story did with this quest, newest first, and the notes.
 const story = record => `${record.log?.length ? `<section class="qt-detail-notes"><h3>What happened</h3><ol class="qt-changes">${[...record.log].reverse().map(entry => `<li>${changeText(entry)}</li>`).join('')}</ol></section>` : ''}${record.notes ? `<section class="qt-detail-notes"><h3>Progress & hand-in notes</h3><p>${esc(record.notes)}</p></section>` : ''}`;
@@ -203,16 +211,15 @@ function bondRow(record, people) {
   if (!people) return '';
   const bond = questBond(record, people), who = record.giver.name;
   if (!bond && !(record.kind === 'chore' && record.giver.kind === 'npc' && (isOngoing(record) || record.status === 'offered'))) return '';
-  return `<div class="qt-reward qt-bond"><span class="qt-reward-icon">${icon('heart')}</span><div><span>${esc(bond ? `How ${bond.name} feels about you` : 'Bond')}</span>${bond ? `<strong>${esc(bondText(bond))}</strong>${bond.reasons.length ? `<p>${esc(bond.reasons.map(reason => /[.!?…]$/.test(reason) ? reason : `${reason}.`).join(' '))}</p>` : ''}` : `<p>${esc(`Helping out can change how ${who} feels about you.`)}</p>`}</div></div>`;
+  return `<div class="qt-reward qt-bond"><span class="qt-reward-icon">${icon('heart')}</span><div><span>${bond ? `How ${bdi(bond.name)} feels about you` : 'Bond'}</span>${bond ? `<strong>${esc(bondText(bond))}</strong>${bond.reasons.length ? `<p>${esc(bond.reasons.map(reason => /[.!?…]$/.test(reason) ? reason : `${reason}.`).join(' '))}</p>` : ''}` : `<p>Helping out can change how ${bdi(who)} feels about you.</p>`}</div></div>`;
 }
 function questCard(record, view, editable = false, showActions = true, context = {}) {
-  const { marks = new Map(), tracked = false, hidden = false, pinned = false, people = null } = context;
-  const progress = questProgress(record), attrs = recordAttrs(record, view);
+  const { marks = new Map(), tracked = false, hidden = false, pinned = false, people = null, now = '' } = context;
+  const progress = questProgress(record), attrs = recordAttrs(record, view), due = record.deadline ? dueShown(record, now) : null;
   // The pop-up's cards show the essentials, and the rest once opened.
   const live = showActions && !editable, open = live && expanded.has(focusKey(view, record.id, 'details')), full = !live || open;
-  const bond = !full && people ? questBond(record, people) : null;
   const additional = record.additionalInfo ? `<section class="qt-additional"><span>${icon('info')}Additional information</span>${foldText(record, view, 'additional', record.additionalInfo, 'qt-additional-text', editable)}</section>` : '';
-  return `<article class="qt-card ${record.status === 'ready' ? 'is-ready' : ''} ${pinned ? 'is-tracked' : ''}" data-quest-id="${esc(record.id)}" data-search="${esc(searchText(record))}" ${hidden ? 'hidden' : ''}>${pinned ? `<span class="qt-pin">${icon('eye')}Tracked quest</span>` : ''}<header class="qt-card-header"><div><span class="qt-kind">${icon(record.kind === 'chore' ? 'home' : record.kind === 'task' ? 'file' : 'flag')}${esc(label(QUEST_KINDS, record.kind))}</span><h3>${live ? button(esc(record.title), 'more', foldAttrs(record, view, 'title'), 'qt-title-button') : showActions ? button(esc(record.title), 'details', `${attrs} ${keyAttr(view, record.id, 'title')}`, 'qt-title-button') : esc(record.title)}</h3></div>${statusBadge(record)}</header><div class="qt-meta"><span>${icon(record.giver.kind === 'guild' ? 'shield' : 'user')}<span>${esc(record.giver.name)}${record.giver.name === OWN_GOAL ? '' : `<small>${esc(label(GIVER_KINDS, record.giver.kind))}</small>`}</span></span>${record.location ? `<span>${icon('pin')}${esc(record.location)}</span>` : ''}${record.deadline ? `<span>${icon('clock')}${esc(record.deadline)}</span>` : ''}${!full && record.reward.mode === 'specified' ? `<span class="qt-meta-reward" title="Reward">${icon('gem')}<span>${esc(record.reward.text)}${record.reward.received ? '<small>Received</small>' : ''}</span></span>` : ''}${!full && bond ? `<span class="qt-meta-bond" title="${esc(`How ${bond.name} feels about you`)}">${icon('heart')}<span>${esc(`${bond.name}: ${bondText(bond)}`)}</span></span>` : ''}</div>${full && record.description ? foldText(record, view, 'description', record.description, 'qt-description', editable) : ''}<section class="qt-objectives-section" aria-label="${esc(`Objectives for ${record.title}`)}"><div class="qt-section-label"><h4>Objectives</h4><span>${progress.met} of ${progress.total} met</span></div><ul class="qt-objectives">${record.objectives.map(objective => objectiveRow(record, objective, view, editable, marks)).join('')}</ul></section>${showActions && !open ? lastChange(record) : ''}${full ? `${additional}<div class="qt-reward"><span class="qt-reward-icon">${icon('gem')}</span><div><span>Reward</span><strong class="${record.reward.mode === 'unspecified' ? 'is-unspecified' : ''}">${esc(rewardLabel(record))}</strong></div>${record.reward.mode === 'specified' ? `<span class="qt-reward-state ${record.reward.received ? 'is-received' : ''}">${record.reward.received ? icon('check') : icon('clock')}${record.reward.received ? 'Received' : 'Not received'}</span>` : ''}</div>${bondRow(record, people)}` : ''}${open ? story(record) : ''}${record.status === 'ready' ? '<p class="qt-ready-note">Objectives met. Hand-in and reward receipt are still separate.</p>' : ''}${showActions ? `<footer class="qt-card-actions">${questActions(record, view, editable, tracked)}</footer>` : ''}</article>`;
+  return `<article class="qt-card ${record.status === 'ready' ? 'is-ready' : ''} ${pinned ? 'is-tracked' : ''}" data-quest-id="${esc(record.id)}" data-search="${esc(searchText(record))}" ${hidden ? 'hidden' : ''}>${pinned ? `<span class="qt-pin">${icon('eye')}Tracked quest</span>` : ''}<header class="qt-card-header"><div><span class="qt-kind">${icon(record.kind === 'chore' ? 'home' : record.kind === 'task' ? 'file' : 'flag')}${esc(label(QUEST_KINDS, record.kind))}</span><h3>${live ? button(esc(record.title), 'more', foldAttrs(record, view, 'title'), 'qt-title-button') : showActions ? button(esc(record.title), 'details', `${attrs} ${keyAttr(view, record.id, 'title')}`, 'qt-title-button') : esc(record.title)}</h3></div>${statusBadge(record)}</header><div class="qt-meta"><span>${icon(record.giver.kind === 'guild' ? 'shield' : 'user')}<span>${esc(record.giver.name)}${record.giver.name === OWN_GOAL ? '' : `<small>${esc(label(GIVER_KINDS, record.giver.kind))}</small>`}</span></span>${record.location ? `<span>${icon('pin')}${esc(record.location)}</span>` : ''}${due ? `<span${due.passed ? ' class="is-late"' : ''}${due.text === record.deadline ? '' : ` title="${esc(record.deadline)}"`}>${icon('clock')}${esc(due.text)}</span>` : ''}${!full && record.reward.mode === 'specified' ? `<span class="qt-meta-reward" title="Reward">${icon('gem')}<span>${esc(record.reward.text)}${record.reward.received ? '<small>Received</small>' : ''}</span></span>` : ''}</div>${full && record.description ? foldText(record, view, 'description', record.description, 'qt-description', editable) : ''}<section class="qt-objectives-section" aria-label="${esc(`Objectives for ${record.title}`)}"><div class="qt-section-label"><h4>Objectives</h4><span>${progress.met} of ${progress.total} met</span></div><ul class="qt-objectives">${record.objectives.map(objective => objectiveRow(record, objective, view, editable, marks)).join('')}</ul></section>${showActions && !open ? lastChange(record) : ''}${full ? `${additional}<div class="qt-reward"><span class="qt-reward-icon">${icon('gem')}</span><div><span>Reward</span><strong class="${record.reward.mode === 'unspecified' ? 'is-unspecified' : ''}">${esc(rewardLabel(record))}</strong></div>${record.reward.mode === 'specified' ? `<span class="qt-reward-state ${record.reward.received ? 'is-received' : ''}">${record.reward.received ? icon('check') : icon('clock')}${record.reward.received ? 'Received' : 'Not received'}</span>` : ''}</div>${bondRow(record, people)}` : ''}${open ? story(record) : ''}${record.status === 'ready' ? '<p class="qt-ready-note">Objectives met. Hand-in and reward receipt are still separate.</p>' : ''}${showActions ? `<footer class="qt-card-actions">${questActions(record, view, editable, tracked)}</footer>` : ''}</article>`;
 }
 function filterControls(view, model, active) {
   return `<div class="qt-filters" role="group" aria-label="Quest status filter">${FILTERS.map(item => button(`${esc(item.label)}<span>${model.counts[item.id]}</span>`, 'filter', `data-view="${esc(view)}" data-filter="${item.id}" ${keyAttr(view, 'filter', item.id)} aria-pressed="${active === item.id}"`, `qt-filter ${active === item.id ? 'is-active' : ''}`)).join('')}</div>`;
@@ -228,6 +235,7 @@ function searchBox(view, query, shown, total, filter) {
 function renderJournal(state, { editable, view, compact = false, people = null }) {
   const filter = filterFor(view, state), model = questView(state, { filter });
   const marks = questReplyMarks(state), tracked = trackedId(state, model.records);
+  const now = model.records.some(record => record.deadline) ? storyNow(state) : '';
   let visible = displayOrder(state, view, filter, model.visible);
   // The reply panel shows the tracked quest first.
   const pin = !editable && tracked ? visible.find(record => record.id === tracked) : null;
@@ -238,7 +246,7 @@ function renderJournal(state, { editable, view, compact = false, people = null }
   const shown = visible.filter(matches).length;
   const description = editable ? 'Keep the request, its progress, and the agreed reward together.' : `${model.counts.ongoing} ongoing${model.counts.ready ? ` · ${model.counts.ready} ready to report` : ''}`;
   const note = editable && !state.nativeMode ? `<footer class="qt-local-note">${icon('info')}<span>Editable local preview. In a chat, the story adds quests here and keeps their progress by itself.</span></footer>` : '';
-  return `<section class="qt-journal ${editable ? 'qt-editor-page' : 'qt-hud'} ${compact ? 'is-compact' : ''}" aria-label="Quests and tasks"><header class="qt-journal-header"><div><span class="qt-eyebrow">${icon('book')}${editable ? 'Your quest journal' : 'Quests & tasks'}</span><h2>${editable ? 'Every promise, in one place' : 'Your current objectives'}</h2><p>${esc(description)}</p></div>${editable ? button(icon('plus') + ' Add quest or task', 'new', `data-view="${esc(view)}"`, 'btn btn-primary') : button(icon('pen') + 'Manage quests', 'manage', '', 'btn btn-sm')}</header><div class="qt-toolbar">${filterControls(view, model, filter)}${searchable ? searchBox(view, query, shown, visible.length, filter) : ''}</div><div class="qt-list" aria-live="polite">${visible.map(record => questCard(record, view, editable, true, { marks, tracked: record.id === tracked, hidden: !matches(record), pinned: record === pin, people })).join('') || emptyState(filter, editable, view)}</div>${note}</section>`;
+  return `<section class="qt-journal ${editable ? 'qt-editor-page' : 'qt-hud'} ${compact ? 'is-compact' : ''}" aria-label="Quests and tasks"><header class="qt-journal-header"><div><span class="qt-eyebrow">${icon('book')}${editable ? 'Your quest journal' : 'Quests & tasks'}</span><h2>${editable ? 'Every promise, in one place' : 'Your current objectives'}</h2><p>${esc(description)}</p></div>${editable ? button(icon('plus') + ' Add quest or task', 'new', `data-view="${esc(view)}"`, 'btn btn-primary') : button(icon('pen') + 'Manage quests', 'manage', '', 'btn btn-sm')}</header><div class="qt-toolbar">${filterControls(view, model, filter)}${searchable ? searchBox(view, query, shown, visible.length, filter) : ''}</div><div class="qt-list" aria-live="polite">${visible.map(record => questCard(record, view, editable, true, { marks, tracked: record.id === tracked, hidden: !matches(record), pinned: record === pin, people, now })).join('') || emptyState(filter, editable, view)}</div>${note}</section>`;
 }
 // How the story keeps the journal in this chat: what it last did, and what it is told.
 const EVENTS = {
@@ -256,10 +264,9 @@ function trackingCard(state) {
     `<div class="s-note" role="status">${icon('info')}<span>${esc(status)}</span></div><div class="s-card-actions">${button(`${icon('eye')} See what the AI receives`, 'prompt', 'data-focus-key="page:prompt"', 'btn secondary')}</div>`);
 }
 export function renderQuests(state) { return trackingCard(state) + renderJournal(state, { editable: true, view: 'page', people: bondPeople(state) }); }
-// people: the pop-up's own reading of everyone's bonds.
-export function renderQuestHUD(state, { compact = false, idPrefix = 'quests', people = null } = {}) {
+export function renderQuestHUD(state, { compact = false, idPrefix = 'quests' } = {}) {
   const prefix = String(idPrefix).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60) || 'quests';
-  return renderJournal(state, { editable: false, view: `hud:${prefix}`, compact, people });
+  return renderJournal(state, { editable: false, view: `hud:${prefix}`, compact });
 }
 export function measureQuestFolds(root) {
   for (const toggle of root?.querySelectorAll?.('.qt-fold-toggle') ?? []) {
@@ -341,7 +348,7 @@ function validateEditor(raw) {
 }
 function openDetails(api, record, view, shown = api.state) {
   drafts.clear();
-  api.modal({ title: record.title, size: 'wide', body: `<div class="qt-details">${questCard(record, view, false, false, { marks: questReplyMarks(shown), people: bondPeople(shown) })}${story(record)}</div>`, footer: `${button('Remove', 'remove', recordAttrs(record, view), 'btn btn-danger qt-modal-secondary')}${button(icon('pen') + ' Edit quest', 'edit', recordAttrs(record, view), 'btn')}<button type="button" class="btn btn-primary" data-action="close-modal">Done</button>` });
+  api.modal({ title: record.title, size: 'wide', body: `<div class="qt-details">${questCard(record, view, false, false, { marks: questReplyMarks(shown), people: bondPeople(shown), now: storyNow(shown) })}${story(record)}</div>`, footer: `${button('Remove', 'remove', recordAttrs(record, view), 'btn btn-danger qt-modal-secondary')}${button(icon('pen') + ' Edit quest', 'edit', recordAttrs(record, view), 'btn')}<button type="button" class="btn btn-primary" data-action="close-modal">Done</button>` });
 }
 function openProgressEditor(api, record, objective, view) {
   api.modal({ title: 'Set progress', body: `<div class="qt-progress-form" ${draftStamp(api, 'progress', { id: record.id, objectiveId: objective.id, view: viewKey(view), stamp: stamp(record) })} data-guard-changes data-guard-message="The progress you typed is not saved."><p class="qt-progress-quest">${esc(record.title)}</p>${field(objective.text, input('progressValue', objective.current, `type="number" min="0" max="${objective.target}" step="1" inputmode="numeric" required`), `A whole number from 0 to ${number(objective.target)}. Press Enter to save.`)}</div>`, footer: `${cancel}${button('Save progress', 'progress-save', '', 'btn btn-primary')}` });
@@ -386,7 +393,7 @@ export function handleQuestAction(name, el, api) {
         api.render();
       }
     } else if (action === 'prompt') {
-      api.modal({ title: 'What the AI receives', size: 'wide', body: `<pre class="s-notebook-prompt">${esc(questsPrompt(questsProjection(api.state), { user: questsHost(api.state).user, bonds: bondsTracked(api.state.values) }))}</pre>`, footer: '<button type="button" class="btn" data-action="close-modal">Close</button>' });
+      api.modal({ title: 'What the AI receives', size: 'wide', body: `<pre class="s-notebook-prompt">${esc(questsPrompt(questsProjection(api.state), { user: questsHost(api.state).user, bonds: bondsTracked(api.state.values), now: storyNow(api.state) }))}</pre>`, footer: '<button type="button" class="btn" data-action="close-modal">Close</button>' });
     } else if (action === 'new') openEditor(api, { view });
     else if (action === 'edit') openEditor(api, { record: findRecord(api, el), view });
     else if (action === 'details') {
@@ -420,8 +427,10 @@ export function handleQuestAction(name, el, api) {
       const raw = validateEditor(rawEditor(form, draft));
       raw.id = draft.target.id || newId('quest', records);
       // What the story changed so far stays with the quest.
-      const log = records.find(item => item.id === raw.id)?.log;
-      if (log) raw.log = log;
+      const before = records.find(item => item.id === raw.id);
+      if (before?.log) raw.log = before.log;
+      // A new deadline counts from now, one that stays from when it was given.
+      raw.dueFrom = !raw.deadline ? '' : before?.deadline === raw.deadline ? before.dueFrom ?? '' : storyNow(api.state).slice(0, QUEST_LIMITS.dueFrom);
       const next = normalizeQuests(draft.target.id ? putFirst(records, raw) : [raw, ...records], { strict: true });
       setQuests(api.state, next);
       const saved = next.find(item => item.id === raw.id);

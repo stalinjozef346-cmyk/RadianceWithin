@@ -8,9 +8,10 @@ import { bondsTracked } from './ui/bonds-model.js';
 import { parseQuestsReply, projectQuests, questsPrompt, questsReplyEntries, questsTracked } from './ui/quest-tracking.js';
 import { hiddenMark, isStoryReply } from './ui/reply-blocks.js';
 import { hasNamed } from './ui/story-names.js';
+import { attachStorySlot } from './native-story-slot.js';
+import { storyTime } from './native-story-time.js';
 
 const SLOT = 'radiance-within:quests';
-const STORY_TYPES = ['normal', 'swipe', 'regenerate', 'continue'];
 
 // Every reply version that carries a quest update, oldest first.
 export function createQuestsReader() {
@@ -34,23 +35,21 @@ export function createQuestsReader() {
 }
 
 export const absorbedTail = values => ({ index: Number.isSafeInteger(values?.['questState.tailIndex']) ? values['questState.tailIndex'] : -1, keys: Array.isArray(values?.['questState.tailKeys']) ? values['questState.tailKeys'] : [] });
-export const questsOf = (values, replies, user = '') => projectQuests(values?.['questState.records'], replies, { absorbed: values?.['questState.absorbed'], tail: absorbedTail(values), playerNames: user ? [user] : [] });
+// timeAt: the story time at a message, from which a deadline given there counts.
+export const questsOf = (values, replies, user = '', timeAt = null) => projectQuests(values?.['questState.records'], replies, { absorbed: values?.['questState.absorbed'], tail: absorbedTail(values), playerNames: user ? [user] : [], timeAt });
 
 export function attachQuests({ getContext, currentScope, storage, isReleaseSelected }) {
-  const { eventSource, eventTypes, event_types } = getContext();
-  const types = eventTypes ?? event_types;
-  const listeners = [];
   const read = createQuestsReader();
-  let epoch = 0, slot = false, disposed = false;
-  const on = (key, fn) => { if (types?.[key]) { listeners.push([types[key], fn]); eventSource.on(types[key], fn); } };
   function values(scope) {
     if (!scope || currentScope() !== scope) return null;
     try { const v = JSON.parse(storage.getItem(scope))?.values; return v && typeof v === 'object' ? v : null; } catch { return null; }
   }
   const userName = () => { const name = getContext().name1; return typeof name === 'string' ? name.trim().slice(0, 80) : ''; };
-  function clear() {
-    epoch++;
-    if (slot) { slot = false; getContext().setExtensionPrompt(SLOT, '', -1, 0, false, 0); }
+  // The journal with the story time now, asked for only while an open quest has a deadline.
+  function journal(v, chat, skip, user) {
+    let time = null;
+    const at = () => time ??= storyTime(v, chat, skip, user), view = questsOf(v, read(chat, { skip }), user, index => at().timeAt(index));
+    return { view, now: view.records.some(quest => quest.deadline && ['offered', 'active', 'ready'].includes(quest.status)) ? at().now : '' };
   }
   // The journal as this reply should see it. A swipe or regeneration replaces
   // the last reply, so that reply's own update does not count yet.
@@ -60,39 +59,26 @@ export function attachQuests({ getContext, currentScope, storage, isReleaseSelec
     const chat = getContext().chat;
     const last = Array.isArray(chat) ? chat.length - 1 : -1;
     const skip = ['swipe', 'regenerate'].includes(type) && chat?.[last]?.is_user === false ? last : -1;
-    const user = userName();
-    return questsPrompt(questsOf(v, read(chat, { skip }), user), { user, bonds: bondsTracked(v) });
+    const user = userName(), { view, now } = journal(v, chat, skip, user);
+    return questsPrompt(view, { user, bonds: bondsTracked(v), now });
   }
-  async function start(type, options, dryRun) {
-    if (dryRun !== false) return;
-    clear();
-    const kind = type || 'normal';
-    if (!STORY_TYPES.includes(kind) || options?.automatic_trigger || options?.quiet_prompt || options?.quietToLoud || options?.signal?.aborted) return;
-    const scope = currentScope(), chat = getContext().chat, version = epoch;
-    const current = () => !disposed && version === epoch && getContext().chat === chat && questsTracked(values(scope)) && !options?.signal?.aborted;
-    if (!current()) return;
-    try {
-      if (await isReleaseSelected() !== true || !current()) return;
-      const prompt = promptFor(scope, kind);
-      if (!prompt || !current()) return;
-      slot = true;
-      // ST 1.19 IN_CHAT, depth zero, system role. Excluded from World Info scanning.
-      getContext().setExtensionPrompt(SLOT, prompt, 1, 0, false, 0, async () => current() && await isReleaseSelected() === true && current());
-    } catch { if (version === epoch) clear(); }
-  }
-  on('GENERATION_STARTED', start);
-  for (const type of ['CHAT_COMPLETION_SETTINGS_READY', 'GENERATION_ENDED', 'GENERATION_STOPPED', 'CHAT_CHANGED', 'CHAT_LOADED', 'CHAT_DELETED', 'GROUP_CHAT_DELETED', 'CHAT_RENAMED', 'PERSONA_CHANGED']) on(type, clear);
+  const slot = attachStorySlot({ getContext, currentScope, isReleaseSelected, name: SLOT, isOn: scope => questsTracked(values(scope)), write: promptFor });
   return {
-    // Quest updates in the active transcript, for the workspace to show.
-    read() { const chat = getContext().chat; return { replies: read(chat), latest: Array.isArray(chat) ? chat.length : 0, user: userName() }; },
+    // Quest updates in the active transcript, for the workspace to show. `times` holds
+    // the story time at each reply that gave a deadline.
+    read() {
+      const chat = getContext().chat, replies = read(chat), user = userName(), times = {}, v = values(currentScope());
+      if (questsTracked(v)) for (const { index, ops } of replies) if (!(index in times) && ops.some(op => op.deadline)) times[index] = storyTime(v, chat, -1, user).timeAt(index);
+      return { replies, latest: Array.isArray(chat) ? chat.length : 0, user, times };
+    },
     // The journal as it stands now, for the World State pop-up.
     view() {
       const scope = currentScope(), v = values(scope);
       if (!questsTracked(v)) return null;
-      const view = questsOf(v, read(getContext().chat), userName());
-      return { 'questState.records': view.records, questUpdate: view.lastUpdate };
+      const { view, now } = journal(v, getContext().chat, -1, userName());
+      return { 'questState.records': view.records, questUpdate: view.lastUpdate, questNow: now };
     },
-    refresh() { if (slot && !questsTracked(values(currentScope()))) clear(); },
-    dispose() { disposed = true; clear(); for (const [type, fn] of listeners) (eventSource.removeListener ?? eventSource.off).call(eventSource, type, fn); },
+    refresh: slot.refresh,
+    dispose: slot.dispose,
   };
 }

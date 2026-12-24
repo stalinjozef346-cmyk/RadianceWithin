@@ -254,7 +254,7 @@ test('The pop-up has an Abilities tab after Body State, with what the reply chan
   const items = projectAbilities([{ ...SHAMAK, limits: 'Once a day', cost: 'Mana', drawbacks: 'Leaves you drained', cons: 'Blinds friends too', pros: 'Blinds a group' }, { ...GREAT, lost: true }], [...entries('Revealed: Shamak -> Rem (she saw the smoke)', 4), ...entries(['Used: Shamak | Why: to hide', 'Changed: Shamak | Level: Adept'], 6)], { timeAt: () => '17:49' });
   const abilities = { view: items, tracking: true, latest: 7, user: 'Subaru' };
   const html = renderWorldCard(data, { scene, values, abilities, tab: 'abilities' });
-  assert.deepEqual(tabs(html), ['world', 'layout', 'inventory', 'quests', 'body', 'abilities', 'bonds']);
+  assert.deepEqual(tabs(html), ['world', 'layout', 'inventory', 'quests', 'body', 'abilities']);
   assert.match(html, /title="Abilities: 1 ability you can use"/);
   assert.match(html, /This reply<\/span><ul><li class="" title="To hide"><span>Shamak<\/span><b>used<\/b><\/li><li class=""><span>Shamak<\/span><b>level: Adept \(was Novice\)<\/b><\/li><\/ul>/);
   assert.match(html, /<h3>Shamak<\/h3><span class="rp-ability-type">Spell · Adept<\/span>[\s\S]*Known to Rem[\s\S]*<dt>Last used<\/dt><dd>Used at 17:49\. To hide<\/dd>/);

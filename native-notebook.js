@@ -7,9 +7,9 @@
 import { notebookOf, notebookOn, notebookPrompt, notebookReplyEntries, parseNotebookReply } from './ui/notebook-model.js';
 import { seedsPlanting } from './native-seeds.js';
 import { hiddenMark, isStoryReply } from './ui/reply-blocks.js';
+import { attachStorySlot } from './native-story-slot.js';
 
 const SLOT = 'radiance-within:author-notebook';
-const STORY_TYPES = ['normal', 'swipe', 'regenerate', 'continue'];
 
 // Every reply version that carries a notebook update, oldest first. Parses
 // are cached by message object and text, so re-reading a long chat is cheap.
@@ -34,12 +34,7 @@ export function createNotebookReader() {
 }
 
 export function attachNotebook({ getContext, currentScope, storage, isReleaseSelected }) {
-  const { eventSource, eventTypes, event_types } = getContext();
-  const types = eventTypes ?? event_types;
-  const listeners = [];
   const read = createNotebookReader();
-  let epoch = 0, slot = false, owner = null, disposed = false;
-  const on = (key, fn) => { if (types?.[key]) { listeners.push([types[key], fn]); eventSource.on(types[key], fn); } };
   function values(scope) {
     if (!scope || currentScope() !== scope) return null;
     try { const v = JSON.parse(storage.getItem(scope))?.values; return v && typeof v === 'object' ? v : null; } catch { return null; }
@@ -47,11 +42,6 @@ export function attachNotebook({ getContext, currentScope, storage, isReleaseSel
   // On unless paused, as the workspace shows it.
   const tracking = scope => notebookOn(values(scope));
   const userName = () => { const name = getContext().name1; return typeof name === 'string' ? name.trim().slice(0, 80) : ''; };
-  function clear() {
-    epoch++;
-    owner = null;
-    if (slot) { slot = false; getContext().setExtensionPrompt(SLOT, '', -1, 0, false, 0); }
-  }
   // The notebook as this reply should see it. A swipe or regeneration replaces
   // the last reply, so that reply's own update does not count yet.
   function promptFor(scope, type) {
@@ -63,29 +53,11 @@ export function attachNotebook({ getContext, currentScope, storage, isReleaseSel
     const user = userName(), view = notebookOf(v, read(chat, { skip }), { user });
     return notebookPrompt(view.truths, { cap: v['notebook.maxTruths'], nextId: view.nextId, user, latest: last + 1, seeds: seedsPlanting(v) });
   }
-  async function start(type, options, dryRun) {
-    if (dryRun !== false) return;
-    clear();
-    const kind = type || 'normal';
-    if (!STORY_TYPES.includes(kind) || options?.automatic_trigger || options?.quiet_prompt || options?.quietToLoud || options?.signal?.aborted) return;
-    const scope = currentScope(), chat = getContext().chat, version = epoch;
-    const current = () => !disposed && version === epoch && getContext().chat === chat && tracking(scope) && !options?.signal?.aborted;
-    if (!current()) return;
-    try {
-      if (await isReleaseSelected() !== true || !current()) return;
-      const prompt = promptFor(scope, kind);
-      if (!prompt || !current()) return;
-      owner = scope; slot = true;
-      // ST 1.19 IN_CHAT, depth zero, system role. Excluded from World Info scanning.
-      getContext().setExtensionPrompt(SLOT, prompt, 1, 0, false, 0, async () => current() && await isReleaseSelected() === true && current());
-    } catch { if (version === epoch) clear(); }
-  }
-  on('GENERATION_STARTED', start);
-  for (const type of ['CHAT_COMPLETION_SETTINGS_READY', 'GENERATION_ENDED', 'GENERATION_STOPPED', 'CHAT_CHANGED', 'CHAT_LOADED', 'CHAT_DELETED', 'GROUP_CHAT_DELETED', 'CHAT_RENAMED', 'PERSONA_CHANGED']) on(type, clear);
+  const slot = attachStorySlot({ getContext, currentScope, isReleaseSelected, name: SLOT, isOn: tracking, write: promptFor });
   return {
     // Story changes in the active transcript, for the workspace to show.
     read() { const chat = getContext().chat; return { replies: read(chat), latest: Array.isArray(chat) ? chat.length : 0, user: userName() }; },
-    refresh() { if (slot && !tracking(owner)) clear(); },
-    dispose() { disposed = true; clear(); for (const [type, fn] of listeners) (eventSource.removeListener ?? eventSource.off).call(eventSource, type, fn); },
+    refresh: slot.refresh,
+    dispose: slot.dispose,
   };
 }

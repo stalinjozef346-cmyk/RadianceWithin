@@ -165,7 +165,7 @@ test('Tracking gives each story reply the world while its blocks are in the stac
   assert.match(text, /^Kai\.Hands: The folded note$/m);
   assert.match(text, /<Current_Inventory>/);
   assert.equal(await f.slot.at(-1)[6](), true);
-  await f.emit('GENERATION_ENDED');
+  await f.emit('CHAT_COMPLETION_SETTINGS_READY', { type: 'normal' });
   assert.equal(f.slot.at(-1)[1], '');
   // A reply changes the scene; the next reply sees it, a swipe of it does not.
   f.ctx.chat.push({ is_user: true, mes: 'I take the key.' }, { is_user: false, send_date: 'd1', swipe_id: 0, mes: hidden('Kai.Hands: the brass key\nThe archive keeper.Opinion: furious with you', 'Item+: brass key') });

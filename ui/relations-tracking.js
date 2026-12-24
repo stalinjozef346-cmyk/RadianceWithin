@@ -18,6 +18,7 @@ import { isPlayerName } from './world-model.js';
 import { isRivalPartner, rivalPlayerPartners } from './rival-model.js';
 import { daysBetween, pointOf } from './story-due.js';
 import { namedBlocks } from './story-names.js';
+import { agesIn, looksChild, plainText, saysAdult, saysChild, youngerThanOne } from './story-ages.js';
 
 export const RELATIONS_KEY = /^n[0-9a-f]{16}$/;
 export const RELATIONS_ABSORBED_MAX = 20000;
@@ -209,7 +210,8 @@ export function playerWords(user, aliases = []) {
 const unmark = text => String(text ?? '').replace(/\*+|`+|__+/g, '').replace(/(^|[\s([|])_+(?=\S)/g, '$1').replace(/(\S)_+(?=[\s:.,)\]|]|$)/g, '$1');
 const cleanName = text => squash(text).replace(/^\[([^\]]+)\]$/, '$1').replace(/^["“”'‘’]+|["“”'‘’]+$/g, '').replace(/(?<!\b(?:jr|sr))\.+$/i, '').replace(/^the\s+(?=\p{Ll})/u, '').trim();
 function personOf(text) {
-  const match = /^(.+?)\s*\(([^()]*)\)\s*$/.exec(squash(text)), name = cleanName(match ? match[1] : text), role = match ? clip(match[2], RELATIONS_LIMITS.role) : '';
+  // "Mira (smith (15))" has its brackets inside the role.
+  const match = /^(.+?)\s*\(([^()]*)\)\s*$/.exec(squash(text)) ?? /^([^()]+?)\s*\((.+)\)\s*$/.exec(squash(text)), name = cleanName(match ? match[1] : text), role = match ? clip(match[2], RELATIONS_LIMITS.role) : '';
   return { name, role: NO_VALUE.test(role) || PLACEHOLDER.test(role) || /^(?:role|who they are)$/i.test(role) ? '' : upper(role) };
 }
 // "Rem & Ram", "Doran (stall owner's son) and Lissa", "Rem, Ram and Frederica".
@@ -348,27 +350,44 @@ function sameMatter(said, known, names) {
 }
 // Whether somebody is described as a child: by their age, or by what they are.
 // "Mother of two children", "children's teacher" and "minor noble" are grown up.
-const COUNT = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen'], NUMBER = `(\\d{1,5}|${COUNT.join('|')})`;
-const AGES = [new RegExp(`\\b${NUMBER}[- ]?(?:years?|yrs?)[- ]?old\\b`, 'i'), new RegExp(`\\b${NUMBER}[- ]?(?:yo\\b|y/o\\b|y\\.o\\.|years? of age\\b)`, 'i'), new RegExp(`\\bage[ds]?\\s*:?\\s*(?:about |around |only |just )?${NUMBER}\\b`, 'i'), new RegExp(`\\b(?:boy|girl|child|kid|lad|lass) of (?:about |around |only |just )?${NUMBER}\\b`, 'i'), new RegExp(`(?:^|[,;(]\\s*)${NUMBER}(?: years?)?\\s*(?=$|[,;)])`, 'i')];
-const KIDS = /^(?:child|children|kids?|toddlers?|infants?|baby|babies|boys?|girls?|minors?|teens?|teenagers?|adolescents?|pre-?teens?|tweens?|youngsters?|juveniles?|school-?(?:girl|boy|child|kid)s?|lads?|lass(?:ie)?s?|urchins?|kiddos?|pupils?|(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d{1,2}(?:st|nd|rd|th))-?graders?)$/i;
-const YOUNG = /\bunderaged?\b|\bteen-?aged?\b(?! years)|\bin (?:his|her|their) (?:early |late |mid-?)?teens\b|\b(?:high|middle|elementary|primary|secondary|grade)[- ]?school(?:er|ers|[- ](?:student|pupil|girl|boy|kid|freshman|senior|junior|sophomore)s?)\b|[小中高]校?学?生|少女|少年|子供/i;
+const COUNT = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen'], NUMBER = `(\\d{1,5}|(?<!\\b(?:(?:twen|thir|for|fif|six|seven|eigh|nine)ty|hundred|thousand|hundred and|thousand and)[- ])(?:${COUNT.join('|')}))`;
+const AGES = [new RegExp(`\\b${NUMBER}[- ]?(?:years?|yrs?)[- ]?old\\b`, 'i'), new RegExp(`\\b${NUMBER}[- ]?(?:yo\\b|y/o\\b|y\\.o\\.|years? of age\\b)`, 'i'), new RegExp(`\\bage[ds]?\\s*:?\\s*(?:about |around |only |just )?${NUMBER}\\b`, 'i'), new RegExp(`\\b(?:boy|girl|child|kid|lad|lass) of (?:about |around |only |just )?${NUMBER}\\b`, 'i'), new RegExp(`\\b(?:turn(?:s|ed|ing)|going on)\\s+${NUMBER}\\b`, 'i'), new RegExp(`(?:^|[,;(]\\s*)${NUMBER}(?: years?| ?[fm])?\\s*(?=$|[,;)])`, 'i')];
+const KIDS = /^(?:child|children|kids?|toddlers?|infants?|new-?borns?|baby|babies|boys?|girls?|minors?|teens?|teenagers?|adolescents?|pre-?teens?|tweens?|youngsters?|juveniles?|school-?(?:girl|boy|child|kid)s?|lads?|lass(?:ie)?s?|urchins?|kiddos?|pupils?|(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d{1,2}(?:st|nd|rd|th))-?graders?)$/i;
+const YOUNG = /\bunderaged?\b|\b(?:early|mid|late)[- ]teens\b|\bpre-?schoolers?\b|\bschool-?aged?\b|\bteen-?aged?\b(?! years)|\bin (?:his|her|their) (?:early |late |mid-?)?teens\b|\b(?:high|middle|elementary|primary|secondary|grade)[- ]?school(?:er|ers|[- ](?:student|pupil|girl|boy|kid|freshman|senior|junior|sophomore)s?)\b/i;
+const NOT_GROWN = /\bnot (?:yet |quite |even )*(?:an? )?(?:adult|grown|of age)\b/i;
 const LOOKS = /\b(?:looks?|looking|appears?|appearance|resembles?|body|form)\b.{0,30}\b(?:child|kid|girl|boy|toddler|teen(?:ager)?)\b|\bchild-?(?:sized|bodied)\b/i;
+// Asked for everyone after every reply, and the answer never changes.
+const judged = new Map();
 function minor(role, nature = '') {
-  const said = squash(role), more = squash(nature), all = `${said}; ${more}`;
-  if (LOOKS.test(all)) return true;
+  const key = `${role}\n${nature}`;
+  if (!judged.has(key)) { if (judged.size > 2000) judged.clear(); judged.set(key, isMinor(role, nature)); }
+  return judged.get(key);
+}
+function isMinor(role, nature) {
+  const said = plainText(squash(role)), more = plainText(squash(nature)), all = `${said}; ${more}`;
+  if (LOOKS.test(all) || looksChild(all) || NOT_GROWN.test(all)) return true;
   let grown = false;
-  for (const phrase of [...said.split(/[;/]/), more]) for (const pattern of AGES) {
+  for (const phrase of [...said.replace(/\by\/o\b/gi, 'yo').split(/[;/]/), more]) for (const pattern of AGES) {
     const match = pattern.exec(phrase), age = match ? COUNT.indexOf(match[1].toLowerCase()) + 1 || Number(match[1]) : 0;
     // "Mother of a five-year-old", "with a son of twelve": somebody else's age.
     if (!age || /\b(?:of|with|to|for)\s+(?:an?|her|his|their|two|three|the)\b[^,;]*$/i.test(phrase.slice(0, match.index))) continue;
     if (age < 18) return true;
     grown = true;
   }
-  if (grown || /\b(?:adult|grown)\b/i.test(all)) return false;
-  const heads = text => text.split(/[,;/.]/).map(part => squash(part).split(/\s+(?:of|to|for|with|who|whom|whose|that|in|at|from|than|and|on|by|behind|as)\s+/i)[0]);
+  for (const age of [...agesIn(said), ...agesIn(more)]) { if (age < 18) return true; grown = true; }
+  if (grown || /\b(?:adult|grown)\b/i.test(all) || saysAdult(all)) return false;
+  const heads = text => text.split(/[,;/.]/).map(part => squash(part).split(/\s+(?:of|to|for|with|who|whom|whose|that|in|at|from|than|and|on|by|behind|as|d['’]une?|\d{1,2}$)(?:\s+|$)/i)[0]);
   if (heads(all).some(part => YOUNG.test(part)) || /\bin (?:his|her|their) (?:early |late |mid-?)?teens\b/i.test(all)) return true;
-  return heads(said).some(part => KIDS.test(part.split(' ').at(-1)) && !/\b(?:only|eldest|oldest|youngest|first-?born|second|third|middle|adopted|illegitimate|bastard|foster|love) child$/i.test(part))
-    || heads(more).some(part => /^(?:an? |the )?(?:little |young |small |mere )?(?:child|kid|boy|girl|teen(?:ager)?|minor|toddler|schoolgirl|schoolboy)$/i.test(part));
+  return heads(said).some(part => KIDS.test(part.split(' ').at(-1)) && !/^(?:not|no longer|hardly)\b/i.test(part) && !/\b(?:only|eldest|oldest|youngest|first-?born|second|third|middle|adopted|illegitimate|bastard|foster|love) child$/i.test(part))
+    || heads(more).some(part => /^(?:an? |the )?(?:little |young |small |mere )?(?:child|kid|boy|girl|teen(?:ager)?|minor|toddler|schoolgirl|schoolboy)$/i.test(part)) || saysChild(said) || saysChild(more, { whole: true });
+}
+// A name says it in brackets, "Mira (15)", or is only a word for a child: "The boy", "Schoolgirl".
+const minorName = name => { const said = plainText(squash(name)), note = /\((.+)\)/.exec(said)?.[1]; return !!note && minor(note) || KIDS.test(said) || YOUNG.test(said) || /^(?:the|an?)\s/i.test(said) && minor(said); };
+// Everyone the family records and the World State know to be under 18, by name.
+export function youngPeople(values, cast = values?.['world.cast']) {
+  const members = list(values?.['familyTree.bots']).flatMap(bot => list(bot?.members)).filter(member => member && !['user', 'pet'].includes(member.kind) && typeof member.profile?.age === 'string');
+  return [...new Set([...members.filter(({ name, profile: { age } }) => minor(age) || youngerThanOne(age) || minorName(name)), ...list(cast).filter(person => person && minorName(person.name))]
+    .map(person => person.name).filter(name => typeof name === 'string' && name.trim()))];
 }
 // Told of a pair, the character learns who the two are, but not this.
 const KINSHIP = /['’]s\s|\b(?:wife|husband|spouse|lover|mistress|fianc|betrothed|widow|mother|father|pregnant|expecting|unborn|ex-|partner|girlfriend|boyfriend|heir)/i;
@@ -380,7 +399,7 @@ const SECRET_ROLE = /\b(?:secret|hidden|sp(?:y|ies)|assassin|kill|murder|traitor
 // The records of a chat with the replies' reports on top.
 // An entry that only says what somebody is called now reports nothing about couples.
 export const namesOnly = reply => list(reply?.ops).length > 0 && reply.ops.every(op => op?.op === 'named');
-export function projectRelations(stored, replies, { absorbed = [], user = '', aliases = [], met = [], partners = [], timeAt = null } = {}) {
+export function projectRelations(stored, replies, { absorbed = [], user = '', aliases = [], met = [], partners = [], young = [], timeAt = null } = {}) {
   const data = normalizeRelationshipData(stored && typeof stored === 'object' ? stored : {}), all = list(replies), skip = takenIn(absorbed, all);
   const view = { data, knowledge: {}, changed: {}, seen: all.some(reply => reply && !namesOnly(reply)) || list(absorbed).length > 0, dropped: 0, lastUpdate: null, lastSaid: null, others: 0, lastTime: '', skipped: [] };
   const players = [...new Set([user, ...list(aliases)].filter(name => typeof name === 'string' && name.trim()))].slice(0, 9);
@@ -556,12 +575,19 @@ export function projectRelations(stored, replies, { absorbed = [], user = '', al
   // Love is for adults, and somebody who is with the player's character does not
   // fall for someone else out of sight. Such a line is left out.
   const taken = new Set(list(partners).filter(name => typeof name === 'string' && name.trim()));
-  const isYoung = item => !!item && minor(item.role, `${traitsIn(item.note).Nature || ''}; ${traitsIn(item.note)[''] || ''}`);
+  // young: names the other records of the chat hold as under 18, worked out only when somebody is asked for.
+  const youths = new Map();
+  let children = null;
+  function isYouth(name) {
+    if (!youths.has(name)) { children ??= list(typeof young === 'function' ? young() : young); youths.set(name, minorName(name) || children.some(child => { const { how, weak, marked } = compareNames(name, child); return fold(child) === fold(name) || (!!how && !weak && !marked); })); }
+    return youths.get(name);
+  }
+  const isYoung = item => !!item && (minor(item.role, `${traitsIn(item.note).Nature || ''}; ${traitsIn(item.note)[''] || ''}`) || isYouth(item.name));
   function forbidden(op, link) {
     if (!isLove(op.bond || op.found)) return '';
     for (const side of [op.a, op.b]) {
       const item = find(side.name) || null;
-      if (minor(side.role) || isYoung(item)) return 'young';
+      if (minor(side.role) || isYouth(side.name) || isYoung(item)) return 'young';
       if (!link && taken.size && (isRivalPartner(side.name, taken) || (item && isRivalPartner(item.name, taken)))) return 'partner';
     }
     return '';
@@ -621,6 +647,7 @@ export function projectRelations(stored, replies, { absorbed = [], user = '', al
     for (const op of ops) if (op?.op === 'person') describe(op);
     onlyAdults();
   }
+  view.young = data.actors.filter(isYoung).map(item => item.id);
   // Whom the character has met or heard of: World State and Bonds know the first, a known tie tells the second.
   const known = new Set(data.connections.filter(link => knownRevision(link) >= 0).flatMap(link => [link.aId, link.bId])), seen = new Set(list(met).map(fold));
   for (const item of data.actors) view.knowledge[item.id] = seen.has(fold(item.name)) || list(met).some(name => { const { how, weak, marked } = compareNames(name, item.name); return !!how && !weak && !marked; }) ? 'met' : known.has(item.id) ? 'heard_of' : 'unknown';
@@ -639,7 +666,7 @@ const dot = text => text.endsWith('…') ? text : `${text}.`;
 const stripped = text => squash(text).replace(/[.;\s]+$/, '');
 export function relationsPrompt(view, { user = '', tracking = true, family = false, notebook = false, near = [], now = '', silence = 0, regulars = null } = {}) {
   const who = squash(user) || '{{user}}', overview = relationshipView({ values: { 'npcRelations.data': view.data } }), known = new Map(relationshipView({ values: { 'npcRelations.data': view.data } }, 'known').connections.map(item => [item.id, item]));
-  const young = id => { const item = view.data.actors.find(person => person.id === id); return !!item && minor(item.role, traitsIn(item.note).Nature); };
+  const young = id => view.young.includes(id);
   const links = overview.connections.filter(item => item.origin !== 'example' && !young(item.aId) && !young(item.bId));
   if (!links.length && !tracking) return '';
   const people = new Map(overview.actors.map(item => [item.id, item])), close = new Set(list(near).map(fold)), here = id => close.has(fold(people.get(id)?.name));
@@ -706,21 +733,21 @@ const unseen = (data, id) => { const { events } = connectionIn(data, id); return
 // -------------------------------------------------------------- workspace --
 let fetched = null, memo = null;
 export function relationsHost(state) {
-  if (!state?.nativeMode || !state.host) return { replies: [], aliases: [], user: '', times: {}, now: '', near: [], partners: [], silence: 0, regulars: [] };
+  if (!state?.nativeMode || !state.host) return { replies: [], aliases: [], user: '', times: {}, now: '', near: [], partners: [], young: [], silence: 0, regulars: [] };
   // The host is asked once for everything drawn in one go.
   if (fetched?.host !== state.host) {
     let read = null;
     try { read = state.host.relations ?? null; } catch { read = null; }
-    fetched = { host: state.host, replies: list(read?.replies), aliases: list(read?.aliases), user: typeof read?.user === 'string' ? read.user.trim() : '', times: read?.times && typeof read.times === 'object' ? read.times : {}, now: typeof read?.now === 'string' ? read.now : '', near: list(read?.near), partners: list(read?.partners), silence: Number.isSafeInteger(read?.silence) ? read.silence : 0, regulars: typeof read?.regulars === 'function' ? read.regulars : list(read?.regulars) };
+    fetched = { host: state.host, replies: list(read?.replies), aliases: list(read?.aliases), user: typeof read?.user === 'string' ? read.user.trim() : '', times: read?.times && typeof read.times === 'object' ? read.times : {}, now: typeof read?.now === 'string' ? read.now : '', near: list(read?.near), partners: list(read?.partners), young: list(read?.young), silence: Number.isSafeInteger(read?.silence) ? read.silence : 0, regulars: typeof read?.regulars === 'function' ? read.regulars : list(read?.regulars) };
     queueMicrotask(() => { fetched = null; });
   }
   return fetched;
 }
 export function relationsProjection(state, met = []) {
-  const v = state?.values || {}, { replies, aliases, user, times, partners: told } = relationsHost(state), used = relationsTracking(v) ? replies : null, partners = told.length ? told : [...rivalPlayerPartners(v)];
-  const parts = [v['npcRelations.data'], v['npcRelations.absorbed'], used, user, aliases.join('|'), met.join('|'), partners.join('|')];
+  const v = state?.values || {}, { replies, aliases, user, times, partners: told, young } = relationsHost(state), used = relationsTracking(v) ? replies : null, partners = told.length ? told : [...rivalPlayerPartners(v)];
+  const parts = [v['npcRelations.data'], v['npcRelations.absorbed'], used, user, aliases.join('|'), met.join('|'), partners.join('|'), young.join('|'), v['familyTree.bots'], v['world.cast']];
   if (memo && memo.parts.every((part, index) => part === parts[index])) return memo.view;
-  const view = projectRelations(v['npcRelations.data'], used, { absorbed: v['npcRelations.absorbed'], user, aliases, met, partners, timeAt: index => typeof times[index] === 'string' ? times[index] : '' });
+  const view = projectRelations(v['npcRelations.data'], used, { absorbed: v['npcRelations.absorbed'], user, aliases, met, partners, young: () => [...young, ...youngPeople(v)], timeAt: index => typeof times[index] === 'string' ? times[index] : '' });
   memo = { parts, view };
   return view;
 }

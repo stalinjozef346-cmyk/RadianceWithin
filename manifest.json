@@ -1,7 +1,7 @@
 {
   "display_name": "Radiance Within",
   "author": "Radiance Within contributors; attribution in NOTICE.md",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "minimum_client_version": "1.19.0",
   "loading_order": 90,
   "js": "index.js",

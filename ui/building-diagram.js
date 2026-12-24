@@ -39,7 +39,8 @@ export function markerInk(color) {
   const channels = [1, 3, 5].map(index => parseInt(safe.slice(index, index + 2), 16) / 255).map(value => value <= .04045 ? value / 12.92 : Math.pow((value + .055) / 1.055, 2.4));
   return channels[0] * .2126 + channels[1] * .7152 + channels[2] * .0722 > .32 ? '#132331' : '#FFFFFF';
 }
-const textWidth = (text, font = 14) => Array.from(String(text)).reduce((sum, letter) => sum + (/[ilI1.,' ]/.test(letter) ? .29 : /[MW@]/.test(letter) ? .9 : /[^\u0000-\u00ff]/.test(letter) ? .95 : .56) * font, 0);
+// How wide a sign's text is, as SillyTavern's own font (Noto Sans) draws it: the widest of the usual ones.
+const textWidth = (text, font = 14) => Array.from(String(text)).reduce((sum, letter) => sum + (/[iljI.,:' ]/.test(letter) ? .3 : /[frt()·-]/.test(letter) ? .42 : /[mwMW@%]/.test(letter) ? .93 : /[^\u0000-\u00ff]/.test(letter) ? .95 : /[A-Z&]/.test(letter) ? .7 : .6) * font, 0);
 function fittedText(value, width, font = 14) {
   const letters = Array.from(String(value || 'Room'));
   if (textWidth(letters.join(''), font) <= width) return letters.join('');

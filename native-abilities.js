@@ -8,12 +8,12 @@
 import { abilitiesPrompt, abilitiesReplyEntries, parseAbilitiesReply, projectAbilities } from './ui/abilities-model.js';
 import { latestReply } from './ui/world-changes.js';
 import { bodyTracking } from './native-body.js';
-import { createStoryTime } from './native-story-time.js';
+import { storyTime } from './native-story-time.js';
 import { hiddenMark, isStoryReply } from './ui/reply-blocks.js';
 import { hasNamed } from './ui/story-names.js';
+import { attachStorySlot } from './native-story-slot.js';
 
 const SLOT = 'radiance-within:abilities';
-const STORY_TYPES = ['normal', 'swipe', 'regenerate', 'continue'];
 
 // Every reply version that carries an Abilities update, oldest first.
 export function createAbilitiesReader() {
@@ -42,23 +42,13 @@ export const abilitiesTracking = values => abilitiesOn(values) && values['abilit
 export const absorbedTail = values => ({ index: Number.isSafeInteger(values?.['abilities.tailIndex']) ? values['abilities.tailIndex'] : -1, keys: Array.isArray(values?.['abilities.tailKeys']) ? values['abilities.tailKeys'] : [] });
 
 export function attachAbilities({ getContext, currentScope, storage, isReleaseSelected }) {
-  const { eventSource, eventTypes, event_types } = getContext();
-  const types = eventTypes ?? event_types;
-  const listeners = [];
-  const read = createAbilitiesReader(), storyTime = createStoryTime();
-  let epoch = 0, slot = false, owner = null, disposed = false;
-  const on = (key, fn) => { if (types?.[key]) { listeners.push([types[key], fn]); eventSource.on(types[key], fn); } };
+  const read = createAbilitiesReader();
   function values(scope) {
     if (!scope || currentScope() !== scope) return null;
     try { const v = JSON.parse(storage.getItem(scope))?.values; return v && typeof v === 'object' ? v : null; } catch { return null; }
   }
   const enabled = scope => abilitiesOn(values(scope));
   const userName = () => { const name = getContext().name1; return typeof name === 'string' ? name.trim().slice(0, 80) : ''; };
-  function clear() {
-    epoch++;
-    owner = null;
-    if (slot) { slot = false; getContext().setExtensionPrompt(SLOT, '', -1, 0, false, 0); }
-  }
   // The stored abilities with the replies' reports on top.
   const abilitiesOf = (v, chat, skip, user) => projectAbilities(v['abilities.items'] ?? [], abilitiesTracking(v) ? read(chat, { skip }) : [], {
     absorbed: v['abilities.absorbed'], playerNames: [user], tail: absorbedTail(v), filled: typeof v['abilities.filled'] === 'boolean' ? v['abilities.filled'] : null, timeAt: index => storyTime(v, chat, skip, user).timeAt(index) });
@@ -73,25 +63,7 @@ export function attachAbilities({ getContext, currentScope, storage, isReleaseSe
     const user = userName();
     return abilitiesPrompt(abilitiesOf(v, chat, skip, user), { user, tracking: abilitiesTracking(v), body: bodyTracking(v), latest: skip < 0 ? last + 1 : last });
   }
-  async function start(type, options, dryRun) {
-    if (dryRun !== false) return;
-    clear();
-    const kind = type || 'normal';
-    if (!STORY_TYPES.includes(kind) || options?.automatic_trigger || options?.quiet_prompt || options?.quietToLoud || options?.signal?.aborted) return;
-    const scope = currentScope(), chat = getContext().chat, version = epoch;
-    const current = () => !disposed && version === epoch && getContext().chat === chat && enabled(scope) && !options?.signal?.aborted;
-    if (!current()) return;
-    try {
-      if (await isReleaseSelected() !== true || !current()) return;
-      const prompt = promptFor(scope, kind);
-      if (!prompt || !current()) return;
-      owner = scope; slot = true;
-      // ST 1.19 IN_CHAT, depth zero, system role. Excluded from World Info scanning.
-      getContext().setExtensionPrompt(SLOT, prompt, 1, 0, false, 0, async () => current() && await isReleaseSelected() === true && current());
-    } catch { if (version === epoch) clear(); }
-  }
-  on('GENERATION_STARTED', start);
-  for (const type of ['CHAT_COMPLETION_SETTINGS_READY', 'GENERATION_ENDED', 'GENERATION_STOPPED', 'CHAT_CHANGED', 'CHAT_LOADED', 'CHAT_DELETED', 'GROUP_CHAT_DELETED', 'CHAT_RENAMED', 'PERSONA_CHANGED']) on(type, clear);
+  const slot = attachStorySlot({ getContext, currentScope, isReleaseSelected, name: SLOT, isOn: enabled, write: promptFor });
   return {
     // Abilities updates in the active transcript, for the workspace to show.
     // `times` holds the story time at each reply that used one.
@@ -107,7 +79,7 @@ export function attachAbilities({ getContext, currentScope, storage, isReleaseSe
       const last = latestReply(chat);
       return { view: abilitiesOf(v, chat, -1, userName()), tracking: abilitiesTracking(v), latest: Number.isSafeInteger(last) && last >= 0 ? last + 1 : null, user: userName() };
     },
-    refresh() { if (slot && !enabled(owner)) clear(); },
-    dispose() { disposed = true; clear(); for (const [type, fn] of listeners) (eventSource.removeListener ?? eventSource.off).call(eventSource, type, fn); },
+    refresh: slot.refresh,
+    dispose: slot.dispose,
   };
 }
