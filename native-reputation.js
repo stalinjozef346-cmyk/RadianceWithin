@@ -29,7 +29,7 @@ export function createFameReader() {
       if (index === skip || !isStoryReply(message) || typeof message.mes !== 'string' || message.mes.length > 100000) continue;
       let cached = cache.get(message);
       if (!cached || cached.text !== message.mes || cached.swipe !== message.swipe_id) {
-        const parsed = /Fame_Update/i.test(message.mes) ? parseFameReply(message.mes) : null;
+        const parsed = /Fame_Update|Player_Reputation/i.test(message.mes) ? parseFameReply(message.mes) : null;
         cached = { text: message.mes, swipe: message.swipe_id, entries: parsed ? fameReplyEntries(message, parsed, 0) : [], people: namesIn(message.mes) };
         cache.set(message, cached);
       }

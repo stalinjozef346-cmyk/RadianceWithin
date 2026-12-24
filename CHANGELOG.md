@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.2 (2026-12-24)
+
+- Story language: a new choice, "Neutral (mixed languages)". The narration follows the language you write in, and in dialogue each character speaks the language they really would, in its own script. You can write in English while a Russian character answers in Russian. Characters understand only the languages they know, and nothing is translated unless somebody in the scene does so or you ask for it. Trackers and character thoughts stay in the language of the narration. English is still the setting you start with.
+- Family Tree, NPC Relationships and Fame: an update is no longer lost when the AI gives it the name of the record it was shown (seen with Gemini).
+
+All tests passed on this version. The neutral choice was tried with one real story reply in SillyTavern: a Russian fisherman answered in Russian to a message in English, the merchant beside him spoke English and understood nothing, and the trackers were read. The second point was found in that reply and tested with written examples only.
+
+If you find a mistake, please open an issue and say what the reply contained and what the extension showed.
+
 ## 0.5.1 (2026-12-24)
 
 - World State, who is in the scene: people no longer follow you from room to room for the rest of the story. Before, only a line saying that they left took them out, so dozens of characters could end up in one bedroom. Now whoever the reply does not speak of stays behind when the story moves to another place, comes back when the story returns there and names them, and is gone when no reply speaks of them for 16 messages.

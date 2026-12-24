@@ -99,6 +99,22 @@ test('every kind of preset receives the language and the pronouns exactly once',
   }
 });
 
+test('with the neutral choice the narration follows the player and each character speaks their own language', async () => {
+  for (const kind of ['tags', 'live', 'fixed']) for (const type of ['normal', 'swipe', 'regenerate', 'continue']) {
+    const h = host(PRESETS[kind](), { 'story.language': 'Mixed' }), { text, rules } = await h.sent(type), about = `${kind}, ${type}`;
+    assert.equal(rules, 1, about);
+    assert.doesNotMatch(text, /EXCEPT THINKING MUST BE IN|\{\{user\}\}|\[\[/, about);
+    assert.match(text, /THIS STORY MIXES LANGUAGES\.[\s\S]*the language Ada’s messages are written in[\s\S]*each character speaks the language they would really speak[\s\S]*Do not translate/, about);
+    // The records stay readable for the trackers, and the player can read the thoughts.
+    assert.match(text, /stays in English, exactly as given[\s\S]*Only the free text in their fields is in the narration’s language, thoughts included/, about);
+    h.close();
+  }
+  assert.ok(languageRule('Mixed').length < 2400, `${languageRule('Mixed').length} characters`);
+  for (const said of ['mixed', 'Neutral', 'Neutral (mixed languages)']) assert.equal(storyLanguage(said), 'Mixed');
+  const reply = 'The guard lowers his spear. "Стой! Кто идёт?"\n\n<!--\n<World_Update>\nLoc: North gate, Riverstead\nDmitri.Position: Standing before the gate\nDmitri.Mood: Wary\n</World_Update>\n-->';
+  assert.equal(parseWorldReply(reply).ops.filter(op => op.who === 'Dmitri').length, 2);
+});
+
 test('the English rule and the pronoun lines are the ones a tag preset always received', async () => {
   const h = host(PRESETS.tags(), {});
   const texts = await h.request();
@@ -223,9 +239,14 @@ test('the Settings page has the card with and without a chat, and takes a langua
   try {
     target('storyLanguage', 'Polish');
     assert.equal(state.values['story.language'], 'Polish'); assert.equal(chosen(), 'Polish'); assert.doesNotMatch(html(), /storyLanguageOther/);
+    assert.doesNotMatch(html(), /each character speaks their own language/);
+    target('storyLanguage', 'Mixed');
+    assert.equal(chosen(), 'Mixed'); assert.match(html(), />Neutral \(mixed languages\)<\/option>/); assert.match(html(), /each character speaks their own language/);
+    target('storyLanguage', ''); assert.match(html(), /Neutral \(mixed languages\) is used until you type a name/);
+    target('storyLanguage', 'Polish');
     // Until a name is typed the language in use stays in use, and the page says so.
     target('storyLanguage', '');
-    assert.equal(state.values['story.language'], 'Polish'); assert.equal(chosen(), ''); assert.match(html(), /Polish is used until you type a name/);
+    assert.equal(state.values['story.language'], 'Polish'); assert.equal(chosen(), ''); assert.match(html(), /Polski \(Polish\) is used until you type a name/);
     target('storyLanguageOther', 'Low German', 'input');
     assert.equal(state.values['story.language'], 'Low German');
     assert.equal(target('storyLanguageOther', 'Low/German').value, ''); assert.equal(state.values['story.language'], 'Polish'); assert.equal(toasts.length, 1);

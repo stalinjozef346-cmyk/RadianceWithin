@@ -62,14 +62,17 @@ export const BLOCK_PLACEMENT = 'right after the story, before the final <Blocks>
 const MAX_TEXT = 100000;
 const MAX_OPENERS = 32;
 const ALT = HIDDEN_BLOCK_TAGS.join('|');
-const ANY = ALL_HIDDEN_TAGS.join('|');
+// A model sometimes gives an update the name of the record it was shown. In a comment that can
+// only be the update.
+const MISNAMED = Object.freeze({ Current_Family: 'Family_Update', Current_Relations: 'Relations_Update', Player_Reputation: 'Fame_Update' });
+const ANY = [...ALL_HIDDEN_TAGS, ...Object.keys(MISNAMED)].join('|');
 const OPENER = new RegExp(`<(?:${ANY})>`, 'gi');
 const CLOSER = new RegExp(`</(?:${ANY})>`, 'i');
 const NESTED = new RegExp(`</?(?:${ANY})>`, 'i');
 const BLOCK = new RegExp(`<(${ALT})>([\\s\\S]*?)</\\1>`, 'gi');
 const BLOCK_IN_COMMENT = new RegExp(`<(${ANY})>([\\s\\S]*?)</\\1>`, 'gi');
 const CLOSE_AT_END = new RegExp(`</(${ALT})>$`, 'i');
-const TAG_NAMES = new Map(ALL_HIDDEN_TAGS.map(tag => [tag.toLowerCase(), tag]));
+const TAG_NAMES = new Map([...ALL_HIDDEN_TAGS.map(tag => [tag, tag]), ...Object.entries(MISNAMED)].map(([tag, name]) => [tag.toLowerCase(), name]));
 const canonical = name => TAG_NAMES.get(String(name).toLowerCase()) || name;
 const accepts = (name, body) => !(['World_Update', 'World_State'].includes(canonical(name)) && /^\s*\[/.test(body));
 
@@ -90,6 +93,11 @@ export function locateHiddenBlocks(text) {
     if (overlaps(start, end) || !accepts(name, body) || (!inComment && COMMENT_ONLY_TAGS.includes(canonical(name)))) return false;
     if (!NESTED.test(body)) { found.push({ start, end, name: canonical(name), body }); return true; }
     const offset = start + name.length + 2, inner = [];
+    // Around the update itself, the record's name says nothing.
+    if (canonical(name).toLowerCase() !== name.toLowerCase()) {
+      for (const match of body.matchAll(BLOCK_IN_COMMENT)) add(offset + match.index, offset + match.index + match[0].length, match[1], match[2], true);
+      return true;
+    }
     let rest = '', last = 0;
     for (const match of body.matchAll(new RegExp((inComment ? BLOCK_IN_COMMENT : BLOCK).source, 'gi'))) {
       if (canonical(match[1]) === canonical(name) || NESTED.test(match[2]) || !accepts(match[1], match[2])) return false;

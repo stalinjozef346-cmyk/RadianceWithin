@@ -31,7 +31,7 @@ export function createRelationsReader() {
     if (!Array.isArray(chat)) return replies;
     for (let index = 0; index < chat.length; index++) {
       const message = chat[index];
-      if (index === skip || !isStoryReply(message) || typeof message.mes !== 'string' || message.mes.length > 100000 || !/Relations_Update/i.test(message.mes) && !hasNamed(message.mes)) continue;
+      if (index === skip || !isStoryReply(message) || typeof message.mes !== 'string' || message.mes.length > 100000 || !/Relations_Update|Current_Relations/i.test(message.mes) && !hasNamed(message.mes)) continue;
       let cached = cache.get(message);
       if (!cached || cached.text !== message.mes || cached.swipe !== message.swipe_id || cached.called !== called) {
         const parsed = parseRelationsReply(message.mes, names);

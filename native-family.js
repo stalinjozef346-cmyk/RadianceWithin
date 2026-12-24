@@ -21,7 +21,7 @@ export function createFamilyReader() {
     if (!Array.isArray(chat)) return replies;
     for (let index = 0; index < chat.length; index++) {
       const message = chat[index];
-      if (index === skip || !isStoryReply(message) || typeof message.mes !== 'string' || message.mes.length > 100000 || !/Family_Update/i.test(message.mes)) continue;
+      if (index === skip || !isStoryReply(message) || typeof message.mes !== 'string' || message.mes.length > 100000 || !/Family_Update|Current_Family/i.test(message.mes)) continue;
       let cached = cache.get(message);
       if (!cached || cached.text !== message.mes || cached.swipe !== message.swipe_id) {
         const parsed = parseFamilyReply(message.mes);

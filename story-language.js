@@ -7,9 +7,11 @@ export const PRONOUNS_KEY = 'story.pronouns';
 export const languageDefaults = Object.freeze({ [LANGUAGE_KEY]: 'English', [PRONOUNS_KEY]: '' });
 export const LANGUAGE_LENGTH = 40;
 
+// No single language: the narration follows the player, and each character speaks their own.
+export const MIXED = 'Mixed';
 // value: the name the AI is given, and what is saved. label: each language by its own name first.
 export const LANGUAGES = Object.freeze([
-  ['English'], ['Arabic', 'العربية'], ['Chinese (Simplified)', '简体中文', 'Chinese, Simplified'], ['Chinese (Traditional)', '繁體中文', 'Chinese, Traditional'],
+  [MIXED, 'Neutral', 'mixed languages'], ['English'], ['Arabic', 'العربية'], ['Chinese (Simplified)', '简体中文', 'Chinese, Simplified'], ['Chinese (Traditional)', '繁體中文', 'Chinese, Traditional'],
   ['Czech', 'Čeština'], ['Danish', 'Dansk'], ['Dutch', 'Nederlands'], ['Finnish', 'Suomi'], ['French', 'Français'], ['German', 'Deutsch'], ['Greek', 'Ελληνικά'],
   ['Hebrew', 'עברית'], ['Hindi', 'हिन्दी'], ['Hungarian', 'Magyar'], ['Indonesian', 'Bahasa Indonesia'], ['Italian', 'Italiano'], ['Japanese', '日本語'],
   ['Korean', '한국어'], ['Norwegian', 'Norsk'], ['Polish', 'Polski'], ['Portuguese (Brazil)', 'Português', 'Portuguese, Brazil'], ['Romanian', 'Română'],
@@ -27,6 +29,7 @@ export function readLanguage(value) {
 // Old chats have no language yet, and a damaged one is no reason to refuse the chat.
 export const storyLanguage = value => readLanguage(value) || languageDefaults[LANGUAGE_KEY];
 export const isListedLanguage = value => LANGUAGES.some(item => item.value === value);
+export const languageLabel = value => LANGUAGES.find(item => item.value === value)?.label ?? value;
 
 const PRONOUN_LINES = Object.freeze({
   he: '{{user}} is male. Always portray and address him as such.',
@@ -38,12 +41,18 @@ export const storyPronouns = value => Object.hasOwn(PRONOUN_LINES, value) ? valu
 
 // The hidden updates are read by code that knows their fixed words, English month names and
 // English times ("within 3 days"), so the rule for another language says what stays in English.
-const readByCode = name => 'The hidden updates and trackers are the one exception, because a program reads them. In them, every tag, section name, field name, ' +
+const readByCode = (name, story = 'the story') => 'The hidden updates and trackers are the one exception, because a program reads them. In them, every tag, section name, field name, ' +
   'fixed word (such as none, nothing, only, yes or no) and word taken from a list you are given (kinds, levels, steps, tones, body parts, family ties) stays in English, exactly as given. ' +
   'Digits and the marks : | ( ) are the plain ASCII ones. Clock times are HH:MM. Ages are in digits, as age 24. Dates are day Month, Year, such as 1 May, Year 417, with English month names or the invented ones of the story’s own calendar. When and Due are in English too, such as within 3 days or tomorrow evening. ' +
   'In Loc, the room, the floor and the kind of building are in English, such as common room, La Paloma Inn. ' +
-  `Only the free text in their fields is in ${name}. A name, title or currency already in the records keeps exactly the spelling it has there, whatever the story writes; a new one is spelled as in the story, in its basic form.`;
+  `Only the free text in their fields is in ${name}. A name, title or currency already in the records keeps exactly the spelling it has there, whatever the story writes; a new one is spelled as in ${story}, in its basic form.`;
+const MIXED_RULE = `[LANGUAGE RULE]
+THIS STORY MIXES LANGUAGES.
+- Narration, and all else outside dialogue: the language {{user}}’s messages are written in. Lines quoted in another language do not change it.
+- Dialogue: each character speaks the language they would really speak at that moment, in its own script, and keeps to it although {{user}} writes in another. Someone who speaks Russian answers in Russian, even when {{user}} writes in English. They use {{user}}’s language only as far as they know it and have a reason to. Someone for whom the card, the lore and the story name no other language speaks the narration’s.
+- Characters understand only the languages they know. Do not translate or explain what is said in another language, unless someone in the scene does so or {{user}} asks for it.`;
 export function languageRule(value) {
+  if (storyLanguage(value) === MIXED) return `${MIXED_RULE}\n${readByCode('the narration’s language, thoughts included', 'the narration')}`;
   const name = storyLanguage(value), rule = `[LANGUAGE RULE]\nALL OUTPUT EXCEPT THINKING MUST BE IN ${name.toUpperCase()} ONLY.`;
   return name === languageDefaults[LANGUAGE_KEY] ? rule : `${rule}\n${readByCode(name)}`;
 }

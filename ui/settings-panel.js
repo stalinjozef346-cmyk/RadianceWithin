@@ -1,6 +1,6 @@
 import { esc, field, icon, card, select, switchRow } from './ui.js';
 import { SYSTEMS, systemRow } from './systems.js';
-import { LANGUAGES, LANGUAGE_KEY, LANGUAGE_LENGTH, PRONOUNS, PRONOUNS_KEY, isListedLanguage, languageDefaults, readLanguage, storyLanguage } from '../story-language.js';
+import { LANGUAGES, LANGUAGE_KEY, LANGUAGE_LENGTH, MIXED, PRONOUNS, PRONOUNS_KEY, isListedLanguage, languageDefaults, languageLabel, readLanguage, storyLanguage } from '../story-language.js';
 
 export const settingsDefaults = { ...languageDefaults };
 
@@ -12,9 +12,9 @@ function renderLanguageCard(state) {
   const typed = !listed || (before !== null && language !== before) ? language : '';
   const options = LANGUAGES.map(item => `<option value="${esc(item.value)}"${!other && item.value === language ? ' selected' : ''}>${esc(item.label)}</option>`).join('');
   return card('Story language', 'The language your story is written in, and how it refers to your character.', `<div class="form-grid">${
-    field('Language', `<span class="select-wrap"><select name="storyLanguage">${options}<option value=""${other ? ' selected' : ''}>Another language…</option></select>${icon('down')}</span>`)}${
+    field('Language', `<span class="select-wrap"><select name="storyLanguage">${options}<option value=""${other ? ' selected' : ''}>Another language…</option></select>${icon('down')}</span>`, !other && language === MIXED ? 'The narration follows the language you write in. In dialogue, each character speaks their own language.' : '')}${
     field('Your character’s pronouns', select(PRONOUNS_KEY, PRONOUNS, state))}${
-    other ? field('Name of the language', `<input name="storyLanguageOther" maxlength="${LANGUAGE_LENGTH}" value="${esc(typed)}" autocomplete="off">`, typed ? '' : `${language} is used until you type a name.`) : ''}</div>`, 'settings-language');
+    other ? field('Name of the language', `<input name="storyLanguageOther" maxlength="${LANGUAGE_LENGTH}" value="${esc(typed)}" autocomplete="off">`, typed ? '' : `${languageLabel(language)} is used until you type a name.`) : ''}</div>`, 'settings-language');
 }
 export function handleLanguageInput(event, api) {
   const { name, value } = event.target ?? {}, values = api.state.values;
