@@ -37,7 +37,7 @@ function validateState(value) {
 export function openWorkspace({key, storage, rawStorage = storage, isCurrent, hasChat = true, sharing, setSharing, parseForFrame = JSON.parse, readPresetName, readPresetMode, readReleaseStatus,
   readStoryUpdates, requestStoryUpdate,
   lookupFamilyCards,
-  currentSpeaker, inspectDialogue, didSave, queuePublicContext, publicContextStatus, readNotebook, readWorldState, readBonds, readAbilities, readReputation, readRivals, readFamily, readRelations, readSeeds, readBody, readQuests, readColors, readBlocks, readWriting, useRelease, presetEdited, readActiveLore, dev, freshState, closeWorkspace}) {
+  currentSpeaker, inspectDialogue, didSave, queuePublicContext, publicContextStatus, readNotebook, readWorldState, readWorldChanges, readBonds, readAbilities, readReputation, readRivals, readFamily, readRelations, readSeeds, readBody, readQuests, readColors, readBlocks, readWriting, useRelease, presetEdited, readActiveLore, dev, freshState, closeWorkspace}) {
   let previous;
   let read = false;
   let damaged = false;
@@ -90,6 +90,10 @@ export function openWorkspace({key, storage, rawStorage = storage, isCurrent, ha
     readWorldState() {
       assertCurrent();
       return parseForFrame(JSON.stringify(readWorldState?.() ?? null));
+    },
+    readWorldChanges() {
+      assertCurrent();
+      return parseForFrame(JSON.stringify(readWorldChanges?.() ?? null));
     },
     readBonds() {
       assertCurrent();
@@ -181,7 +185,6 @@ export function openWorkspace({key, storage, rawStorage = storage, isCurrent, ha
     devRemove(id) { return needDev().store.remove(String(id)) === true; },
     devExport(id) { return copy(needDev().store.exportFiles(String(id))); },
     devFrameStatus() { return copy(needDev().frameStatus()); },
-    devSetFollow(on) { return needDev().setFollow?.(on === true) === true; },
     async devInstallFrame(options) { const result = await needDev().installFrame({ overwrite: options?.overwrite === true }); assertCurrent(); return copy(result); },
     readReleaseStatus() {
       assertCurrent();

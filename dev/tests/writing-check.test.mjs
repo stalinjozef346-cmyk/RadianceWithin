@@ -205,8 +205,6 @@ test('The Writing Check page shows each finding with its preset rule, and ignore
   // In a chat it shows what the chat side read.
   const chat = { values: { ...freshChatState().values }, nativeMode: true, host: { writing: { on: true, findings: [], scanned: 3, window: 10, latest: 7 } } };
   assert.match(renderWritingCheck(chat), /Read the last 3 story replies of this chat\. No habit returns often enough to note\./);
-  // Off: nothing is read.
-  assert.match(renderWritingCheck({ values: { ...chat.values, 'writing.enabled': false }, nativeMode: true, host: chat.host }), /The writing check is off for this chat/);
   // Without the reminder there is no "In the reminder" badge and no note.
   assert.doesNotMatch(renderWritingCheck({ values: { ...state.values, 'writing.note': false }, nativeMode: false }), /In the reminder|The reminder the next/);
 });

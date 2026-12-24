@@ -602,6 +602,8 @@ export function dismissStoryMarks(data, marks) {
 // Members the Family Tree records as the player's partner, by folded name.
 export function rivalPlayerPartners(values) {
   const names = new Set();
+  // While the Family Tree is off, nobody is known as a partner from it.
+  if (values?.['familyTree.enabled'] === false) return names;
   for (const bot of Array.isArray(values?.['familyTree.bots']) ? values['familyTree.bots'] : []) {
     const members = Array.isArray(bot?.members) ? bot.members : [], self = members.find(member => member?.kind === 'user');
     if (!self) continue;

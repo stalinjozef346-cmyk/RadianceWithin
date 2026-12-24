@@ -1,5 +1,5 @@
 // Quests & Tasks for story replies. While its block is in the chat's block stack
-// and tracking is not paused, each story reply receives the player's open quests
+// and it is switched on, each story reply receives the player's open quests
 // and may report what was offered, accepted, moved on, finished or given up in a
 // hidden <Quests_Update> block. Nothing is written back here: the workspace and
 // the pop-up read the active transcript, so swipes, edits and deleted replies
@@ -88,9 +88,9 @@ export function attachQuests({ getContext, currentScope, storage, isReleaseSelec
     // The journal as it stands now, for the World State pop-up.
     view() {
       const scope = currentScope(), v = values(scope);
-      if (!v) return null;
-      const tracking = v['questState.tracking'] !== false, view = questsOf(v, tracking ? read(getContext().chat) : [], userName());
-      return { 'questState.records': view.records, questTracking: tracking, questUpdate: view.lastUpdate };
+      if (!questsTracked(v)) return null;
+      const view = questsOf(v, read(getContext().chat), userName());
+      return { 'questState.records': view.records, questUpdate: view.lastUpdate };
     },
     refresh() { if (slot && !questsTracked(values(currentScope()))) clear(); },
     dispose() { disposed = true; clear(); for (const [type, fn] of listeners) (eventSource.removeListener ?? eventSource.off).call(eventSource, type, fn); },

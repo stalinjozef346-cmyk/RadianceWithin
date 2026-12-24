@@ -1,4 +1,5 @@
-import { badge, card, esc, field, get, icon, toggle } from './ui.js';
+import { badge, card, esc, field, get, icon } from './ui.js';
+import { systemOn, systemRow } from './systems.js';
 import { findSpeaker, foldSpeaker } from './speaker-colors.js';
 
 // The palette: in a chat, each name and color is sent with every story reply
@@ -41,7 +42,7 @@ function assignmentCard(item, observations = []) {
 
 // The colors the story chose itself for speakers you have not given one.
 function storyPicks(state, list) {
-  if (!state.nativeMode) return [];
+  if (!state.nativeMode || !systemOn(state.values, 'colors')) return [];
   let story = [];
   try { story = state.host?.colors?.story; } catch { story = []; }
   // Whoever spoke last comes first.
@@ -65,11 +66,11 @@ export function renderDialogueColors(state) {
   const picks = storyPicks(state, list);
   const observed = state.host?.inspectDialogue?.() || [];
   const away = state.host?.hasChat === false;
-  const own = toggle('addons.color', 'Dialogue Colors', away?'Story replies color each speaker’s quoted speech. The story picks a color for every new speaker by itself and keeps it for the rest of that chat. With a fixed Radiance Within preset, also switch on its Dialogue Colors card in Prompt Manager.':state.nativeMode?'Story replies color each speaker’s quoted speech. The story picks a color for every new speaker by itself, and it is saved below so they keep it for the rest of the chat. Change any of them, or add your own, and the story uses your choice. With a fixed Radiance Within preset, also switch on its Dialogue Colors card in Prompt Manager.':'Story replies color each speaker’s quoted speech with the colors below.', state, false);
+  const own = systemRow(state, 'colors', away?'Story replies color each speaker’s quoted speech. The story picks a color for every new speaker by itself and keeps it for the rest of that chat. With a fixed Radiance Within preset, also switch on its Dialogue Colors card in Prompt Manager.':state.nativeMode?'Story replies color each speaker’s quoted speech. The story picks a color for every new speaker by itself, and it is saved below so they keep it for the rest of the chat. Change any of them, or add your own, and the story uses your choice. With a fixed Radiance Within preset, also switch on its Dialogue Colors card in Prompt Manager.':'Story replies color each speaker’s quoted speech with the colors below.');
   if (away) return card('Character colors', 'Give every voice a color that fits.', own + '<div class="dc-empty"><p>Each chat keeps its own character colors. Open a chat to see or change them.</p></div>', 'dialogue-colors-panel');
   return card('Character colors', 'Give every voice a color that fits.', own +
     `<div class="dc-section-head"><div><h3>Character palette</h3><p>Your choices stay with each character when you edit their name or notes.</p></div>${button(`${icon('plus')} Add character`, 'new')}</div>
-    <div class="dc-preview-label">${badge(state.nativeMode?'Sent with each reply':'Local palette')}<span>${state.nativeMode?'While Dialogue Colors is on, each story reply is told these colors. When there are more than 24, it hears of the people around lately and of your own choices. A name you add yourself should be the one the story uses.':'The reading sample uses the traveler and keeper colors when assigned.'}</span></div>
+    <div class="dc-preview-label">${!state.nativeMode?badge('Local palette'):systemOn(state.values,'colors')?badge('Sent with each reply'):''}<span>${state.nativeMode?'While Dialogue Colors is on, each story reply is told these colors. When there are more than 24, it hears of the people around lately and of your own choices. A name you add yourself should be the one the story uses.':'The reading sample uses the traveler and keeper colors when assigned.'}</span></div>
     ${list.length || picks.length ? `<div class="dc-assignment-grid">${list.map(item => assignmentCard(item,observed.filter(row => row.assignment===item.id))).join('')}${picks.map(storyCard).join('')}</div>` : `<div class="dc-empty"><p>${state.nativeMode ? 'No character colors yet. With Dialogue Colors on, the story gives each new speaker a color and it shows up here. You can also add one yourself.' : 'No character colors yet. Add a character to start your palette.'}</p></div>`}
     `, 'dialogue-colors-panel');
 }

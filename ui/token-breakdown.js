@@ -2,7 +2,7 @@ import { getEngineSizes } from './engine-sizes.js';
 // A count requires a measurement of the assembled host request.
 // Public source lengths from the bundled default release, in Unicode code points.
 // The source comparison regression verifies these against the preset distribution.
-export const publicSectionSizes = Object.freeze({core:135836, planning:8561, style:70002});
+export const publicSectionSizes = Object.freeze({core:135850, planning:8564, style:70005});
 
 export function getTokenSummary() {
   return { total: null, complete: false, label: '—', ariaLabel: 'Prompt token count unavailable' }; // Handoff §7: unknown totals show an em dash, so the badge fits beside the title.

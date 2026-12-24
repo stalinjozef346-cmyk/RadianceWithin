@@ -1,23 +1,26 @@
-import { esc, field, get, icon, toggle, touched } from './ui.js';
+import { card, esc, field, get, icon, toggle, touched } from './ui.js';
 import { BODY_REGIONS, BODY_ORGANS, BODY_CONDITIONS, BODY_TRACKER_PRESETS, INJURY_LEVELS, UNASSESSED, bodyScenario, getBodyRecords, normalizeBodyValue, setBodyProjector } from './body-state-model.js';
 import { renderBodyDiagram, conditionIcon, injuryLevel } from './body-diagram.js';
-import { BODY_ABSORBED_MAX, bodyValues, projectBody, storedBody } from './body-tracking.js';
+import { BODY_ABSORBED_MAX, bodyHistory, bodyPrompt, bodyValues, projectBody, storedBody } from './body-tracking.js';
+import { normalizeOff } from './world-model.js';
+import { worldParts, worldView } from './world-panels.js';
 
 // An editable roleplay display. In a chat, each story reply may report a change to
 // the player's body in a hidden block; the records shown here are the stored ones
 // with those reports applied. No medical simulation.
 const tracking = state => get(state, 'bodyState.tracking', true) !== false;
-let fetched = { at: 0, host: null, replies: [], latest: 0 };
-function bodyReplies(state) {
-  if (!state?.nativeMode || !tracking(state)) return [];
+let fetched = { at: 0, host: null, replies: [], user: '' };
+function hostReplies(state) {
+  if (!state?.nativeMode) return [];
   // The host is asked at most twice a second: one render reads the records many times.
   if (fetched.host !== state.host || Date.now() - fetched.at > 500) {
     let body = null;
     try { body = state.host?.body ?? null; } catch { body = null; }
-    fetched = { at: Date.now(), host: state.host, replies: Array.isArray(body?.replies) ? body.replies : [], latest: Number(body?.latest) || 0 };
+    fetched = { at: Date.now(), host: state.host, replies: Array.isArray(body?.replies) ? body.replies : [], user: typeof body?.user === 'string' ? body.user : '' };
   }
   return fetched.replies;
 }
+const bodyReplies = state => tracking(state) && get(state, 'bodyState.enabled', true) !== false ? hostReplies(state) : [];
 let memo = { key: '', view: null };
 function bodyView(state) {
   const replies = bodyReplies(state);
@@ -98,17 +101,6 @@ function trackerSymbol(item) {
   return icon(item.id === 'mana' ? 'spark' : item.id === 'stamina' ? 'bolt' : 'sliders');
 }
 
-function renderTrackers(state) {
-  const list = getBodyRecords(state, 'trackers');
-  return `<section class="bs-resources" aria-label="Body resources">
-    <div class="bs-tracker-list">${list.map(item => `<button type="button" class="bs-resource" style="--resource-color:${color(item.color)}" data-action="body:tracker-edit" data-id="${esc(item.id)}" aria-label="Edit ${esc(item.label)} tracker, ${esc(trackerSummary(item))}">
-      <span class="bs-resource-heading">${trackerSymbol(item)}<span class="bs-resource-name">${esc(item.label)}</span><span class="bs-resource-value ${isPercentTracker(item) ? 'is-percentage' : ''}">${esc(format(isPercentTracker(item) ? percent(item.value, item.max) : item.value))}<small>${isPercentTracker(item) ? '%' : esc(item.unit)}</small></span>${isPercentTracker(item) ? '' : `<span class="bs-resource-max">of ${esc(format(item.max))}${item.unit ? ` ${esc(item.unit)}` : ''}</span>`}<span class="bs-resource-edit" aria-hidden="true">${icon('pen')}<span>Edit</span></span></span>
-      <span class="bs-resource-meter" aria-hidden="true"><i style="width:${percent(item.value, item.max)}%"></i></span>
-    </button>`).join('') || '<p class="bs-empty-small">No trackers yet. Add the resources your story uses.</p>'}</div>
-    <div class="bs-resource-actions">${button(icon('plus'), 'tracker-new', 'aria-label="Add a tracker" title="Add a tracker"', 'bs-small-action')}${button(`${icon('sliders')}<span>Customize</span>`, 'trackers', 'title="Customize resource trackers"', 'bs-text-action')}</div>
-  </section>`;
-}
-
 function equipmentIcon(slot) {
   let path;
   const location = String(slot).replaceAll('_', ' ');
@@ -122,9 +114,9 @@ function equipmentIcon(slot) {
 }
 
 const EQUIPMENT_ZONES = [
-  { id: 'head', label: 'Head', empty: 'No head protection' },
-  { id: 'middle', label: 'Torso & arms', empty: 'No torso or arm protection' },
-  { id: 'lower', label: 'Legs & feet', empty: 'No leg or foot protection' },
+  { id: 'head', label: 'Head' },
+  { id: 'middle', label: 'Torso & arms' },
+  { id: 'lower', label: 'Legs & feet' },
 ];
 function equipmentZone(slot) {
   // The selected protection slot, not an item's name, determines placement.
@@ -139,49 +131,10 @@ function equipmentCard(item) {
     <span class="bs-equipment-icon">${equipmentIcon(item.slot)}</span><span class="bs-equipment-copy"><span class="bs-equipment-top"><strong>${esc(item.name)}</strong><span class="bs-equipment-value">Integrity ${integrity}%</span></span><small>${esc(slotLabel(item.slot))}</small><span class="bs-equipment-meter" style="--integrity-color:${integrityColor(integrity)}" aria-hidden="true"><i style="width:${integrity}%"></i></span></span>
   </button>`;
 }
-function renderArmor(state) {
-  const list = getBodyRecords(state, 'armor');
-  return `<section class="bs-protection" aria-label="Protective gear by body area">
-    <div class="bs-section-title"><h3>Protective gear</h3>${button(icon('plus'), 'armor-new', 'aria-label="Add protective gear" title="Add protective gear"', 'bs-small-action')}</div>
-    <div class="bs-equipment-zones">${EQUIPMENT_ZONES.map(zone => {
-      const items = list.filter(item => equipmentZone(item.slot) === zone.id);
-      return `<section class="bs-equipment-zone bs-equipment-zone-${zone.id}" data-equipment-zone="${zone.id}" aria-label="${esc(zone.label)} protection"><h4>${esc(zone.label)}</h4><div class="bs-equipment-list">${items.map(equipmentCard).join('') || `<p class="bs-equipment-empty">${esc(zone.empty)}${state.nativeMode ? ' recorded' : ''}</p>`}</div></section>`;
-    }).join('')}</div>
-    <p class="bs-equipment-note">Ordinary clothing is not listed.</p>
-  </section>`;
-}
-
 function selectedRecord(state) {
   const { kind, id } = selection(state);
   const list = getBodyRecords(state, kind);
   return list.find(item => item.id === id) || list[0];
-}
-
-function renderSelection(state) {
-  const item = selectedRecord(state);
-  if (!item) return '';
-  const selectedKind = selection(state).kind;
-  const level = injuryLevel(item.severity);
-  return `<section class="bs-selection" aria-label="Selected body area" aria-live="polite" style="--injury-color:${item.severity === 'lost' ? '#C9D5DF' : color(level.color)}">
-    <div class="bs-selection-title"><span class="bs-selection-mark ${item.severity === 'lost' ? 'is-lost' : ''}" aria-hidden="true">${item.severity === 'lost' ? icon('close') : icon(selectedKind === 'organs' ? 'heart' : 'user')}</span><div><span class="bs-eyebrow">Selected ${selectedKind === 'organs' ? 'organ' : 'area'}</span><h3>${esc(areaLabel(selectedKind, item.id))}</h3></div>${button(`${icon('pen')} Edit`, 'area-edit', `data-kind="${selectedKind}" data-id="${esc(item.id)}"`)}</div>
-    <div class="bs-selection-status">${severityChip(item.severity)}${flags(item)}</div>
-    <p class="bs-selection-note">${esc(item.note || (item.severity === UNASSESSED.id ? 'No assessment recorded for this area.' : item.severity === 'healthy' ? 'No injury recorded in this area.' : 'No description yet. Use Edit to add one.'))}</p>
-    ${item.treatment ? `<p class="bs-treatment-note">${conditionIcon('treated')}<span>${esc(item.treatment)}</span></p>` : ''}
-  </section>`;
-}
-
-function renderFindings(state) {
-  const areas = areaRecords(state);
-  const entries = areas.filter(item => hasInjury(item) || item.conditions.length || item.note || item.treatment);
-  const emptyLabel = areas.every(item => item.severity === 'healthy') ? 'All parts healthy' : 'No condition notes';
-  const chosen = selection(state);
-  const row = item => {
-    const current = item.kind === chosen.kind && item.id === chosen.id;
-    return `<button type="button" class="bs-finding"${current ? ' aria-current="true"' : ''} data-action="body:select" data-kind="${item.kind}" data-id="${esc(item.id)}"><span class="bs-finding-bar ${item.severity === 'lost' ? 'is-lost' : ''}" style="--injury-color:${color(injuryLevel(item.severity).color)}" aria-hidden="true"></span><span class="bs-finding-body"><span class="bs-finding-head"><strong>${esc(item.label)}</strong>${severityChip(item.severity)}${item.conditions.length ? `<span class="bs-finding-symbols" aria-hidden="true">${item.conditions.map(id => `<span title="${esc(conditionLabel(id))}">${conditionIcon(id)}</span>`).join('')}</span><span class="bs-visually-hidden">Conditions: ${esc(item.conditions.map(conditionLabel).join(', '))}.</span>` : ''}</span>${item.note ? `<span class="bs-finding-note">${esc(item.note)}</span>` : ''}${item.treatment ? `<small class="bs-finding-treatment">${conditionIcon('treated')}${esc(item.treatment)}</small>` : ''}</span></button>`;
-  };
-  return `<section class="bs-findings" aria-label="Conditions by body part"><div class="bs-findings-heading"><h3>Conditions</h3><span>${entries.length ? `${entries.length} ${entries.length === 1 ? 'part' : 'parts'} recorded` : emptyLabel}</span></div>
-    ${entries.length ? `<div class="bs-findings-grid">${entries.map(row).join('')}</div>` : `<div class="bs-healthy-message">${icon('check')}<p>No injuries or treatments recorded. Your body display stays available.</p></div>`}
-  </section>`;
 }
 
 function renderKey(includeUnassessed) {
@@ -194,57 +147,35 @@ function renderKey(includeUnassessed) {
     <ul class="bs-icon-key" aria-label="Condition icons">${BODY_CONDITIONS.map(item => `<li class="${CARE.has(item.id) ? 'is-care' : ''}">${conditionIcon(item.id)}${esc(item.label)}</li>`).join('')}</ul></section>`;
 }
 
-export function renderBodyHUD(state, { compact = false, idPrefix = 'body-main' } = {}) {
-  if (!get(state, 'bodyState.enabled', true)) return '';
-  recentPart = null;
-  const areas = areaRecords(state);
-  const affected = areas.filter(hasInjury).length;
-  const unassessed = areas.filter(item => item.severity === UNASSESSED.id).length;
-  const status = affected ? `${affected} ${affected === 1 ? 'area' : 'areas'} affected` : unassessed === areas.length ? 'Unassessed' : unassessed ? 'Partly assessed' : 'Healthy';
-  const hint = layer === 'organs' ? 'Select an organ to inspect it.' : 'Select a part to inspect it, or switch to Organs to see the organs.';
-  return `<section class="bs-hud ${compact ? 'bs-hud-compact' : ''}" aria-label="Body State HUD">
-    <header class="bs-hud-header"><div><span class="bs-eyebrow">${icon('user')}Body state</span><h2>Your body, at a glance</h2></div><span class="bs-overall-status ${affected ? 'has-injuries' : unassessed ? '' : 'is-healthy'}">${icon(affected ? 'heart' : unassessed ? 'info' : 'check')}${status}</span></header>
-    ${renderTrackers(state)}
-    <div class="bs-hud-main">
-      <div class="bs-body-column">
-        <div class="bs-layer-controls"><div class="segmented" role="group" aria-label="Anatomy layer">${button('Bones', 'layer', `data-layer="bones" aria-pressed="${layer === 'bones'}"`, layer === 'bones' ? 'selected' : '')}${button('Organs', 'layer', `data-layer="organs" aria-pressed="${layer === 'organs'}"`, layer === 'organs' ? 'selected' : '')}</div><p class="bs-layer-hint">${hint}</p></div>
-        <div class="bs-anatomy-stage">${renderBodyDiagram(state, { layer, selectedKind: selection(state).kind, selectedId: selection(state).id, idPrefix, compact })}</div>
-      </div>
-      <div class="bs-side-column">${renderSelection(state)}${renderArmor(state)}${renderKey(unassessed > 0)}</div>
-    </div>
-    ${renderFindings(state)}
-  </section>`;
-}
-
-// The pop-up's Body State tab, laid out to be read at a glance: your armour and
-// what you wear on the left; the body map in the middle with its status and
-// colour key under it; the trackers as rings at the top right, over the injury
-// history. Choosing a part or a layer stays in the pop-up; an edit opens the
-// Body State page.
+// The body as the pop-up's Body State tab and the Body State page both draw it, to be
+// read at a glance: your armour and what you wear on the left; the body map in the
+// middle with its status and colour key under it; the trackers as rings at the top
+// right, over the injury history. In the pop-up, choosing a part or a layer stays
+// there and an edit opens the page; on the page (page: true) everything is edited in place.
 const LEVEL_RANK = Object.fromEntries(INJURY_LEVELS.map((level, index) => [level.id, index]));
 const ranked = id => typeof id === 'string' && Object.hasOwn(LEVEL_RANK, id);
 const shortLevel = id => SCALE_LABEL[id] || injuryLevel(id).label;
 const injuryCount = state => areaRecords(state).filter(hasInjury).length;
 export { injuryCount as bodyInjuryCount };
 
-function trackerRing(item) {
+function trackerRing(item, page) {
   const share = percent(item.value, item.max), r = 30, round = 2 * Math.PI * r;
   const amount = isPercentTracker(item) ? '' : `${format(item.value)} / ${format(item.max)}${item.unit ? ` ${item.unit}` : ''}`;
-  return `<button type="button" class="bs-ring${share <= 0 ? ' is-empty' : ''}" style="--resource-color:${color(item.color)}" data-action="body:tracker-edit" data-id="${esc(item.id)}" data-focus-key="ring:${esc(item.id)}" aria-label="${esc(`${item.label}: ${trackerSummary(item)}. Opens the Body State page to change it.`)}" title="${esc(`${item.label}: ${trackerSummary(item)}`)}">
+  return `<button type="button" class="bs-ring${share <= 0 ? ' is-empty' : ''}" style="--resource-color:${color(item.color)}" data-action="body:tracker-edit" data-id="${esc(item.id)}" data-focus-key="ring:${esc(item.id)}" aria-label="${esc(page ? `Edit ${item.label}, now ${trackerSummary(item)}` : `${item.label}: ${trackerSummary(item)}. Opens the Body State page to change it.`)}" title="${esc(`${item.label}: ${trackerSummary(item)}`)}">${page ? `<span class="bs-ring-edit" aria-hidden="true">${icon('pen')}</span>` : ''}
     <span class="bs-ring-dial"><svg viewBox="0 0 72 72" aria-hidden="true"><circle class="bs-ring-track" cx="36" cy="36" r="${r}"/><circle class="bs-ring-fill" cx="36" cy="36" r="${r}" stroke-dasharray="${round.toFixed(2)}" stroke-dashoffset="${(round * (1 - share / 100)).toFixed(2)}" transform="rotate(-90 36 36)"/></svg><span class="bs-ring-value">${esc(format(Math.round(share)))}<small>%</small></span></span>
     <span class="bs-ring-name">${trackerSymbol(item)}<span>${esc(item.label)}</span></span>${amount ? `<small class="bs-ring-amount">${esc(amount)}</small>` : ''}
   </button>`;
 }
 const liveHead = (symbol, title, extra = '') => `<header class="bs-live-head"><h3>${icon(symbol)}<span>${esc(title)}</span></h3>${extra}</header>`;
 
-function liveGear(state, player) {
+function liveGear(state, player, page) {
   const list = getBodyRecords(state, 'armor');
   const zones = EQUIPMENT_ZONES.map(zone => {
     const items = list.filter(item => equipmentZone(item.slot) === zone.id);
     return `<section class="bs-live-zone" data-equipment-zone="${zone.id}" aria-label="${esc(zone.label)} protection"><h4>${esc(zone.label)}</h4>${items.length ? `<div class="bs-equipment-list">${items.map(equipmentCard).join('')}</div>` : '<p class="bs-live-none">None</p>'}</section>`;
   }).join('');
   const worn = [['Wearing', player?.outfit], ['In hands', player?.hands]].filter(([, value]) => typeof value === 'string' && value.trim());
-  return `<section class="bs-live-card bs-live-gear" aria-label="Armour and gear">${liveHead('shield', 'Armour & gear', button(icon('plus'), 'armor-new', 'aria-label="Add protective gear on the Body State page" title="Add protective gear"', 'bs-small-action'))}
+  return `<section class="bs-live-card bs-live-gear" aria-label="Armour and gear">${liveHead('shield', 'Armour & gear', button(icon('plus'), 'armor-new', `aria-label="Add protective gear${page ? '' : ' on the Body State page'}" title="Add protective gear"`, 'bs-small-action'))}
     <div class="bs-live-zones">${zones}</div>
     ${worn.length ? `<div class="bs-live-worn"><h4>Also on you</h4><dl>${worn.map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${esc(value.trim())}</dd></div>`).join('')}</dl><small>From the World State. Clothing gives no protection here.</small></div>` : '<p class="bs-live-hint">Only gear that protects you is listed.</p>'}
   </section>`;
@@ -259,14 +190,14 @@ function liveBody(state, idPrefix) {
   </section>`;
 }
 
-function liveStatus(state, condition) {
+function liveStatus(state, condition, page) {
   const areas = areaRecords(state);
   const hurt = areas.filter(hasInjury).length, unassessed = areas.filter(item => item.severity === UNASSESSED.id).length;
   const overall = hurt ? `${hurt} ${hurt === 1 ? 'part' : 'parts'} hurt` : unassessed === areas.length ? 'Not assessed yet' : unassessed ? 'Partly assessed' : 'Healthy';
   const item = selectedRecord(state), kind = selection(state).kind;
   const level = item ? injuryLevel(item.severity) : null;
   const picked = item ? `<div class="bs-live-picked" aria-live="polite" style="--injury-color:${item.severity === 'lost' ? '#C9D5DF' : color(level.color)}">
-      <div class="bs-live-picked-top"><span class="bs-eyebrow">Selected ${kind === 'organs' ? 'organ' : 'part'}</span>${button(`${icon('pen')}<span>Edit</span>`, 'area-edit', `data-kind="${kind}" data-id="${esc(item.id)}" title="Edit on the Body State page"`, 'bs-text-action')}</div>
+      <div class="bs-live-picked-top"><span class="bs-eyebrow">Selected ${kind === 'organs' ? 'organ' : 'part'}</span>${button(`${icon('pen')}<span>Edit</span>`, 'area-edit', `data-kind="${kind}" data-id="${esc(item.id)}" title="Edit ${page ? 'this part' : 'on the Body State page'}"`, 'bs-text-action')}</div>
       <div class="bs-live-picked-name"><strong>${esc(areaLabel(kind, item.id))}</strong>${severityChip(item.severity)}${flags(item)}</div>
       ${item.note ? `<p>${esc(item.note)}</p>` : ''}${item.treatment ? `<p class="bs-treatment-note">${conditionIcon('treated')}<span>${esc(item.treatment)}</span></p>` : ''}
     </div>` : '';
@@ -276,10 +207,12 @@ function liveStatus(state, condition) {
   </section>${renderKey(unassessed > 0)}`;
 }
 
-function liveRings(state) {
+function liveRings(state, page) {
   const list = getBodyRecords(state, 'trackers');
-  return `<section class="bs-live-card bs-live-rings" aria-label="Trackers">${liveHead('activity', 'Trackers', button(`${icon('sliders')}<span>Customize</span>`, 'trackers', 'title="Customize the trackers on the Body State page"', 'bs-text-action'))}
-    ${list.length ? `<div class="bs-ring-list">${list.map(trackerRing).join('')}</div>` : '<p class="bs-live-none">No trackers. Add the resources your story uses on the Body State page.</p>'}
+  const customize = button(`${icon('sliders')}<span>Customize</span>`, 'trackers', `title="Customize the trackers${page ? '' : ' on the Body State page'}"`, 'bs-text-action');
+  const tools = page ? `<span class="bs-live-tools">${customize}${button(icon('plus'), 'tracker-new', 'aria-label="Add a tracker" title="Add a tracker"', 'bs-small-action')}</span>` : customize;
+  return `<section class="bs-live-card bs-live-rings" aria-label="Trackers">${liveHead('activity', 'Trackers', tools)}
+    ${list.length ? `<div class="bs-ring-list">${list.map(item => trackerRing(item, page)).join('')}</div>` : `<p class="bs-live-none">No trackers. Add the resources your story uses${page ? '' : ' on the Body State page'}.</p>`}
   </section>`;
 }
 
@@ -304,11 +237,25 @@ function conditionTrend(entry) {
 
 // The latest replies' reports are shown; earlier ones wait in a fold that stays as you leave it.
 const HISTORY_SHOWN = 4;
-function liveHistory(state, history, tracking, folds = {}) {
+// A fully healed injury leaves the history with all its reports; a later one to the same part starts anew.
+const isWell = item => item.severity === 'healthy' && !item.conditions.length;
+function unhealed(state, history) {
+  const well = new Set(areaRecords(state).filter(isWell).map(item => `${item.kind}:${item.id}`)), open = [];
+  for (const entry of [...history].reverse()) {
+    const key = `${entry.kind}:${entry.id}`;
+    if (isWell(entry)) well.add(key);
+    if (!well.has(key)) open.unshift(entry);
+    // It was well before this report, also when you healed it yourself.
+    if (entry.from === 'healthy' && !entry.was?.length) well.add(key);
+  }
+  return open;
+}
+function liveHistory(state, reported, tracking, folds, page) {
+  const history = unhealed(state, reported);
   const chosen = selection(state);
   const now = areaRecords(state).filter(item => hasInjury(item) || item.conditions.length);
   const select = (item, key) => `data-action="body:select" data-kind="${esc(item.kind)}" data-id="${esc(item.id)}" data-focus-key="${esc(key)}"${item.kind === chosen.kind && item.id === chosen.id ? ' aria-current="true"' : ''}`;
-  const nowRows = now.map(item => `<button type="button" class="bs-live-now" ${select(item, `now:${item.kind}:${item.id}`)}><span class="bs-finding-bar ${item.severity === 'lost' ? 'is-lost' : ''}" style="--injury-color:${color(injuryLevel(item.severity).color)}" aria-hidden="true"></span><span class="bs-live-now-body"><span class="bs-live-now-head"><strong>${esc(item.label)}</strong>${severityChip(item.severity)}${flags(item)}</span>${item.note ? `<small>${esc(item.note)}</small>` : ''}</span></button>`).join('');
+  const nowRows = now.map(item => `<button type="button" class="bs-live-now" ${select(item, `now:${item.kind}:${item.id}`)}><span class="bs-finding-bar ${item.severity === 'lost' ? 'is-lost' : ''}" style="--injury-color:${color(injuryLevel(item.severity).color)}" aria-hidden="true"></span><span class="bs-live-now-body"><span class="bs-live-now-head"><strong>${esc(item.label)}</strong>${severityChip(item.severity)}${flags(item)}</span>${item.note ? `<small>${esc(item.note)}</small>` : ''}${page && item.treatment ? `<small class="bs-live-treatment">${conditionIcon('treated')}<span>${esc(item.treatment)}</span></small>` : ''}</span></button>`).join('');
   const groups = [];
   for (const entry of [...history].reverse()) {
     const last = groups.at(-1);
@@ -329,7 +276,7 @@ function liveHistory(state, history, tracking, folds = {}) {
     <h4 class="bs-live-sub">Now</h4>
     ${now.length ? `<div class="bs-live-now-list">${nowRows}</div>` : '<p class="bs-live-none">No injuries right now.</p>'}
     <h4 class="bs-live-sub">What the story reported</h4>
-    ${past || `<p class="bs-live-none">${tracking === false ? 'The story is not keeping track of your body in this chat.' : 'Nothing yet. When a reply hurts or heals you, it is listed here, newest first.'}</p>`}
+    ${past || `<p class="bs-live-none">${tracking === false ? 'The story is not keeping track of your body in this chat.' : 'Nothing right now. When a reply hurts you or treats a wound, it is listed here until the wound has healed.'}</p>`}
   </section>`;
 }
 
@@ -337,28 +284,60 @@ function liveHistory(state, history, tracking, folds = {}) {
 // you wear, hold and how you are ({ outfit, hands, condition }, parts that are
 // switched off left out). tracking: false when the story does not track the body.
 // folds: which folds are open, by id (body-earlier: the earlier reports).
+// page: drawn on the Body State page, with its controls for editing in place.
 // The pop-up starts each time from the part that matters (see selection), not the one picked last time.
 export function resetBodySelection() { layer = 'bones'; selectedKind = 'regions'; selectedId = 'left_arm'; picked = false; recentPart = null; }
 
-export function renderBodyLive(state, { idPrefix = 'rw-hud-body', history = [], player = null, tracking = true, folds = {} } = {}) {
+export function renderBodyLive(state, { idPrefix = 'rw-hud-body', history = [], player = null, tracking = true, folds = {}, page = false } = {}) {
   if (!get(state, 'bodyState.enabled', true)) return '';
   const known = (Array.isArray(history) ? history : []).filter(entry => entry && Object.hasOwn(PARTS, entry.kind) && PARTS[entry.kind].some(part => part.id === entry.id) && (ranked(entry.severity) || entry.severity === UNASSESSED.id) && Number.isSafeInteger(entry.at))
     .map(entry => ({ ...entry, label: areaLabel(entry.kind, entry.id), from: ranked(entry.from) || entry.from === UNASSESSED.id ? entry.from : null, conditions: (Array.isArray(entry.conditions) ? entry.conditions : []).filter(id => BODY_CONDITIONS.some(item => item.id === id)), was: (Array.isArray(entry.was) ? entry.was : []).filter(id => BODY_CONDITIONS.some(item => item.id === id)), note: typeof entry.note === 'string' ? entry.note : '' }));
   recentPart = known.length ? { kind: known.at(-1).kind, id: known.at(-1).id } : null;
   return `<div class="bs-live">
-    <div class="bs-live-col is-gear">${liveGear(state, player)}</div>
-    <div class="bs-live-col is-body">${liveBody(state, idPrefix)}${liveStatus(state, player?.condition)}</div>
-    <div class="bs-live-col is-side">${liveRings(state)}${liveHistory(state, known, tracking, folds && typeof folds === 'object' ? folds : {})}</div>
+    <div class="bs-live-col is-gear">${liveGear(state, player, page)}</div>
+    <div class="bs-live-col is-body">${liveBody(state, idPrefix)}${liveStatus(state, player?.condition, page)}</div>
+    <div class="bs-live-col is-side">${liveRings(state, page)}${liveHistory(state, known, tracking, folds && typeof folds === 'object' ? folds : {}, page)}</div>
   </div>`;
 }
 
+// What the pop-up is handed by the host, as this page reads it: the injuries the replies
+// reported, and what the World State says you wear, hold and how you are.
+function reportedHistory(state) {
+  const v = state.values || {};
+  return bodyHistory(hostReplies(state), { stored: storedBody(v), absorbed: v['bodyState.absorbed'], tail: { index: v['bodyState.tailIndex'], keys: v['bodyState.tailKeys'] } });
+}
+function worldPlayer(state) {
+  try {
+    const off = new Set(normalizeOff(get(state, 'world.off', [])));
+    if (off.has('player') || !worldParts(state).world) return null;
+    const you = worldView(state).player ?? {}, told = part => off.has(part) ? '' : you[part];
+    return { outfit: told('outfit'), hands: told('hands'), condition: told('condition') };
+  } catch { return null; }
+}
+export function renderBodyHUD(state) {
+  // The earlier reports stay open or folded when the page is drawn again.
+  const earlier = globalThis.document?.querySelector?.('.bs-workspace .bs-history-earlier')?.open === true;
+  return renderBodyLive(state, { idPrefix: 'body-main', history: reportedHistory(state), player: worldPlayer(state), tracking: tracking(state), folds: { 'body-earlier': earlier }, page: true });
+}
+
 export function renderBodyState(state) {
-  const enabled = get(state, 'bodyState.enabled', true);
-  const last = state.nativeMode ? bodyView(state) : null;
-  const trackingNote = state.nativeMode && enabled ? `<p class="bs-preview-note">${icon('info')}${!tracking(state) ? 'The story is not updating your body in this chat. Your records stay as they are, and only you change them.' : last?.lastUpdate ? `Tracking this chat: last change in reply ${esc(last.lastUpdate.at)}.` : 'Tracking this chat: no reply has changed your body yet. A reply reports a wound, a treatment or healing as the story shows it.'}</p>` : '';
-  return `<div class="bs-workspace"><div class="bs-preferences">${toggle('bodyState.enabled', 'Body State', 'Show your body, resources, and protective gear in the World State window.', state, true)}${state.nativeMode && enabled ? toggle('bodyState.tracking', 'Let the story keep track', 'Each story reply receives your injuries and resources and reports what changed in a hidden block.', state, true) : ''}</div>${trackingNote}
-    ${enabled && state.nativeMode ? renderBodyHUD(state) : enabled ? `<div class="bs-sample-controls"><span class="bs-sample-tag" title="Sample data for this preview">Sample</span><div class="bs-samples" role="group" aria-label="Load a sample">${['injured', 'recovering', 'healthy'].map(id => button(id[0].toUpperCase() + id.slice(1), 'scenario', `data-scenario="${id}"`, 'btn btn-sm btn-subtle')).join('')}</div></div>${renderBodyHUD(state)}<p class="bs-preview-note">${icon('info')}An editable roleplay sample. Live reply tracking will be connected in the extension.</p>` : `<section class="bs-disabled"><span>${icon('user')}</span><h2>Body State is turned off</h2><p>The body HUD is hidden from your replies. Your records are kept here for when you enable it again.</p></section>`}
+  // Each drawing reads the replies as they are now, as the pop-up does.
+  fetched.at = 0;
+  if (!state.nativeMode) return `<div class="bs-workspace"><div class="bs-sample-controls"><span class="bs-sample-tag" title="Sample data for this preview">Sample</span><div class="bs-samples" role="group" aria-label="Load a sample">${['injured', 'recovering', 'healthy'].map(id => button(id[0].toUpperCase() + id.slice(1), 'scenario', `data-scenario="${id}"`, 'btn btn-sm btn-subtle')).join('')}</div></div>
+    ${renderBodyHUD(state)}
+    <p class="bs-preview-note">${icon('info')}This is a sample you can edit. In a chat, your story fills it in.</p>
   </div>`;
+  return `<div class="bs-workspace">${renderBodyHUD(state)}${trackingCard(state)}</div>`;
+}
+
+// Whether the story may change the body, what it did last, and what it is told.
+function trackingCard(state) {
+  const last = bodyView(state)?.lastUpdate?.at;
+  const status = !tracking(state) ? 'Story replies are still told your injuries and resources, but only you change them.'
+    : state.host?.releaseStatus?.state === 'not-selected' ? 'The Radiance Within preset is not selected in SillyTavern, so story replies do not update your body yet.'
+      : last ? `The story last changed your body in message ${last}.`
+        : state.values?.['bodyState.absorbed']?.length ? 'Nothing new from the story since your last change.' : 'No reply has changed your body yet.';
+  return card('Story tracking', '', `${toggle('bodyState.tracking', 'Let the story update your body', 'Each reply is told your injuries and resources, and reports what changed.', state, true)}<p class="bs-preview-note" role="status">${icon('info')}<span>${esc(status)}</span></p><div class="s-card-actions">${button(`${icon('eye')} See what the AI receives`, 'prompt', 'data-focus-key="body:prompt"', 'btn secondary')}</div>`, 'bs-tracking');
 }
 
 function nativeSelect(name, options, value) {
@@ -408,7 +387,7 @@ function openTrackerEditor(api, item = null) {
 function openTrackers(api) {
   const list = getBodyRecords(api.state, 'trackers');
   const available = TRACKER_PRESETS.filter(preset => !list.some(item => item.id === preset.id));
-  api.modal({ title: 'Customize resource trackers', body: `<p>Keep the resources that matter for your character. Values are edited manually in this preview.</p><div class="bs-manage-list">${list.map(item => `<div><span style="--resource-color:${color(item.color)}">${trackerSymbol(item)}<strong>${esc(item.label)}</strong><small>${esc(trackerSummary(item))}</small></span>${button('Edit', 'tracker-edit', `data-id="${esc(item.id)}"`)}${button(icon('close'), 'tracker-remove', `data-id="${esc(item.id)}" data-manage="true" aria-label="Remove ${esc(item.label)} tracker"`, 'bs-small-action')}</div>`).join('') || '<p class="bs-empty-small">No trackers selected.</p>'}</div>${available.length ? `<div class="bs-readd"><h3>Add a standard tracker</h3><div>${available.map(item => button(`${trackerSymbol(item)} ${esc(item.label)}`, 'tracker-add', `data-id="${item.id}"`)).join('')}</div></div>` : ''}`, footer: `${button(`${icon('plus')} Custom tracker`, 'tracker-new', '', 'btn bs-modal-secondary')}<button type="button" class="btn btn-primary" data-action="close-modal">Done</button>` });
+  api.modal({ title: 'Customize resource trackers', body: `<p>Keep the resources that matter for your character.${api.state.nativeMode && tracking(api.state) ? ' The story changes their amounts as you play.' : ''}</p><div class="bs-manage-list">${list.map(item => `<div><span style="--resource-color:${color(item.color)}">${trackerSymbol(item)}<strong>${esc(item.label)}</strong><small>${esc(trackerSummary(item))}</small></span>${button('Edit', 'tracker-edit', `data-id="${esc(item.id)}"`)}${button(icon('close'), 'tracker-remove', `data-id="${esc(item.id)}" data-manage="true" aria-label="Remove ${esc(item.label)} tracker"`, 'bs-small-action')}</div>`).join('') || '<p class="bs-empty-small">No trackers selected.</p>'}</div>${available.length ? `<div class="bs-readd"><h3>Add a standard tracker</h3><div>${available.map(item => button(`${trackerSymbol(item)} ${esc(item.label)}`, 'tracker-add', `data-id="${item.id}"`)).join('')}</div></div>` : ''}`, footer: `${button(`${icon('plus')} Custom tracker`, 'tracker-new', '', 'btn bs-modal-secondary')}<button type="button" class="btn btn-primary" data-action="close-modal">Done</button>` });
 }
 
 function openArmorEditor(api, item = null) {
@@ -433,7 +412,7 @@ function finish(api, message) { api.closeModal(); api.changed(); api.render(); a
 export function handleBodyAction(name, el, api) {
   if (!name.startsWith('body:')) return false;
   const action = name.slice(5);
-  // The enable control lives in the shell. Stale body controls cannot edit a hidden HUD.
+  // The switch is above the page. A control left from before it went off changes nothing.
   if (!get(api.state, 'bodyState.enabled', true)) return true;
   if (action === 'layer') {
     layer = el.dataset.layer === 'organs' ? 'organs' : 'bones';
@@ -447,11 +426,19 @@ export function handleBodyAction(name, el, api) {
     selectedKind = kind; selectedId = el.dataset.id; picked = true;
     if (kind === 'organs') layer = 'organs';
     else layer = 'bones';
+    const fromList = !!el.closest?.('.bs-workspace') && !el.closest('.bd-diagram');
     api.render();
+    // On the page, a part chosen from the injury lists while the body is scrolled out of sight brings the body back.
+    const card = fromList ? document.querySelector('.bs-workspace .bs-live-body') : null, box = card?.getBoundingClientRect();
+    if (box && (box.bottom < 130 || box.top > window.innerHeight - 60)) card.scrollIntoView({ block: 'start', behavior: 'smooth' });
   } else if (action === 'scenario') {
     if (api.state.nativeMode || !['injured', 'recovering', 'healthy'].includes(el.dataset.scenario)) return true;
     Object.assign(api.state.values, bodyScenario(el.dataset.scenario));
     api.changed(); api.render(); api.toast(`${el.dataset.scenario[0].toUpperCase() + el.dataset.scenario.slice(1)} body sample loaded.`);
+  } else if (action === 'prompt') {
+    const body = Object.fromEntries(['regions', 'organs', 'trackers'].map(kind => [kind, getBodyRecords(api.state, kind)]));
+    hostReplies(api.state);
+    api.modal({ title: 'What the AI receives', size: 'wide', body: `<pre class="s-notebook-prompt">${esc(bodyPrompt(body, { user: fetched.user, tracking: tracking(api.state) }))}</pre>`, footer: '<button type="button" class="btn secondary" data-action="close-modal">Close</button>' });
   } else if (action === 'area-edit') {
     openAreaEditor(api, el.dataset.kind, el.dataset.id);
   } else if (action === 'severity') {
@@ -482,7 +469,7 @@ export function handleBodyAction(name, el, api) {
     finish(api, api.state.nativeMode ? 'Body state updated.' : 'Body state saved in this preview.');
   } else if (action === 'trackers') openTrackers(api);
   else if (action === 'tracker-new') {
-    if (getBodyRecords(api.state, 'trackers').length >= 12) { api.toast('This preview supports up to 12 resource trackers.'); return true; }
+    if (getBodyRecords(api.state, 'trackers').length >= 12) { api.toast('You can keep up to 12 trackers.'); return true; }
     openTrackerEditor(api);
   } else if (action === 'tracker-edit') {
     const item = getBodyRecords(api.state, 'trackers').find(record => record.id === el.dataset.id); if (item) openTrackerEditor(api, item);
@@ -507,7 +494,7 @@ export function handleBodyAction(name, el, api) {
     if (el.dataset.manage) { api.changed(); api.render(); openTrackers(api); }
     else finish(api, 'Resource tracker removed.');
   } else if (action === 'armor-new') {
-    if (getBodyRecords(api.state, 'armor').length >= 24) { api.toast('This preview supports up to 24 pieces of protective gear.'); return true; }
+    if (getBodyRecords(api.state, 'armor').length >= 24) { api.toast('You can keep up to 24 pieces of protective gear.'); return true; }
     openArmorEditor(api);
   } else if (action === 'armor-edit') {
     const item = getBodyRecords(api.state, 'armor').find(record => record.id === el.dataset.id); if (item) openArmorEditor(api, item);

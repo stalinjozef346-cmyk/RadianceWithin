@@ -38,7 +38,7 @@ const sameOne = (a, b) => { const x = bare(words(a)), y = bare(words(b)); return
 const isHere = (name, here) => here.some(other => sameOne(name, other));
 export function bondsHere(bonds, data) {
   const people = Array.isArray(bonds?.view?.people) ? bonds.view.people : [];
-  // Without the people in the scene (switched off, or World State paused), nobody is placed.
+  // Without the people in the scene (switched off, or World State off), nobody is placed.
   const unknown = list(data?.off).includes('cast') || data?.tracking === false || data?.parts?.world === false;
   const here = unknown ? null : sceneNames(data);
   if (!here) return { here: people, away: [], starting: [], known: false };
@@ -64,7 +64,7 @@ export function bondsHere(bonds, data) {
 }
 // Each thinker's mood in the World State, matched as Bonds matches names ("Emilia"
 // is "Emilia the half-elf"): whoever is here first. None while the World State is
-// paused or the people in the scene or their feelings are switched off.
+// off or the people in the scene or their feelings are switched off.
 export function thinkerMoods(names, data) {
   const off = list(data?.off);
   if (off.includes('cast') || off.includes('feelings') || data?.tracking === false || data?.parts?.world === false) return {};
@@ -101,7 +101,7 @@ function worldOf(view) {
 export function renderWorldCard(data, { bonds = null, tab = 'world', scene = null, values = null, megumin = false, folds = null, bondsAll = false, layout = null, abilities = null } = {}) {
   if (!data) return `<div class="rw-ext"><div class="rw-live-note"><p>Open a chat to see its World State.</p></div></div>`;
   const offNote = data.active === false ? `<div class="rw-live-note is-warning"><p><b>Radiance Within is off.</b> ${filled(data.presetName) ? `The selected preset is “${esc(data.presetName)}”, so` : 'Its preset is not selected, so'} story replies do not update this.</p><button type="button" class="menu_button rw-hud-button" data-act="use-release"><i class="fa-solid fa-power-off" aria-hidden="true"></i>Use the Radiance Within preset</button></div>` : '';
-  const meguminNote = megumin ? '<div class="rw-live-note is-warning"><p><b>Megumin Suite is also switched on.</b> It adds its own prompts to every reply, which can clash with Radiance Within. Switch it off under Extensions → Manage extensions.</p></div>' : '';
+  const meguminNote = megumin ? '<div class="rw-live-note is-warning"><p><b>Megumin Suite is also switched on.</b> Switch it off in SillyTavern’s extension list, or the two will clash.</p></div>' : '';
   const state = { nativeMode: true, values: values && typeof values === 'object' ? values : {} };
   const paused = data.tracking === false;
   const split = bonds ? bondsHere(bonds, data) : null;

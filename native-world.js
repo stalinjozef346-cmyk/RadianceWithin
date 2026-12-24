@@ -4,11 +4,12 @@
 // player's belongings, and reports changes in a hidden <World_Update> and
 // <Inventory_Update> block. Nothing is written back here: the workspace reads
 // the active transcript, so swipes, edits and deleted replies count as shown.
-import { cardSignature, cardValue, normalizeCard, parseWorldReply, partTracked, projectWorld, storedWorld, trackedReplies, worldPrompt, worldReplyEntries } from './ui/world-model.js';
+import { cardSignature, cardValue, normalizeCard, parseWorldReply, partTracked, projectWorld, startingWorld, trackedReplies, worldPrompt, worldReplyEntries } from './ui/world-model.js';
 import { findStatusBlock, readStatusValues } from './ui/card-status.js';
 import { messageStamp, storyClock } from './ui/world-clock.js';
 import { latestReply, worldChanges } from './ui/world-changes.js';
 import { hiddenMark, isStoryReply } from './ui/reply-blocks.js';
+import { personaNames } from './native-family.js';
 
 const SLOT = 'radiance-within:world-state';
 const STORY_TYPES = ['normal', 'swipe', 'regenerate', 'continue'];
@@ -130,7 +131,8 @@ export function worldProjection(values, chat, { skip = -1, user = '', readWorld,
   const card = readCard ? readCard(chat, v['world.card'], { skip }) : [];
   // The story clock moves only with the story: a reply, the character's status block or the author sets it.
   const running = { runs: false, savedStamp: v['world.savedStamp'], savedAt: v['world.savedAt'], stamps: messageStamps(chat, skip) };
-  const view = projectWorld(storedWorld(v), trackedReplies(v, readWorld(chat, { skip })), { absorbed: v['world.absorbed'], playerNames: [user], currencies: v['world.currencies'], tail: absorbedTail(v),
+  const replies = readWorld(chat, { skip }), { stored, from } = startingWorld(v, replies);
+  const view = projectWorld(stored, trackedReplies(v, replies), { from, absorbed: v['world.absorbed'], playerNames: [user, ...personaNames(chat, user)], currencies: v['world.currencies'], tail: absorbedTail(v),
     latest, off: v['world.off'], card: card.filter(entry => entry.feeds), savedAt: Number.isSafeInteger(v['world.savedAt']) ? v['world.savedAt'] : -1,
     savedCard: Array.isArray(v['world.savedCard']) ? v['world.savedCard'] : null, running });
   const clock = storyClock(view, { ...running, now });
@@ -209,7 +211,7 @@ export function attachWorld({ getContext, currentScope, storage, isReleaseSelect
     // Message times run the story clock; the status block lines are what the character's own block last said.
     read() {
       const chat = getContext().chat, v = values(currentScope()) || {};
-      return { replies: read(chat), latest: Array.isArray(chat) ? chat.length : 0, user: userName(), stamps: messageStamps(chat).map(ms => Number.isFinite(ms) ? ms : 0),
+      return { replies: read(chat), latest: Array.isArray(chat) ? chat.length : 0, user: userName(), aliases: personaNames(chat, userName()), stamps: messageStamps(chat).map(ms => Number.isFinite(ms) ? ms : 0),
         card: readCard(chat, v['world.card']), status: findCardStatus(chat) };
     },
     // The world as it stands now, for the World State pop-up.

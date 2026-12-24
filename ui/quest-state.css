@@ -227,12 +227,6 @@
 .qt-hud .qt-card .qt-detail-notes{margin:0 0 14px;padding:14px 16px;background:#0a203385;border-color:#cddfea15}
 .qt-hud .qt-card .qt-detail-notes h3,#radiance-hud-window .qt-hud .qt-card .qt-detail-notes h3{font-size:.875rem}
 .qt-hud .qt-card .qt-detail-notes p{font-size:.9375rem;line-height:1.65}
-.qt-tracking{margin:0 0 26px;padding:16px 20px;border:1px solid #d1e3f21d;border-radius:11px;background:#10263b65}
-.qt-tracking .setting-row{border-bottom:0;padding-top:0}
-.qt-tracking-foot{display:flex;align-items:center;justify-content:space-between;gap:14px 24px;flex-wrap:wrap}
-.qt-tracking-foot>p{display:flex;align-items:flex-start;gap:8px;flex:1 1 320px;margin:0;font-size:.875rem;line-height:1.6;color:#b0c4d6}
-.qt-tracking-foot .icon{width:15px;height:15px;flex-shrink:0}
-.qt-tracking-foot>p>.icon{margin-top:4px}
 @media(prefers-reduced-motion:reduce){.qt-progress-track>span{transition:none}}
 /* What doing it meant to the person who asked, from their bond. */
 .qt-bond .qt-reward-icon{color:#e6a9b8;background:#e6a9b80d;border-color:#e6a9b826}

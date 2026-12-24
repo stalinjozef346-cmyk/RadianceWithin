@@ -194,6 +194,10 @@ body[data-view='preset'] .ambient-shade { display: none; }
   .preset-hero { --preset-gutter: 16px; }
 }
 
+/* Story language (Settings). */
+.settings-language .form-grid{row-gap:20px}
+.settings-language .field{margin:0}
+
 /* Story currencies (Settings). */
 .wc-currencies{display:grid;gap:14px}
 .wc-chips{display:flex;flex-wrap:wrap;gap:8px}
@@ -216,3 +220,22 @@ dialog[open]>.modal-footer{position:sticky;bottom:0;z-index:4;box-shadow:0 -10px
 dialog.is-confirming>:not(.modal-confirm){display:none}
 /* The page label at the top right is information, not a control. */
 .profile-label,.profile-label:hover,.preset-hero .profile-label:hover{border-color:transparent;border-radius:999px;background:#0b20335c;color:#b7c5d3;cursor:default;padding:5px 11px}
+
+/* A system's switch: "Bonds Toggle ON/OFF" with the one it is on now lit, the same on its page and in Settings. */
+.sys-row { min-height: 25px; }
+.sys-row .setting-label { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 9px; }
+.sys-row .setting-label > .icon { width: 17px; height: 17px; flex-shrink: 0; color: var(--subtle); }
+.sys-row.is-on .setting-label > .icon { color: var(--accent); }
+.sys-state { display: inline-flex; align-items: center; gap: 4px; color: var(--subtle); font-size: .8125rem; }
+.sys-state b { color: var(--subtle); font-weight: 550; letter-spacing: .03em; }
+.sys-state .is-now { padding: 1px 6px; border-radius: 5px; background: var(--accent-soft); color: var(--accent); }
+.sys-row.is-off .sys-state .is-now { background: var(--border-subtle); color: var(--text); }
+/* A "Story tracking" card begins with its status line. */
+.panel-body > .s-note:first-child { margin-top: 0; }
+.sys-switch > .panel-body { padding: 15px 24px; }
+.sys-switch .sys-row { padding: 0; }
+.sys-switch .setting-label { font-size: 1rem; }
+.sys-off .s-empty { padding: 26px 22px; }
+.sys-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 44px; }
+.sys-list .sys-row { padding: 11px 0; border-bottom: 1px solid var(--border-subtle); }
+.sys-list .sys-row:nth-last-child(-n+2) { border-bottom: 0; }

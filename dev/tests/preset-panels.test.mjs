@@ -12,7 +12,7 @@ test('release reference and escaped host selection have separate read-only label
   assert.match(html, /<dd>Radiance Within Holo Alpha 1<\/dd>/);
   assert.match(html, /Radiance Within Holo Alpha 1 - Writing Style\.txt/);
   assert.match(html, /href="\.\.\/release\/Radiance%20Within%20Holo%20Alpha%201\.json" download/);
-  assert.match(html, /only engine, writing style and reasoning/);
+  assert.doesNotMatch(html, /only engine, writing style and reasoning/);
   assert.doesNotMatch(html, /3\.1\.16/);
   assert.match(html, /import and select it in SillyTavern’s Chat Completion preset menu/);
   assert.match(html, /Selected in SillyTavern<\/dt><dd>Selection unavailable/);
@@ -67,6 +67,6 @@ test('the standalone Dialogue page keeps a local palette', () => {
 test('empty host records stay empty in Notebook, world and color editors', () => {
   const current = { host: {}, values:{}, subtabs:{} };
   assert.doesNotMatch(renderStory('notebook', current), /T01|T02|T03|Show this truth<\/button>/);
-  assert.match(renderStory('world', current), /No location recorded/);
+  assert.match(renderStory('world', current), /Location<button[^>]*>.*?<\/button><\/span><strong class="is-unset">Not recorded yet/);
   assert.match(renderStory('addons', current), /No character colors yet/);
 });

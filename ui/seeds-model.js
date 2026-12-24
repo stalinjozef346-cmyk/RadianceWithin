@@ -424,7 +424,8 @@ export function seedsPrompt(view, { user = '', now = '', latest = null, planting
   const today = now ? pointOf(now) : null;
   const out = ['<Planted_Seeds>',
     `Events already set in motion, kept off screen. This list is hidden from ${who} and from the player: never mention it, and never let a seed show in the story before it arrives or a character in the story learns of it.`];
-  if (now) out.push(`Story time now: ${clip(now, SEED_LIMITS.time)}.`);
+  // The World State keeps the time. Without it the due times still count, from the story itself.
+  out.push(now ? `Story time now: ${clip(now, SEED_LIMITS.time)}.` : 'The story time now is not given: judge from the story itself how much time has passed.');
   out.push('');
   if (open.length) {
     out.push('In play:');

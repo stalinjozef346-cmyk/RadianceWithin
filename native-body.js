@@ -90,10 +90,10 @@ export function attachBody({ getContext, currentScope, storage, isReleaseSelecte
     // applied, and the injury history the replies reported.
     view() {
       const scope = currentScope(), v = values(scope);
-      if (!v) return null;
+      if (!bodyOn(v)) return null;
       const past = read(getContext().chat), replies = bodyTracking(v) ? past : [];
       const body = bodyProjection(v, replies);
-      return { 'bodyState.enabled': v['bodyState.enabled'] !== false, 'bodyState.regions': body.regions, 'bodyState.organs': body.organs, 'bodyState.trackers': body.trackers, 'bodyState.armor': body.armor, lastUpdate: body.lastUpdate, bodyHistory: bodyHistory(past, { stored: storedBody(v), absorbed: v['bodyState.absorbed'], tail: absorbedTail(v) }), bodyTracking: bodyTracking(v) };
+      return { 'bodyState.enabled': true, 'bodyState.regions': body.regions, 'bodyState.organs': body.organs, 'bodyState.trackers': body.trackers, 'bodyState.armor': body.armor, lastUpdate: body.lastUpdate, bodyHistory: bodyHistory(past, { stored: storedBody(v), absorbed: v['bodyState.absorbed'], tail: absorbedTail(v) }), bodyTracking: bodyTracking(v) };
     },
     dispose() { disposed = true; clear(); for (const [type, fn] of listeners) (eventSource.removeListener ?? eventSource.off).call(eventSource, type, fn); },
   };

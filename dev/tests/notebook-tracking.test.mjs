@@ -15,6 +15,7 @@ import { renderStory, handleStoryAction, handleStoryChange, storyDefaults } from
 import { validateValues } from '../extension/ui/workspace-state.js';
 import { attachSecretFilter, withoutSecretBlocks } from '../extension/history-filter.js';
 import { panelPrompt } from '../extension/native-scene.js';
+import { switchSystem } from '../extension/ui/system-switch.js';
 
 const truth = (id, text, extra = {}) => ({ id, truth: text, hiddenFrom: 'Ari, the reader', when: '', changes: '', clueIdeas: '', clues: [], past: false, ...extra });
 const stored = () => [truth('T01', 'The ferryman killed the clerk.'), truth('T02', 'Mira is the clerk’s sister.', { hiddenFrom: 'Mira, the reader' }), truth('T03', 'The lighthouse is empty.')];
@@ -212,8 +213,8 @@ test('The page shows story changes, and the author’s first change takes them i
   assert.equal(state.values['notebook.nextId'], 4);
   html = renderStory('notebook', state);
   assert.match(html, /Filed away · 2/);
-  // Turning tracking off keeps what the story did; the limit select clamps and keeps truths.
-  handleStoryAction('story:notebook-tracking', { dataset: {} }, api);
+  // Switching it off keeps what the story did; the limit select clamps and keeps truths.
+  switchSystem(state, 'notebook', false);
   assert.equal(state.values['notebook.tracking'], false);
   assert.equal(state.values['demo.notebook'].length, 4);
   handleStoryChange({ target: { matches: selector => selector === '[data-notebook-cap]', value: '1' } }, api);
@@ -223,7 +224,6 @@ test('The page shows story changes, and the author’s first change takes them i
   assert.equal(modals.length, 0);
   handleStoryAction('story:notebook-prompt', { dataset: {} }, api);
   assert.match(modals.at(-1).body, /&lt;Author_Notebook&gt;/);
-  assert.match(modals.at(-1).body, /The Notebook is paused/);
 });
 
 test('Stored notebook fields are validated, and imported ids cannot overwrite a truth', () => {

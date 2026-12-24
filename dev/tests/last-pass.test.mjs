@@ -10,7 +10,6 @@ import { storyLore } from '../extension/ui/story-lore.js';
 import { loreAbilityChoices } from '../extension/ui/abilities-model.js';
 import { versionSections, checkVersion } from '../extension/release/engine-format.js';
 import { createVersionStore } from '../extension/release/version-store.js';
-import { followingStore } from '../extension/megumin-source.js';
 import { attachReleaseRuntime, getReleaseStatus, radianceActive } from '../extension/release-runtime.js';
 import { renderStory, storyDefaults } from '../extension/ui/story-panels.js';
 import { primeDevMode, renderDevMode } from '../extension/ui/dev-mode.js';
@@ -89,17 +88,6 @@ test('An imported V8 to V11 engine gets its writing style where Megumin puts it,
   assert.equal(section({ engine: { p1: 'Rules.\n[[aiprompt]]\nEnd.' }, style: '' }, 'p1'), 'Rules.\nEnd.');
 });
 
-test('Exporting Megumin’s pick does not repeat a style the engine already holds', () => {
-  const store = createVersionStore({ read: () => null, write() {}, loadBuiltin: async () => ({ engine: {}, style: '' }) });
-  const pick = { id: 'megumin:v11', engineId: 'v11', label: 'Voice', engine: { p1: 'Rules. Write plainly.' }, style: '', pickedStyle: 'Write plainly.' };
-  const files = followingStore(store, { followed: () => pick, available: () => pick, following: () => true, setFollow() {} }).exportFiles('megumin:v11');
-  assert.equal(files.styleText, ''); assert.equal(files.styleInside, true);
-  const again = checkVersion({ engineText: files.engineText, styleText: files.styleText });
-  assert.equal(versionSections(again.version).map(item => item.text).join('').split('Write plainly.').length - 1, 1);
-  const older = { ...pick, style: 'Write plainly.', engine: { p1: 'Rules.' } };
-  assert.equal(followingStore(store, { followed: () => older, available: () => older, following: () => true, setFollow() {} }).exportFiles('megumin:v11').styleText, 'Write plainly.');
-});
-
 test('An engine that starts at p2 is not reported as missing', async () => {
   const listeners = new Map();
   const source = { on: (type, fn) => listeners.set(type, [...(listeners.get(type) ?? []), fn]), removeListener() {} };
@@ -135,27 +123,49 @@ test('The warning about an edited preset points to a place that can repair it', 
 test('The Preset page says what is really sent for each kind of preset', () => {
   const page = host => renderStory('preset', { values: structuredClone(storyDefaults), subtabs: {}, host });
   const megumin = page({ presetName: 'Megumin Suite V11 Universal', presetMode: 'megumin', releaseStatus: { state: 'complete' } });
-  assert.match(megumin, /fills its \[\[tags\]\]/);
   assert.match(megumin, /Last story request<\/dt><dd>It carried every part/);
   const fixed = page({ presetName: 'Radiance Within Holo Alpha 1', presetMode: 'release', releaseStatus: { state: 'selected-awaiting-request' } });
-  assert.match(fixed, /using the fixed <strong>Radiance Within Holo Alpha 1<\/strong>/);
+  // The names and the last check only: no paragraph about how a preset is sent.
+  assert.doesNotMatch(megumin + fixed, /only engine, writing style and reasoning|word for word|\[\[tags\]\]/);
+  assert.match(fixed, /<p>A fixed preset<\/p>/);
+  assert.match(fixed, /Selected in SillyTavern<\/dt><dd>Radiance Within Holo Alpha 1</);
   assert.doesNotMatch(megumin + fixed, /\$\{/);
-  assert.match(fixed, /Versions from Dev mode do not reach it/);
   assert.doesNotMatch(megumin + fixed, /attributable|Reported host|Request inspection|observed/);
 });
 
-test('Dev mode says that a selected Megumin preset needs no frame, and what the frame leaves out', async () => {
-  const pick = { id: 'megumin:v11', label: 'Voice', active: true, megumin: true, engineFile: 'From Megumin Suite', styleFile: 'From the Megumin profile', stats: { sections: 1, chars: 6, tokens: 2 }, modules: [] };
+test('Dev mode says that a preset made of [[tags]] needs no install; the Preset page offers the writing styles', async () => {
+  const version = (id, label, more) => ({ id, label, builtin: true, active: false, engineFile: 'e.json', styleFile: 's.txt', importedAt: '', stats: { sections: 1, chars: 6, tokens: 2 }, ...more });
+  const versions = [version('b1', 'Full', { active: true, note: 'The full writing style' }), version('b2', 'Short'), version('v-1', 'Mine', { builtin: false })];
   const frame = { name: 'Radiance Within Live', api: 'chat-completion', installed: true, selected: true, intact: true };
-  const dev = { load: async () => ({ activeId: pick.id, versions: [pick], limit: 12, megumin: { following: true, available: true, label: 'Voice' } }), frameStatus: () => frame, version: () => ({ id: pick.id, engine: { p1: 'Rules.' }, style: '' }) };
-  const state = { activeTab: 'preset', host: { dev, presetName: 'Megumin Suite V11 Universal', presetMode: 'megumin' } };
+  const dev = { load: async () => ({ activeId: 'b1', versions, limit: 12 }), frameStatus: () => frame, version: id => ({ id, engine: { p1: 'Rules.' }, style: '' }) };
+  const state = { activeTab: 'preset', values: structuredClone(storyDefaults), subtabs: {}, host: { dev, presetName: 'My preset', presetMode: 'megumin' } };
   await primeDevMode({ state, render() {} }, { force: true });
-  const withMegumin = renderDevMode(state);
-  assert.match(withMegumin, /Megumin Suite V11 Universal<\/strong> is selected/);
-  assert.match(withMegumin, /You do not need/);
-  assert.doesNotMatch(withMegumin, /data-action="dev:install"/);
+  const own = renderDevMode(state);
+  assert.match(own, /fills the \[\[tags\]\] in your own preset/);
+  assert.match(own, /You do not need <strong>Radiance Within Live/);
+  assert.doesNotMatch(own, /data-action="dev:install"/);
   state.host.presetMode = 'frame'; state.host.presetName = 'Radiance Within Live';
-  assert.match(renderDevMode(state), /what your Megumin profile adds around them \(language, pronouns/);
+  const live = renderDevMode(state);
+  assert.match(live, /data-action="dev:install"/);
+  // Reading, using, exporting, renaming and deleting stay; comparing two versions is gone.
+  for (const action of ['use', 'read', 'export', 'rename', 'remove', 'import']) assert.match(live, new RegExp(`data-action="dev:${action}"`), action);
+  assert.doesNotMatch(live, /dev:compare|What changed|How a version is read|dev:follow/);
+  const page = renderStory('preset', state);
+  assert.match(page, /<h2>Writing styles<\/h2><\/div>/, 'the title stands alone');
+  assert.match(page, /data-action="dev:use" data-id="b2"/);
+  assert.doesNotMatch(page, /Preset version|Both come with the extension/);
+});
+
+test('Megumin Suite is named only in the credits, the footer and the note that it is switched on too', async () => {
+  const { readdirSync, readFileSync } = await import('node:fs');
+  const root = new URL('../extension/', import.meta.url), named = [];
+  for (const file of readdirSync(root, { recursive: true })) {
+    if (!/\.(js|html)$/.test(file)) continue;
+    for (const line of readFileSync(new URL(file.replaceAll('\\', '/'), root), 'utf8').split('\n')) {
+      if (!/^\s*\/\//.test(line) && /\bMegumin(?:['’ ]|\b)/.test(line.replace(/\s\/\/ .*$/, ''))) named.push(file.replaceAll('\\', '/'));
+    }
+  }
+  assert.deepEqual([...new Set(named)].sort(), ['host-world-card.js', 'ui/main.js', 'ui/settings-panel.js']);
 });
 
 test('no page still sends anyone to the removed Lorebook Context page', async () => {

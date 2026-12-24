@@ -133,7 +133,7 @@ export function attachReleaseRuntime(context, { live, meguminRunning = meguminSu
     // Megumin Suite fills its own tags while it is switched on; Radiance Within leaves them to it.
     if (selectedMode(ctx) === 'megumin' && live && Array.isArray(data?.chat)) {
       if (meguminRunning()) filled.set(data.chat, 'megumin');
-      else try { filled.set(data.chat, await live.fillMegumin(data.chat)); } catch (error) { console.warn('[Radiance Within] Could not fill the Megumin preset.', error); }
+      else try { filled.set(data.chat, await live.fillMegumin(data.chat)); } catch (error) { console.warn('[Radiance Within] Could not fill the preset.', error); }
     }
     if (!selectedRelease(ctx) || !ctx.chatId || !Array.isArray(ctx.chat) || data?.dryRun !== false || !Array.isArray(data.chat)) return;
     const stamp = { epoch, sequence: ++sequence, consumed: false, chatId: ctx.chatId, chat: new WeakRef(ctx.chat), user: ctx.name1, characterId: ctx.characterId, groupId: ctx.groupId, handed: filled.get(data.chat) };
@@ -184,7 +184,7 @@ export function attachReleaseRuntime(context, { live, meguminRunning = meguminSu
     current = { stamp, result };
     if (result.state === 'incomplete') {
       globalThis.toastr?.warning?.(mode === 'megumin'
-        ? 'Radiance Within could not fill every part of your Megumin Suite preset in this request. Check that the engine version is active in Dev mode and that Megumin Suite is switched off.'
+        ? 'Some parts of your own preset were missing or repeated in this request. Check the version in use in Dev mode.'
         : mode === 'frame'
         ? 'Radiance Within found a missing, repeated, or reordered engine section in this request. Check the Radiance Within Live preset in Prompt Manager and the active version in Dev mode.'
         : 'Radiance Within found a missing, repeated, unexpected, or reordered release section. Check the context budget and imported preset.');

@@ -231,13 +231,13 @@ test('The pages show story changes, and the author’s first change takes them i
   assert.match(html, /Reply 9/);
   assert.match(html, /Tracking this chat: last change in reply 9\./);
   assert.match(html, /1 detail was left out because it listed belongings outside the hands/);
-  assert.match(html, /In the scene · 2/);
-  assert.match(html, /Stepped away · 1/);
+  assert.match(html, /2 characters and you/);
+  assert.match(html, /Off screen<\/span><span class="rp-drawer-count">1 person/);
   assert.doesNotMatch(html, /Rope|Bread|silver/);
   html = renderStory('inventory', state);
   assert.match(html, /brass key/);
-  assert.match(html, /<span>silver<\/span><strong>10<\/strong>/);
-  assert.match(html, /Items · 6 of 60/);
+  assert.match(html, /<strong title="10 silver">10<\/strong>/);
+  assert.match(html, /<span>6 items/);
   // Editing a person takes the reply in; In hands keeps only what is held.
   handleWorldAction('world:person-save', dialog({ 'person-name': 'Mira', 'person-where': 'here', 'person-note': '', 'person-outfit': '', 'person-position': 'At the door', 'person-mood': 'calm', 'person-agenda': '', 'person-hands': 'a torch, a pack on her back', 'person-opinion': 'likes you' }, { person: 'Mira' }), api);
   assert.deepEqual(state.values['world.absorbed'], [key(6)]);
@@ -259,8 +259,8 @@ test('The pages show story changes, and the author’s first change takes them i
   handleWorldAction('world:tracking', { dataset: {} }, api);
   assert.equal(state.values['world.tracking'], false);
   handleWorldAction('world:prompt', { dataset: {} }, api);
-  assert.match(modals.at(-1).body, /&lt;Current_World_State&gt;/);
-  assert.match(modals.at(-1).body, /World State tracking is paused, so replies do not receive that part now/);
+  assert.doesNotMatch(modals.at(-1).body, /&lt;Current_World_State&gt;/);
+  assert.match(modals.at(-1).body, /&lt;Current_Inventory&gt;/);
   handleWorldAction('world:reset-confirm', { dataset: {} }, api);
   assert.deepEqual([state.values['world.cast'], state.values['demo.world.location']], [[], '']);
   assert.equal(state.values['inventory.items'].length, 6);
@@ -445,9 +445,9 @@ test('Open threads carry numbers, so a story reply can close one by its number',
   // A listed thread copied back stays as it is; in other words it says what it is now.
   assert.deepEqual(after(`Thread #8: ${last}`).length, 8);
   assert.deepEqual(after('Thread #8: The abbot waits at dawn').slice(-2), ['g', 'The abbot waits at dawn']);
-  // Replies from before the list had numbers counted for themselves; once one uses them, both ways are read.
-  assert.equal(after('Thread-: 6').length, 8);
-  assert.deepEqual(after('Thread-: 6', 'Thread-: #1', 'Thread-: 1'), ['c', 'd', 'e', 'f', 'g', 'h']);
+  // The number alone counts as well, each time the one of the list that reply was given.
+  assert.deepEqual(after('Thread-: 6'), ['a', 'b', 'c', 'd', 'e', 'g', 'h']);
+  assert.deepEqual(after('Thread-: 6', 'Thread-: #1', 'Thread-: 1'), ['c', 'd', 'e', 'g', 'h']);
   // The instruction itself, copied, changes nothing.
   assert.equal(parseWorldReply(hidden('Thread+: a new open goal\nThread-: #number of a goal that is settled or no longer matters')), null);
 });

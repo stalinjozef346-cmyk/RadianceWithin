@@ -54,6 +54,18 @@ function clockMatch(text) {
   }
   return null;
 }
+// A line that gives the time, with that time as HH:MM: the last one of "14:20 → 14:45" or
+// "14:20 - 14:45", and what other languages write ("20.30", "20 Uhr", "20h", "午後8時30分").
+export const latestOf = text => { const steps = String(text ?? '').split(/\s*(?:→|➔|➜|[-=]+>)\s*/).filter(step => step.trim()); return steps.length > 1 ? steps.at(-1) : String(text ?? ''); };
+export function clockLine(text) {
+  const said = latestOf(String(text ?? '').replace(/[０-９]/g, digit => String(digit.charCodeAt(0) - 0xff10)).replace(/：/g, ':'))
+    .replace(/(午前|午後|上午|下午|早上|晚上|오전|오후)?\s*(\d{1,2})\s*(?:時|时|點|点|시)(?!間|间|간)\s*(?:(\d{1,2})\s*[分분]|(半|반))?/g, (whole, half, hour, minute, thirty) => Number(hour) > 24 ? whole : ` ${pad((Number(hour) % 12 === Number(hour) && /午後|下午|晚上|오후/.test(half ?? '') ? Number(hour) + 12 : /午前|上午|早上|오전/.test(half ?? '') ? Number(hour) % 12 : Number(hour)) % 24)}:${thirty ? '30' : pad(minute ?? 0)} `)
+    .replace(/(?<![\d.])([01]?\d|2[0-3])\.([0-5]\d)(?![\d.])/g, '$1:$2').replace(/(?<![\d:])24:([0-5]\d)/g, '00:$1')
+    .replace(/^\s*([01]\d|2[0-3])([0-5]\d)\s*(?:h|hrs?|hours?)?\.?\s*$/i, '$1:$2')
+    // "in 2h" and "2h later" are not a time of day.
+    .replace(/(?<=^\s*|[,;·(]\s*|(?<!\p{L})(?:um|gegen|at|à|às|kl\.?|ca\.?|about|around)\s+)([01]?\d|2[0-3])\s*(?:uhr|h|hrs|ч|час|часа|часов)\.?(?:\s*([0-5]\d))?(?=\s*(?:$|[,;·()–—]))/giu, (_, hour, minute) => `${hour}:${minute ?? '00'}`);
+  return said.replace(/(?<![\d:])\d{1,2}:\d{2}\s*(?:[ap]\.?m\.?)?\s*(?:-|–|—|~|〜|to|until|till|bis)\s*(?=\d{1,2}:\d{2})/i, '');
+}
 export function clockMinutes(text) { const found = clockMatch(text); return found ? found.minutes : null; }
 export function clockValue(text) { const found = clockMatch(text); return found ? formatClock(found.minutes) : ''; }
 // Whether a time of day already lies in a part of the day ([from, to) in minutes, wrapping at midnight).
@@ -72,61 +84,169 @@ export function splitTime(text) {
 const tidyDate = text => String(text ?? '').replace(/\(\s*\)/g, ' ').replace(/\s+/g, ' ')
   .replace(/^(?:[\s·,;:|/–—-]|\b(?:at|around|about|on|in the)\b)+/i, '').replace(/(?:[\s·,;:|/–—-]|\b(?:at|around|about|in the|on)\b)+$/i, '').trim();
 
-// Moves a calendar line on by whole days, where it says which day it is:
-// "Day 417" → "Day 418", "Monday" → "Tuesday", "June 21" → "June 22",
-// "21st of June" → "22nd of June". Anything else stays as written.
+// The days of the week and the months a calendar line can name.
 export const WEEK = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
 export const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
 export const MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 const ordinal = n => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
 const same = (word, like) => word[0] === word[0].toUpperCase() ? (word === word.toUpperCase() && word.length > 1 ? like.toUpperCase() : like[0].toUpperCase() + like.slice(1)) : like;
-// A calendar line in parts, for the pop-up's Day, Month and Year: "Monday,
-// 1 May, Year 417" → { weekday: 'Monday', day: '1', month: 'May', year: '417' }.
-// "Day 12" is the story's own day count. A story calendar's own month names
-// count when written as "3rd of Frostmoon" or "Frostmoon 3". Parts it does not
-// say are empty.
-const YEAR = /\b(?:year|yr\.?)\s+(\d{1,6})\b|\b(\d{1,6})\s*(?:AD|BC|BCE|CE|AC|AE|AF|AR|AS)\b/i;
-export function dateParts(date) {
-  const text = String(date ?? '').replace(/\s+/g, ' ').trim();
-  const parts = { weekday: '', day: '', month: '', year: '', count: '', text };
-  if (!text) return parts;
-  let rest = text;
-  const take = (regex, fn) => { const found = regex.exec(rest); if (found) { fn(found); rest = (rest.slice(0, found.index) + ' ' + rest.slice(found.index + found[0].length)).trim(); } return !!found; };
-  take(/\bday\s+(\d{1,7})\b(?!\s*(?:st|nd|rd|th)?\s+of\b)/i, found => { parts.count = found[1]; });
-  take(YEAR, found => { parts.year = found[1] || found[0].trim(); });
-  take(new RegExp(`\\b(${WEEK.join('|')})\\b`, 'i'), found => { parts.weekday = same(found[1], WEEK[WEEK.indexOf(found[1].toLowerCase())]); });
-  const known = MONTHS.join('|');
-  if (!take(new RegExp(`\\b(${known})\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b`, 'i'), found => { parts.month = same(found[1], MONTHS[MONTHS.indexOf(found[1].toLowerCase())]); parts.day = found[2]; })
-    && !take(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?(${known})\\b`, 'i'), found => { parts.day = found[1]; parts.month = same(found[2], MONTHS[MONTHS.indexOf(found[2].toLowerCase())]); })
-    && !take(/\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:day\s+)?of\s+(?:the\s+)?([A-Z][\p{L}'’-]+(?:\s+[A-Z][\p{L}'’-]+)?)/u, found => { parts.day = found[1]; parts.month = found[2]; })
-    && !take(/\b([A-Z][\p{L}'’-]+)\s+(\d{1,2})(?:st|nd|rd|th)?\b/u, found => { if (/^(?:day|year)$/i.test(found[1])) return; parts.month = found[1]; parts.day = found[2]; })) {
-    take(new RegExp(`\\b(${known})\\b`, 'i'), found => { parts.month = same(found[1], MONTHS[MONTHS.indexOf(found[1].toLowerCase())]); });
+// Month and weekday names as dates write them in other languages ("1 мая", "12 maja", "3 de mayo"),
+// from the browser's own language data, read once when a date first needs them. Croatian comes last:
+// its October is the Polish November.
+const LANGUAGES = ['de', 'fr', 'es', 'pt', 'it', 'nl', 'pl', 'ru', 'uk', 'cs', 'sk', 'sv', 'da', 'nb', 'fi', 'tr', 'ro', 'hu', 'el', 'bg', 'id', 'vi', 'ar', 'he', 'hi', 'th', 'hr'];
+const TITLED = MONTHS.map(month => month[0].toUpperCase() + month.slice(1));
+const escaped = words => words.map(word => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).sort((a, b) => b.length - a.length).join('|');
+let tables = null;
+function names() {
+  if (tables) return tables;
+  const months = new Map(), days = new Map();
+  const add = (map, list, dot) => list.forEach((name, at) => { const key = name.toLowerCase(); if (/\p{L}/u.test(name)) (map.get(key) ?? map.set(key, []).get(key)).push({ at, list, dot }); });
+  add(months, TITLED.map(month => month.slice(0, 3)), false);
+  add(months, TITLED.map(month => month.slice(0, 3).replace('Sep', 'Sept')), false);
+  for (const language of LANGUAGES) {
+    const parts = (options, count, date) => { const format = new Intl.DateTimeFormat(`${language}-u-ca-gregory-nu-latn`, { ...options, timeZone: 'UTC' }); return Array.from({ length: count }, (_, i) => format.formatToParts(date(i))); };
+    const said = (list, type) => list.map(item => (item.find(part => part.type === type)?.value ?? '').replace(/\.$/, ''));
+    try {
+      for (const month of ['long', 'short']) {
+        const dates = parts({ day: 'numeric', month }, 12, i => Date.UTC(2024, i, 15));
+        add(months, said(dates, 'month'), dates[0].some((part, i) => part.type === 'literal' && part.value.startsWith('.') && dates[0][i - 1]?.type === 'day'));
+      }
+      // 1 January 2024 was a Monday.
+      add(days, said(parts({ weekday: 'long' }, 7, i => Date.UTC(2024, 0, 1 + i)), 'weekday'), false);
+    } catch { /* a language this browser does not know */ }
   }
-  // "1 May 417": a number left beside a month is the year.
-  if (!parts.year && parts.month) take(/\b(\d{1,6})\b/, found => { parts.year = found[1]; });
-  return parts;
+  for (const language of ['ja', 'zh', 'ko']) try { const format = new Intl.DateTimeFormat(language, { weekday: 'long', timeZone: 'UTC' }); add(days, Array.from({ length: 7 }, (_, i) => format.format(Date.UTC(2024, 0, 1 + i))), false); } catch { /* as above */ }
+  return tables = { months, days, month: escaped([...months.keys()]), day: escaped([...days.keys()]) };
+}
+// Of the languages that share a word, the one that writes it this way ("31. Mai", "31 mai").
+const named = (map, word, dot = false) => { const found = map.get(word.toLowerCase()) ?? []; return [...found].sort((a, b) => (b.list[b.at] === word) + (b.dot === dot) - (a.list[a.at] === word) - (a.dot === dot))[0] ?? null; };
+// Which month of the year a name is, from 0, or -1 for a month only this world has.
+export function monthIndex(name) {
+  const word = String(name ?? '').trim(), at = MONTHS.indexOf(word.toLowerCase());
+  if (at >= 0 || !word) return at;
+  const numbered = /^(\d{1,2})\s*[月월]$/.exec(word);
+  return numbered ? Number(numbered[1]) - 1 : named(names().months, word.replace(/\.$/, ''))?.at ?? -1;
 }
 
+// Where a calendar line says which day it is: each part with its place in the line.
+const START = '(?<![\\p{L}\\p{N}])', END = '(?![\\p{L}\\p{N}])', ORDER = '(st|nd|rd|th|er|\\.|º)?';
+const YEAR_WORDS = 'year|yr\\.?|jahr|an|année|año|ano|anno|rok|roku|год|рік|år|jaar|tahun|năm';
+const YEARS = [new RegExp(`${START}(?:${YEAR_WORDS})\\s+(\\d{1,6})${END}`, 'giud'), /\b(\d{1,6}\s*(?:AD|BC|BCE|CE|AC|AE|AF|AR|AS))\b/gid, /(\d{1,6})\s*[年년]/gud];
+const COUNTS = [/\bday\s+(\d{1,7})\b(?!\s*(?:st|nd|rd|th)?\s+of\b)/gid, new RegExp(`${START}(?:tag|jour|día|dia|giorno|dag|dzień|день|den|deň|gün|ziua|nap|ngày|hari)\\s+(\\d{1,7})${END}(?!\\s*(?:de|di)\\b|\\.?\\s*\\p{L}+\\s+\\d)`, 'giud'), /(?:第\s*)?(\d{1,7})\s*(?:日目|日間|天|일째)/gud];
+// Numbers alone: 2026-12-23, 23.12.2026, 12/23/2026. "05/06/2026" can be read two ways, so it is left alone.
+const NUMBERS = /(?<![\p{N}.\/-])(?:(\d{3,6})([-\/.])(\d{1,2})\2(\d{1,2})|(\d{1,2})([-\/.])\s?(\d{1,2})\6\s?(\d{2,6}))(?![\p{N}\/-])/gud;
+// "5月1日", "霜の月14日", "5월 1일".
+const EASTERN = /(?:(\d{1,2})\s*[月월]|([\p{L}ー]{1,10}?[月월]))\s*(?:の\s*)?(\d{1,2})\s*[日일]/gud;
+// "5月1日（土）"
+const EASTERN_DAYS = [[...'月火水木金土日'], [...'월화수목금토일']];
+const PROPER = "[\\p{Lu}\\p{Lo}][\\p{L}\\p{M}'’-]+";
+// "Week 2", "3 Days Later" and "Chapter 4" are not a day of a month.
+const NOT_MONTHS = 'days?|years?|weeks?|months?|moons?|nights?|hours?|minutes?|winters?|summers?|chapters?|act|part|arc|book|seasons?|ages?|eras?|cycles?|session|scene|turn|round';
+const NOT_MONTH = new RegExp(`(?:^|\\s)(?:a|an|the|am|pm|${NOT_MONTHS})(?:\\s|$)`, 'i');
+const COUNTED = new RegExp(`(?:^|\\s)(?!day)(?:${NOT_MONTHS})\\s+$`, 'i');
+function readDate(line) {
+  const found = { weekday: null, count: null, day: null, order: '', month: null, year: null, at: -1, list: null };
+  // Each part found is blanked out, so nothing is read twice and every place stays right.
+  let rest = line;
+  const take = (regex, fn) => {
+    regex.lastIndex = 0;
+    for (const match of rest.matchAll(regex)) {
+      if (fn((group, text = match[group]) => ({ from: match.indices[group][0], to: match.indices[group][1], text }), match) === false) continue;
+      rest = rest.slice(0, match.index) + ' '.repeat(match[0].length) + rest.slice(match.index + match[0].length);
+      return true;
+    }
+    return false;
+  };
+  const known = MONTHS.join('|');
+  const takeKnown = (words, look) => {
+    const set = (piece, match, d, o, m) => { const month = look(match[m], match[o] === '.'); if (!month) return false; found.day = piece(d); found.order = match[o] || ''; found.month = piece(m); found.at = month.at; found.list = month.list; };
+    return take(new RegExp(`${START}(\\d{1,2})${ORDER}\\s*(?:(?:day\\s+)?(?:of|de|di|d['’])\\s*(?:the\\s+)?)?(${words})\\.?${END}`, 'giud'), (piece, match) => set(piece, match, 1, 2, 3))
+      || take(new RegExp(`${START}(${words})\\.?\\s+(?:the\\s+)?(\\d{1,2})${ORDER}${END}(?!:\\d)`, 'giud'), (piece, match) => set(piece, match, 2, 3, 1));
+  };
+  // "Month 3, Day 12" and "Day 12 of Month 3" are a day of a month that has only a number.
+  take(/\b((?:month|moon)\s+\d{1,2})\s*,?\s*(?:the\s+)?day\s+(\d{1,2})\b/gid, piece => { found.month = piece(1); found.day = piece(2); })
+    || take(/\bday\s+(\d{1,2})\s*(?:,|of|of the)?\s*((?:month|moon)\s+\d{1,2})\b/gid, piece => { found.day = piece(1); found.month = piece(2); });
+  COUNTS.some(regex => take(regex, piece => { found.count = piece(1); }));
+  YEARS.some(regex => take(regex, piece => { found.year = piece(1); }));
+  take(new RegExp(`\\b(${WEEK.join('|')})\\b`, 'gid'), piece => { found.weekday = { ...piece(1), list: WEEK, at: WEEK.indexOf(piece(1).text.toLowerCase()) }; });
+  const english = word => ({ at: MONTHS.indexOf(word.toLowerCase()), list: TITLED });
+  let dated = !!found.day || takeKnown(known, english)
+    || take(NUMBERS, (piece, match) => {
+      const [y, m, d] = match[1] ? [1, 3, 4] : Number(match[5]) > 12 ? [8, 7, 5] : Number(match[7]) > 12 ? [8, 5, 7] : match[6] === '.' ? [8, 7, 5] : [];
+      if (!y || !(match[m] >= 1 && match[m] <= 12 && match[d] >= 1 && match[d] <= 31)) return false;
+      found.year = piece(y); found.month = piece(m); found.day = piece(d); found.at = Number(match[m]) - 1;
+    })
+    || take(EASTERN, (piece, match) => {
+      if (match[1] && !(match[1] >= 1 && match[1] <= 12)) return false;
+      found.month = piece(match[1] ? 1 : 2); found.day = piece(3); found.at = match[1] ? Number(match[1]) - 1 : -1;
+    });
+  // "30. April" is written so in German and its neighbours, and "1. Mai" follows it.
+  if (found.order === '.' && found.list === TITLED) found.list = named(names().months, found.month.text, true)?.list ?? TITLED;
+  if (!found.weekday) for (const list of EASTERN_DAYS) take(new RegExp(`[（(]([${list.join('')}])[)）]`, 'gud'), (piece, match) => { found.weekday = { ...piece(1), list, at: list.indexOf(match[1]) }; });
+  if (!found.weekday && /\p{L}{3}/u.test(rest)) take(new RegExp(`${START}(${names().day})${END}`, 'giud'), piece => { found.weekday = { ...piece(1), ...named(names().days, piece(1).text) }; });
+  if (!dated && /\p{L}{2}/u.test(rest)) {
+    const { months, month } = names();
+    dated = takeKnown(month, (word, dot) => named(months, word, dot))
+      // A month only this world has: "3rd of Frostmoon", "14 Emberfall", "Frostmoon 3".
+      || take(new RegExp(`\\b(\\d{1,2})(st|nd|rd|th)?\\s+(?:day\\s+)?of\\s+(?:the\\s+)?([A-Z][\\p{L}'’-]+(?:\\s+[A-Z][\\p{L}'’-]+)?)`, 'gud'), (piece, match) => { if (COUNTED.test(rest.slice(0, match.index))) return false; found.day = piece(1); found.order = match[2] || ''; found.month = piece(3); })
+      || take(new RegExp(`(?<=^\\s*|[,;·(—–]\\s*|^\\s*\\p{Lu}\\p{L}*day\\s+)(?:the\\s+)?(\\d{1,2})(st|nd|rd|th|\\.)?\\s+(${PROPER}(?:\\s+${PROPER}){0,2})(?=\\s*(?:$|[,;·)—–-]|\\d))`, 'gud'), (piece, match) => { if (NOT_MONTH.test(match[3])) return false; found.day = piece(1); found.order = match[2] || ''; found.month = piece(3); })
+      || take(new RegExp(`(?<=^\\s*|[,;·(—–]\\s*)(${PROPER}\\s+${PROPER})\\s+(\\d{1,2})(st|nd|rd|th)?(?=\\s*(?:$|[,;·)—–-]))`, 'gud'), (piece, match) => { if (NOT_MONTH.test(match[1]) || /^(?:early|mid|late|\S+day)\s/i.test(match[1])) return false; found.month = piece(1); found.day = piece(2); found.order = match[3] || ''; })
+      || take(/\b([A-Z][\p{L}'’-]+)\s+(\d{1,2})(st|nd|rd|th)?\b/gud, (piece, match) => { if (NOT_MONTH.test(match[1])) return false; found.month = piece(1); found.day = piece(2); found.order = match[3] || ''; })
+      || take(new RegExp(`${START}(${known})${END}`, 'giud'), (piece, match) => { found.month = piece(1); Object.assign(found, english(match[1])); })
+      || take(new RegExp(`${START}(${month})${END}`, 'giud'), (piece, match) => { if (match[1].length < 4) return false; found.month = piece(1); found.at = named(months, match[1]).at; });
+  } else if (!dated) take(new RegExp(`\\b(${known})\\b`, 'gid'), (piece, match) => { found.month = piece(1); Object.assign(found, english(match[1])); });
+  // "1 May 417": a number left beside a month is the year.
+  if (!found.year && found.month) take(/\b(\d{1,6})\b/gd, piece => { found.year = piece(1); });
+  return found;
+}
+// A calendar line in parts, for the pop-up's Day, Month and Year: "Monday,
+// 1 May, Year 417" → { weekday: 'Monday', day: '1', month: 'May', year: '417' }.
+// "Day 12" is the story's own day count. Other languages count ("1. Mai, Jahr 417",
+// "5月1日"), and so do a story calendar's own months ("14 Emberfall"). Parts it does
+// not say are empty.
+export function dateParts(date) {
+  const text = String(date ?? '').replace(/\s+/g, ' ').trim();
+  if (!text) return { weekday: '', day: '', month: '', year: '', count: '', text };
+  const found = readDate(text), said = part => part?.text.trim() ?? '';
+  const month = !found.month ? '' : MONTHS.includes(said(found.month).toLowerCase()) ? same(said(found.month), MONTHS[found.at]) : !/^\d+$/.test(said(found.month)) ? said(found.month) : /[月월]/.test(text) ? `${said(found.month)}${/월/.test(text) ? '월' : '月'}` : TITLED[found.at];
+  const count = said(found.count);
+  return { weekday: found.weekday?.list === WEEK ? same(said(found.weekday), WEEK[found.weekday.at]) : said(found.weekday), day: /^0\d$/.test(said(found.day)) ? said(found.day).slice(1) : said(found.day), month, year: said(found.year), count, text };
+}
+
+// Moves a calendar line on by whole days, where it says which day it is:
+// "Day 417" → "Day 418", "Monday" → "Tuesday", "June 21" → "June 22",
+// "21st of June" → "22nd of June", "31 December, Year 417" → "1 January, Year 418".
+// How long a month of this world's own lasts nobody knows, so its day counts up until
+// the story names the next month. Anything else stays as written.
 export function rollDate(date, days) {
-  let text = String(date ?? '');
-  const n = Math.trunc(Number(days));
+  const text = String(date ?? ''), n = Math.trunc(Number(days));
   if (!text || !Number.isFinite(n) || n <= 0) return text;
-  text = text.replace(/\b(Day)\s+(\d{1,7})\b/i, (_, word, num) => `${word} ${Number(num) + n}`);
-  text = text.replace(new RegExp(`\\b(${WEEK.join('|')})\\b`, 'i'), word => same(word, WEEK[(WEEK.indexOf(word.toLowerCase()) + n) % 7]));
-  // A month and a day of it, either way round; the year is left alone.
-  const monthDay = new RegExp(`\\b(${MONTHS.join('|')})\\s+(\\d{1,2})(st|nd|rd|th)?\\b|\\b(\\d{1,2})(st|nd|rd|th)?(\\s+(?:of\\s+)?)(${MONTHS.join('|')})\\b`, 'i');
-  text = text.replace(monthDay, (whole, m1, d1, s1, d2, s2, gap, m2) => {
-    let month = MONTHS.indexOf((m1 || m2).toLowerCase()), day = Number(d1 || d2);
-    if (day < 1 || day > MONTH_DAYS[month] + (month === 1 ? 1 : 0)) return whole;
-    // The year is unknown: February has 29 days only when the story is already on the 29th.
-    let leap = month === 1 && day === 29;
-    const length = () => MONTH_DAYS[month] + (month === 1 && leap ? 1 : 0);
-    day += n;
-    while (day > length()) { day -= length(); month = (month + 1) % 12; leap = false; }
-    const name = same(m1 || m2, MONTHS[month]);
-    return m1 ? `${name} ${s1 ? ordinal(day) : day}` : `${s2 ? ordinal(day) : day}${gap}${name}`;
-  });
-  return text;
+  const found = readDate(text), changes = [];
+  const change = (part, value) => changes.push({ ...part, value: String(value) });
+  if (found.weekday) { const { list, at, text: word } = found.weekday; change(found.weekday, list === WEEK ? same(word, WEEK[(at + n) % 7]) : list[at] === word ? list[(at + n) % 7] : same(word, list[(at + n) % 7].toLowerCase())); }
+  // "Day 3 of the siege" goes on as well, unless that 3 is already the day of a month.
+  const counted = found.count ?? (match => match && { from: match.indices[1][0], to: match.indices[1][1], text: match[1] })(/\bDay\s+(\d{1,7})\b/id.exec(text));
+  if (counted && counted.from !== found.day?.from) change(counted, Number(counted.text) + n);
+  if (found.day && found.month) {
+    const { at } = found;
+    let month = at, day = Number(found.day.text), years = 0;
+    // The year may be unknown: February has 29 days only when the story is already on the 29th.
+    let leap = at === 1 && day === 29;
+    const length = () => month < 0 ? Infinity : MONTH_DAYS[month] + (month === 1 && leap ? 1 : 0);
+    if (day >= 1 && day <= length()) {
+      day += n;
+      while (day > length()) { day -= length(); month = (month + 1) % 12; leap = false; if (!month) years++; }
+      const zero = value => /^0\d$/.test(found.day.text) || /^0\d$/.test(found.month.text) || (/^\d\d$/.test(found.month.text) && found.day.text.length === 2 && !/[月월]/.test(text)) ? pad(value) : String(value);
+      const order = found.order, next = /^(?:st|nd|rd|th)$/i.test(order) ? ordinal(day) : /^er$/i.test(order) ? String(day) : null;
+      change(next === null ? found.day : { ...found.day, to: found.day.to + order.length }, next ?? zero(day));
+      if (month !== at) change(found.month, !found.list ? zero(month + 1) : found.list[at] === found.month.text ? found.list[month] : same(found.month.text, found.list[month].toLowerCase()));
+      if (years && found.year) change(found.year, found.year.text.replace(/\d+/, year => String(/\bBCE?\b/i.test(found.year.text) ? Math.max(1, year - years) : Number(year) + years).padStart(year.length, '0')));
+    }
+  }
+  let next = text;
+  for (const { from, to, value } of changes.sort((a, b) => b.from - a.from)) next = next.slice(0, from) + value + next.slice(to);
+  // Nobody knows what follows an invented weekday, so the old one is left out.
+  return changes.length && !found.weekday ? next.replace(/^\s*\p{Lu}[\p{L}'’]*day,\s*(?=\S)/u, '') : next;
 }
 
 // Real minutes in play from `start` to `now`: each gap between messages counts

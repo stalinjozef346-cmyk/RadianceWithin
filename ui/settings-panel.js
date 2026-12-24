@@ -1,8 +1,43 @@
-import { icon, card, switchRow } from './ui.js';
-import { renderCurrencyCard } from './world-currency.js';
+import { esc, field, icon, card, select, switchRow } from './ui.js';
+import { SYSTEMS, systemRow } from './systems.js';
+import { LANGUAGES, LANGUAGE_KEY, LANGUAGE_LENGTH, PRONOUNS, PRONOUNS_KEY, isListedLanguage, languageDefaults, readLanguage, storyLanguage } from '../story-language.js';
 
-export const settingsDefaults = {};
+export const settingsDefaults = { ...languageDefaults };
 
+// The language in use when "Another language…" was picked. It stays in use until the name typed
+// there can be one.
+let before = null;
+function renderLanguageCard(state) {
+  const language = storyLanguage(state.values[LANGUAGE_KEY]), listed = isListedLanguage(language), other = !listed || before !== null;
+  const typed = !listed || (before !== null && language !== before) ? language : '';
+  const options = LANGUAGES.map(item => `<option value="${esc(item.value)}"${!other && item.value === language ? ' selected' : ''}>${esc(item.label)}</option>`).join('');
+  return card('Story language', 'The language your story is written in, and how it refers to your character.', `<div class="form-grid">${
+    field('Language', `<span class="select-wrap"><select name="storyLanguage">${options}<option value=""${other ? ' selected' : ''}>Another language…</option></select>${icon('down')}</span>`)}${
+    field('Your character’s pronouns', select(PRONOUNS_KEY, PRONOUNS, state))}${
+    other ? field('Name of the language', `<input name="storyLanguageOther" maxlength="${LANGUAGE_LENGTH}" value="${esc(typed)}" autocomplete="off">`, typed ? '' : `${language} is used until you type a name.`) : ''}</div>`, 'settings-language');
+}
+export function handleLanguageInput(event, api) {
+  const { name, value } = event.target ?? {}, values = api.state.values;
+  if (name === 'storyLanguage' && event.type === 'change') {
+    before = value ? null : storyLanguage(values[LANGUAGE_KEY]);
+    if (value) { values[LANGUAGE_KEY] = storyLanguage(value); api.changed(); }
+    api.render();
+    if (!value) document.querySelector('[name="storyLanguageOther"]')?.focus();
+    return true;
+  }
+  if (name !== 'storyLanguageOther') return false;
+  // Saved as you type. The page is not drawn again here, or the click that left the field would miss.
+  before ??= storyLanguage(values[LANGUAGE_KEY]);
+  const said = readLanguage(value);
+  if (event.type === 'change' && !said) {
+    event.target.value = isListedLanguage(before) ? '' : before;
+    if (value.trim()) api.toast('A language name has only letters, spaces, brackets and hyphens.');
+  }
+  values[LANGUAGE_KEY] = said || before;
+  api.changed();
+  if (event.type === 'change' && said) before = null;
+  return true;
+}
 export function renderSettings(state) {
   // Without a chat there is no workspace to export, import or reset, only the settings themselves.
   const chat = state.host?.hasChat !== false;
@@ -10,13 +45,15 @@ export function renderSettings(state) {
     ? 'Manage the Radiance Within workspace for this chat.'
     : 'Manage this browser’s local workspace.';
   const everywhere = state.host?.sharing === true;
-  const reach = state.host ? card('Where your settings apply', 'Your blocks, switches, tracker fields and Writing Check options.',
+  const reach = state.host ? card('Where your settings apply', 'Your story language, blocks, switches, tracker fields and Writing Check options.',
     switchRow({ label: 'Use the same settings with every bot and chat', on: everywhere, action: 'settings:sharing',
       desc: everywhere ? 'A change in any chat now changes it in all of them. Turn this off and your other chats go back to the settings they had before.'
         : chat ? 'Off: a new bot or chat starts with the settings you changed last, and each chat then keeps its own. Turn this on and every chat uses the ones you see here.'
           : 'Off: a new bot or chat starts with these settings, and each chat then keeps its own. Turn this on and every chat uses these.' }) +
     '<p class="settings-note">Your preset and engine version are already the same everywhere. What a story has tracked, its character colors and its currencies always stay with that chat.</p>', 'settings-reach') : '';
-  return reach + renderCurrencyCard(state) + (!chat ? card('Workspace', 'Each chat has a workspace of its own.', '<p>Open a chat to export, import or reset its workspace.</p>') : card('Workspace', workspace, `<div class="button-row">
+  // Every system's switch in one place. Each is the same one its own page shows.
+  const systems = card('Systems', 'While a system is off, nothing about it is sent to the AI or read from replies. What it has recorded is kept.', `<div class="sys-list">${SYSTEMS.map(system => systemRow(state, system.id)).join('')}</div>`);
+  return reach + renderLanguageCard(state) + systems + (!chat ? card('Workspace', 'Each chat has a workspace of its own.', '<p>Open a chat to export, import or reset its workspace.</p>') : card('Workspace', workspace, `<div class="button-row">
     <button type="button" class="btn" data-action="export">${icon('download')}Export workspace</button>
     <button type="button" class="btn" data-action="import">${icon('upload')}Import workspace</button>
     <button type="button" class="btn btn-subtle" data-action="reset">${icon('reset')}Reset workspace</button>

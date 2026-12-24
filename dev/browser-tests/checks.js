@@ -2,6 +2,8 @@
 const frame = document.querySelector('#workspace');
 const variant = document.body.dataset.variant;
 const baseline = variant === 'baseline';
+// A system's own switch; the baseline had one of its own for each.
+const SWITCH = baseline ? { body: '[data-toggle="bodyState.enabled"]', colors: '[data-toggle="addons.color"]' } : { body: '[data-system="body"]', colors: '[data-system="colors"]' };
 const checks = [];
 const errors = [];
 const storageKey = 'radiance-within:workspace:v' + (baseline ? '2' : '3');
@@ -226,9 +228,9 @@ async function run() {
     await click('[data-choice="writing.window"][data-value="20"]');
     expect(one('[data-choice="writing.window"][data-value="20"]').getAttribute('aria-pressed') === 'true', 'Window choice not kept.');
     await click('[data-choice="writing.window"][data-value="10"]');
-    await click('[data-toggle="writing.enabled"]');
-    expect(!page().querySelector('.wk-finding') && /The writing check is off/.test(one('#page-content').innerText), 'Findings shown while off.');
-    await click('[data-toggle="writing.enabled"]');
+    await click('[data-system="writing"]');
+    expect(!page().querySelector('.wk-finding') && /Writing Check is off/.test(one('#page-content').innerText), 'Findings shown while off.');
+    await click('[data-system="writing"]');
     const overflow = page().documentElement.scrollWidth - page().documentElement.clientWidth;
     expect(overflow <= 2, 'Page overflows horizontally by ' + overflow + 'px.');
     return {findings: count};
@@ -247,11 +249,12 @@ async function run() {
     target.focus();
     target.dispatchEvent(new (win().KeyboardEvent)('keydown',{key:'Enter',bubbles:true}));
     expect(one('[data-action="body:select"][data-id="heart"]').getAttribute('aria-pressed') === 'true', 'Heart keyboard selection failed.');
-    const before = all('.bs-resource').map(el=>el.getAttribute('aria-label'));
-    await click('[data-toggle="bodyState.enabled"]');
-    expect(!all('.bs-resource').length, 'Body HUD remained after opt-out.');
-    await click('[data-toggle="bodyState.enabled"]');
-    expect(JSON.stringify(all('.bs-resource').map(el=>el.getAttribute('aria-label'))) === JSON.stringify(before), 'Resource changed on opt-out.');
+    const before = all('.bs-ring').map(el=>el.getAttribute('aria-label'));
+    expect(before.length > 0, 'Missing body trackers.');
+    await click('[data-action="system:toggle"][data-system="body"]');
+    expect(!all('.bs-workspace').length, 'Body page remained after opt-out.');
+    await click('[data-action="system:toggle"][data-system="body"]');
+    expect(JSON.stringify(all('.bs-ring').map(el=>el.getAttribute('aria-label'))) === JSON.stringify(before), 'Resource changed on opt-out.');
     return before;
   });
   await check('Family SVG node selection and room inspection', async () => {
@@ -353,7 +356,7 @@ async function run() {
     proto.setItem = function() { throw new DOMException('Fixture quota reached','QuotaExceededError'); };
     try {
       await nav('preset','addons');
-      await click('[data-toggle="addons.color"]');
+      await click(SWITCH.colors);
       await nav('settings','settings');
       await act('toolbar-more');
       await act('save-close');
@@ -368,8 +371,8 @@ async function run() {
   });
   await check('Saved preference survives full browser frame reload', async () => {
     await nav('preset','addons');
-    const target = one('[data-toggle="addons.color"]').getAttribute('aria-checked') !== 'true';
-    await click('[data-toggle="addons.color"]');
+    const target = one(SWITCH.colors).getAttribute('aria-checked') !== 'true';
+    await click(SWITCH.colors);
     await act('save');
     expect(JSON.parse(localStorage.getItem(storageKey))?.values['addons.color'] === target, 'Wrong persistence key or value.');
     const oldDoc = page();

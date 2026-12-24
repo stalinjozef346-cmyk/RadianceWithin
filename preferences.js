@@ -8,13 +8,13 @@ export const PREFERENCES_KEY = 'radiance-within:preferences';
 // shared between accounts.
 export const preferencesKey = account => `${PREFERENCES_KEY}:${account}`;
 const EXACT = new Set([
-  'addons.color', 'onomatopoeia.enabled',
+  'addons.color', 'onomatopoeia.enabled', 'story.language', 'story.pronouns',
   'blockStack.order', 'blockStack.custom', 'blockFields.bonds', 'blockFields.sheet',
   'bonds.tracking', 'world.tracking', 'inventory.tracking', 'world.off', 'world.clockRuns', 'world.currencies',
   'notebook.maxTruths', 'notebook.tracking',
   'bodyState.enabled', 'bodyState.tracking', 'questState.tracking', 'familyTree.enabled', 'familyTree.tracking', 'npcRelations.enabled', 'npcRelations.tracking', 'abilities.enabled', 'abilities.tracking',
   'reputation.enabled', 'reputation.tracking', 'rivalState.enabled', 'rivalState.tracking',
-  'seeds.enabled', 'seeds.planting',
+  'seeds.enabled', 'seeds.planting', 'layout.enabled',
   'writing.enabled', 'writing.note', 'writing.window',
 ]);
 export const carried = key => typeof key === 'string' && (EXACT.has(key) || /^blockStack\.overrides\.[^.]+\.visibility$/.test(key));

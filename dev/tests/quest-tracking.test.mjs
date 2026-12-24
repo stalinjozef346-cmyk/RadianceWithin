@@ -11,6 +11,7 @@ import { freshChatState, validateValues } from '../extension/ui/workspace-state.
 import { withoutHiddenBlocks } from '../extension/ui/reply-blocks.js';
 import { renderWorldCard } from '../extension/host-world-card.js';
 import { approveReport } from '../extension/story-runtime-approvals.js';
+import { switchSystem } from '../extension/ui/system-switch.js';
 
 const hidden = body => `She nods.\n<!--\n<Quests_Update>\n${body}\n</Quests_Update>\n-->`;
 const reply = (body, date, extra = {}) => ({ is_user: false, send_date: date, swipe_id: 0, mes: hidden(body), ...extra });
@@ -267,16 +268,16 @@ test('each story reply receives the journal while its block is in the stack and 
   assert.equal(f.slot.at(-1)[1], '');
   f.ctx.chat.push(...chatOf(LAUNDRY));
   assert.equal(quests.view()['questState.records'][0].status, 'offered');
-  assert.deepEqual([quests.view().questTracking, quests.view().questUpdate, quests.read().user, quests.read().latest], [true, 2, 'Subaru', 2]);
+  assert.deepEqual([quests.view().questUpdate, quests.read().user, quests.read().latest], [2, 'Subaru', 2]);
   await f.emit('GENERATION_STARTED', 'normal', {}, false);
   assert.match(f.slot.at(-1)[1], /- Help Rem with the laundry \[offered/);
   // A swipe of that reply does not see the quest it offered.
   await f.emit('GENERATION_STARTED', 'swipe', {}, false);
   assert.doesNotMatch(f.slot.at(-1)[1], /Help Rem with the laundry/);
-  // Paused halfway: the text is withdrawn, and the pop-up shows the saved journal.
+  // Switched off halfway: the text is withdrawn, and the pop-up has nothing of it.
   f.save({ ...values, 'questState.tracking': false }); quests.refresh();
   assert.equal(f.slot.at(-1)[1], '');
-  assert.deepEqual([quests.view()['questState.records'].length, quests.view().questTracking], [0, false]);
+  assert.equal(quests.view(), null);
   f.ctx.scope = 'B';
   assert.equal(quests.view(), null);
   quests.dispose();
@@ -336,14 +337,13 @@ test('your own change keeps what the story did, once, even after a swipe', async
   assert.equal(w.toasts.some(text => /^ERROR/.test(text)), false);
 });
 
-test('pausing keeps the journal, the page says how tracking stands, and shows what the AI receives', async () => {
+test('switching off keeps the journal, the page says how tracking stands, and shows what the AI receives', async () => {
   invalidateQuestTransientState();
   const chat = chatOf(LAUNDRY, 'Progress: Slay the dragon | Goal: Dragons 1/1');
   const w = workspace(chat), page = renderQuests(w.state);
   // Only an offer is open, so that is what the journal opens on.
   assert.match(page, /data-filter="offered"[^>]*aria-pressed="true"/);
   assert.match(page, /Help Rem with the laundry/);
-  assert.match(page, /role="switch" aria-checked="true" aria-label="Let the story keep track of quests"/);
   assert.match(page, /Tracking this chat: last change in message 2\. Message 4 mentioned “Slay the dragon”, which is not in the journal/);
   assert.match(page, /<p class="qt-last-change"><strong>Message 2 · Offered<\/strong><\/p>/);
   assert.equal(renderStoryReports('quests', { ...w.state, values: { ...w.state.values, 'storyReports.approvals': [] } }), '');
@@ -352,29 +352,27 @@ test('pausing keeps the journal, the page says how tracking stands, and shows wh
   assert.match(w.modals[0].body, /- Help Rem with the laundry \[offered, not accepted yet\] from Rem/);
   w.press(':details', 'details');
   assert.match(w.modals[1].body, /<h3>What happened<\/h3><ol class="qt-changes"><li><strong>Message 2 · Offered/);
-  w.press('tracking', 'tracking');
+  switchSystem(w.state, 'quests', false);
   assert.equal(w.state.values['questState.tracking'], false);
   await null;
   assert.equal(getQuests(w.state)[0].title, 'Help Rem with the laundry');
   chat.push(me('…'), reply('Accepted: Help Rem with the laundry', 'x1'));
-  assert.equal(getQuests(w.state)[0].status, 'offered', 'paused: only you change quests');
-  assert.match(renderQuests(w.state), /Tracking is paused for this chat/);
-  const hiddenBlock = workspace(chat); hiddenBlock.state.values['blockStack.order'] = ['world'];
-  assert.match(renderQuests(hiddenBlock.state), /not in your block stack/);
-  // The standalone page has no switch.
-  assert.doesNotMatch(renderQuests({ values: { ...questDefaults } }), /qt-tracking/);
+  assert.equal(getQuests(w.state)[0].status, 'offered', 'off: what replies say does not count');
+  // Back on, what was said meanwhile stays left out, and the next reply counts again.
+  switchSystem(w.state, 'quests', true); await null;
+  assert.equal(getQuests(w.state)[0].status, 'offered');
+  chat.push(me('…'), reply('Accepted: Help Rem with the laundry', 'x2')); await null;
+  assert.equal(getQuests(w.state)[0].status, 'active');
 });
 
 test('the pop-up tab counts and shows the story’s quests with the last change', () => {
   invalidateQuestTransientState();
   const records = journal(chatOf(LAUNDRY, "Accepted: Kill 5 goblins | From: Adventurers' Guild | Goal: Goblins defeated 1/5 | Reward: 5 gold", 'Progress: Kill 5 goblins | Goal: Goblins defeated 2/5 | Why: one more at the ford & bridge')).records;
   const data = { active: true, view: { scene: {}, cast: [] } }, scene = { blocks: [{ id: 'world' }, { id: 'quests' }] };
-  const html = renderWorldCard(data, { tab: 'quests', scene, values: { 'questState.records': records, questTracking: true } });
+  const html = renderWorldCard(data, { tab: 'quests', scene, values: { 'questState.records': records, } });
   assert.match(html, /title="Quests &amp; Tasks: 1 ongoing, 1 offered"/);
   assert.match(html, /<span class="rp-tab-count" aria-label="1 ongoing, 1 offered">2<\/span>/);
   assert.match(html, /<strong>Message 6 · Goblins defeated 2\/5<\/strong><span>one more at the ford &amp; bridge<\/span>/);
-  assert.doesNotMatch(html, /Tracking is paused/);
-  assert.match(renderWorldCard(data, { tab: 'quests', scene, values: { 'questState.records': [], questTracking: false } }), /Tracking is paused for this chat/);
   // Details opens the card where it is: the request, the reward and everything that happened, newest first.
   const state = { nativeMode: true, values: { 'questState.records': records } }, draw = () => renderQuestHUD(state, { idPrefix: 'rw-hud-quests' });
   const closed = draw(), toggle = closed.match(/<button[^>]*data-focus-key="hud:rw-hud-quests:[^"]*:details"[^>]*>/)[0];

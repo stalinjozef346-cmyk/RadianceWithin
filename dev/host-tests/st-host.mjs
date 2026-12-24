@@ -90,7 +90,8 @@ export function fakeDocument() {
   return doc;
 }
 
-export async function mount({ storage = memoryStorage(), locks = null, persona = 'user.png', characters, groups = [], account = 'default-user', extensionSettings = {}, server = {} } = {}) {
+export async function mount({ storage = memoryStorage(), locks = null, persona = 'user.png', characters, groups = [], account = 'default-user', extensionSettings = {}, server = {}, attachRuntime = async () => () => {},
+  versionStore = { ensureLoaded: async () => {}, state: () => ({}), get: () => null } } = {}) {
   const eventSource = emitter();
   const st = {
     characters: characters ?? [{ avatar: 'Alice.png', name: 'Alice', chat: 'Alice - 2026-12-01@10h00m00s' }],
@@ -102,7 +103,7 @@ export async function mount({ storage = memoryStorage(), locks = null, persona =
     chatId: st.groupId ? st.groups.find(x => x.id == st.groupId)?.chat_id : st.characters[st.characterId]?.chat,
     eventSource, eventTypes: EVENT_TYPES, event_types: EVENT_TYPES,
     getRequestHeaders: () => ({ 'Content-Type': 'application/json', 'X-CSRF-Token': 'token' }),
-    setExtensionPrompt() {}, saveSettingsDebounced() {}, saveMetadata: async () => {},
+    setExtensionPrompt: (...args) => st.onPrompt?.(...args), saveSettingsDebounced() {}, saveMetadata: async () => {},
     getPresetManager: () => ({ getSelectedPresetName: () => 'Other preset', getAllPresets: () => [] }),
     registerMacro() {}, unregisterMacro() {},
   });
@@ -128,8 +129,8 @@ export async function mount({ storage = memoryStorage(), locks = null, persona =
   const host = mountHost({
     hostWindow, document, getContext,
     identityLoader: async () => () => ({ account, persona: st.persona }),
-    attachRuntime: async () => () => {},
-    versionStore: { ensureLoaded: async () => {}, state: () => ({}), get: () => null },
+    attachRuntime,
+    versionStore,
   });
   await eventSource.emit(EVENT_TYPES.APP_READY);
   await new Promise(r => setTimeout(r, 0));

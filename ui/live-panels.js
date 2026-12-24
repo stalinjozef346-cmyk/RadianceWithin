@@ -11,6 +11,7 @@ import { LIMIT_TEXT, shown, valueOf } from './bonds-model.js';
 import { renderBuildingPanel } from './building-layout.js';
 import { renderAbilitiesLive } from './abilities-live.js';
 import { windowTabs } from './reply-panels.js';
+import { systemOn } from './systems.js';
 
 // The World State pop-up's panels: World State, Inventory, Quests & Tasks,
 // Body State, Abilities, Bonds, Character thoughts, your own blocks and the
@@ -38,18 +39,22 @@ const emptyPanel = (text, action = '') => `<div class="rp-panel-empty">${esc(tex
 // last message and when that was (see tickLiveClocks).
 const clockAttrs = clock => clock?.running && Number.isFinite(clock.since) ? ` data-rp-clock data-base="${esc(clock.base || '')}" data-date="${esc(clock.baseDate || '')}" data-since="${esc(clock.since)}"` : '';
 
+// The edit buttons a page puts at one place of a panel; the window has none.
+const toolsOf = live => (place, ...about) => live.tools?.[place]?.(...about) ?? '';
+
 // The World State panel, from the chat's own World State (see renderLivePanels).
 function renderWorld(state, model, live) {
-  if (live.paused) return emptyPanel('World State tracking is paused for this chat, or its block is not in your block stack. Switch it on on the World State page.', go('Open World State', 'world', 'pen'));
+  if (live.paused) return emptyPanel('World State is off.', go('Open World State', 'world', 'pen'));
   return renderLiveWorld(state, model, live);
 }
 // The World State tab in a chat, laid out to be read at a glance: what the
 // latest reply changed (folded), the time, date, place and weather in a row,
 // you and the people here three to a row, then folds for who stepped away, the
 // open threads and the sealed seeds, and the arc and scene phases along the
-// bottom. A fold stays as you left it (live.folds).
-function renderLiveWorld(state, model, live) {
-  const world = model.world, off = live.off ?? new Set(), on = part => !off.has(part);
+// bottom. A fold stays as you left it (live.folds). The World State page draws
+// the same panel with its edit buttons (live.tools, by place) and nothing cut short.
+export function renderLiveWorld(state, model, live) {
+  const tools = live.tools ?? null, tool = toolsOf(live), world = model.world, off = live.off ?? new Set(), on = part => !off.has(part);
   const detail = fields => fields.filter(field => on(DETAIL_PART[field.id] ?? field.id));
   const running = !!(world.clock?.running && on('clock'));
   const people = on('cast') ? model.people : [];
@@ -58,17 +63,18 @@ function renderLiveWorld(state, model, live) {
   const rows = detail(PERSON_ROWS);
   const mood = on('atmosphere') ? world.scene.mood : '';
   const threads = on('threads') ? world.threads : [];
-  const seeds = get(state, 'seeds.enabled', true) !== false;
+  // The page has the Planted Seeds card itself, right under this panel.
+  const seeds = !tools && get(state, 'seeds.enabled', true) !== false;
   const named = (on('arc') && world.scene.arc) || (on('pace') && world.scene.pace);
   const scene = ['clock', 'date', 'season', 'location', 'weather'].some(key => on(SCENE_PART[key]) && world.scene[key]);
-  if (!scene && !mood && !you && !people.length && !away.length && !threads.length && !named) return emptyPanel('Nothing is recorded yet. The next story reply fills this in.', go('Open World State', 'world', 'pen'));
+  if (!tools && !scene && !mood && !you && !people.length && !away.length && !threads.length && !named) return emptyPanel('Nothing is recorded yet. The next story reply fills this in.', go('Open World State', 'world', 'pen'));
   const folds = live.folds ?? {};
   const fold = (id, symbol, title, count, body, extra = '') => `<details class="rp-drawer${extra}" data-rp-fold="${esc(id)}"${folds[id] ? ' open' : ''}><summary data-focus-key="fold:${esc(id)}">${icon(symbol)}<span class="rp-drawer-title">${esc(title)}</span>${count}${icon('down')}</summary><div class="rp-drawer-body">${body}</div></details>`;
   const tally = (n, one, many) => `<span class="rp-drawer-count">${esc(n)} ${esc(n === 1 ? one : many)}</span>`;
   const unset = '<strong class="is-unset">Not recorded yet</strong>';
   // The row of scene boxes: the time large and live, the date with its season, the place and the weather.
   const boxes = [];
-  if (on('clock')) boxes.push(`<div class="rp-scene-box is-time${running ? ' is-live' : ''}"><span class="rp-scene-label">${icon('clock')}Time${running ? '<span class="rp-live-dot" title="Running in real time" aria-label="Running in real time"></span>' : ''}</span>${world.scene.clock ? `<strong${running ? clockAttrs(world.clock) : ''}>${esc(world.scene.clock)}</strong>` : unset}</div>`);
+  if (on('clock')) boxes.push(`<div class="rp-scene-box is-time${running ? ' is-live' : ''}"><span class="rp-scene-label">${icon('clock')}Time${running ? '<span class="rp-live-dot" title="Running in real time" aria-label="Running in real time"></span>' : ''}</span>${world.scene.clock ? `<strong${running ? clockAttrs(world.clock) : ''}>${esc(world.scene.clock)}</strong>` : unset}${tool('time')}</div>`);
   if (on('date') || on('season')) {
     const date = on('date') ? world.scene.date : '', season = on('season') ? world.scene.season : '';
     // The date as Day, Month and Year; a calendar line it cannot split is shown as written.
@@ -76,25 +82,25 @@ function renderLiveWorld(state, model, live) {
     const cell = (label, value) => `<div><small>${esc(label)}</small><strong${value ? '' : ' class="is-unset"'}>${esc(value || '—')}</strong></div>`;
     const extra = [parts.weekday, parts.count ? `Day ${parts.count} of the story` : ''].filter(Boolean).join(' · ');
     const body = date ? (split ? `<div class="rp-date-parts">${cell('Day', parts.day)}${cell('Month', parts.month)}${cell('Year', parts.year)}</div>${extra ? `<small>${esc(extra)}</small>` : ''}` : `<strong>${esc(date)}</strong>`) : on('date') ? unset : season ? `<strong>${esc(season)}</strong>` : unset;
-    boxes.push(`<div class="rp-scene-box is-date"${date ? ` title="${esc(date)}"` : ''}><span class="rp-scene-label">${icon('book')}${on('date') ? 'Date' : 'Season'}</span>${body}${date && season ? `<small>${icon('sun')}${esc(season)}</small>` : ''}</div>`);
+    boxes.push(`<div class="rp-scene-box is-date"${date ? ` title="${esc(date)}"` : ''}><span class="rp-scene-label">${icon('book')}${on('date') ? 'Date' : 'Season'}${tool('scene', 'date')}</span>${body}${date && season ? `<small>${icon('sun')}${esc(season)}</small>` : ''}</div>`);
   }
-  if (on('location')) boxes.push(`<div class="rp-scene-box is-place"><span class="rp-scene-label">${icon('pin')}Location</span>${world.scene.location ? `<strong>${esc(world.scene.location)}</strong>` : unset}</div>`);
-  if (on('weather')) boxes.push(`<div class="rp-scene-box is-weather"><span class="rp-scene-label">${icon('cloud')}Weather</span>${world.scene.weather ? `<strong>${esc(world.scene.weather)}</strong>` : unset}</div>`);
+  if (on('location')) boxes.push(`<div class="rp-scene-box is-place"><span class="rp-scene-label">${icon('pin')}Location${tool('scene', 'location')}</span>${world.scene.location ? `<strong>${esc(world.scene.location)}</strong>` : unset}</div>`);
+  if (on('weather')) boxes.push(`<div class="rp-scene-box is-weather"><span class="rp-scene-label">${icon('cloud')}Weather${tool('scene', 'weather')}</span>${world.scene.weather ? `<strong>${esc(world.scene.weather)}</strong>` : unset}</div>`);
   const name = live.user || 'You';
-  const youCard = you ? `<article class="rp-character rp-you is-compact" data-rp-person="${esc(`you:${name}`)}"><header><span class="rp-initial" aria-hidden="true">${esc(initialOf(name))}</span><div class="rp-character-who"><h3>${esc(name)}</h3><span class="rp-character-mood">You</span></div><button type="button" class="rp-character-more" data-rp-more data-focus-key="more:you" aria-expanded="false" aria-label="Show everything about you" title="Show everything" hidden>${icon('down')}</button></header><dl class="rp-facts">${you}</dl></article>` : '';
-  const cards = people.map(person => compactCard(person, rows, on('feelings'))).join('');
-  const awayList = away.map(person => `<li><strong>${esc(person.name)}</strong>${person.note ? `<span>${esc(person.note)}</span>` : ''}${person.opinion && on('opinion') ? `<small>Opinion of you: ${esc(person.opinion)}</small>` : ''}</li>`).join('');
+  const youCard = you || (tools && on('player')) ? `<article class="rp-character rp-you is-compact${tools ? ' is-open' : ''}" data-rp-person="${esc(`you:${name}`)}"><header><span class="rp-initial" aria-hidden="true">${esc(initialOf(name))}</span><div class="rp-character-who"><h3>${esc(name)}</h3><span class="rp-character-mood">You</span></div>${tools ? '' : `<button type="button" class="rp-character-more" data-rp-more data-focus-key="more:you" aria-expanded="false" aria-label="Show everything about you" title="Show everything" hidden>${icon('down')}</button>`}</header>${you ? `<dl class="rp-facts">${you}</dl>` : ''}${tool('you')}</article>` : '';
+  const cards = people.map(person => compactCard(person, rows, on('feelings'), tools)).join('');
+  const awayList = away.map(person => `<li><strong>${esc(person.name)}</strong>${person.note ? `<span>${esc(person.note)}</span>` : ''}${person.opinion && on('opinion') ? `<small>Opinion of you: ${esc(person.opinion)}</small>` : ''}${tool('away', person)}</li>`).join('');
   return `${renderReplyChanges(live, fold)}
     ${boxes.length ? `<div class="rp-scene-boxes">${boxes.join('')}</div>` : ''}
-    ${mood ? `<div class="rp-scene-mood"><span class="rp-scene-label">${icon('feather')}Atmosphere</span><p>${esc(mood)}</p></div>` : ''}
-    ${on('cast') || youCard ? `<div class="rp-section-label"><span>In this scene</span><span>${on('cast') ? `${people.length} ${people.length === 1 ? 'character' : 'characters'}${youCard ? ' and you' : ''}` : ''}</span></div>
+    ${mood ? `<div class="rp-scene-mood"><span class="rp-scene-label">${icon('feather')}Atmosphere</span><p>${esc(mood)}</p>${tool('scene', 'mood')}</div>` : ''}
+    ${on('cast') || youCard ? `<div class="rp-section-label"><span>In this scene</span><span>${on('cast') ? `${people.length} ${people.length === 1 ? 'character' : 'characters'}${youCard ? ' and you' : ''}` : ''}</span>${tool('cast')}</div>
     <div class="rp-character-grid is-compact">${youCard}${cards || (youCard ? '' : '<div class="rp-panel-empty">No one else is recorded in this scene.</div>')}</div>${youCard && !cards && on('cast') ? '<p class="rp-panel-caption rp-alone">No one else is recorded in this scene.</p>' : ''}` : ''}
     <div class="rp-drawers">
-    ${on('cast') && on('offscreen') ? fold('away', 'compass', 'Off screen', tally(away.length, 'person', 'people'), away.length ? `<ul class="rp-away">${awayList}</ul>` : '<p class="rp-drawer-empty">Nobody has stepped away. Someone who leaves the scene and is coming back is listed here.</p>') : ''}
-    ${on('threads') ? fold('threads', 'flag', 'Unresolved threads', tally(threads.length, 'thread', 'threads'), threads.length ? `<ul class="rp-threads">${threads.map(thread => `<li>${esc(thread)}</li>`).join('')}</ul>` : '<p class="rp-drawer-empty">No open threads. The story adds one when something is left unresolved.</p>') : ''}
+    ${on('cast') && on('offscreen') ? fold('away', 'compass', 'Off screen', tally(away.length, 'person', 'people'), away.length ? `<ul class="rp-away">${awayList}</ul>${tool('awayNote')}` : '<p class="rp-drawer-empty">Nobody has stepped away. Someone who leaves the scene and is coming back is listed here.</p>') : ''}
+    ${on('threads') ? fold('threads', 'flag', 'Unresolved threads', tally(threads.length, 'thread', 'threads'), (threads.length ? `<ul class="rp-threads">${threads.map(thread => `<li>${esc(thread)}</li>`).join('')}</ul>` : '<p class="rp-drawer-empty">No open threads. The story adds one when something is left unresolved.</p>') + tool('threads')) : ''}
     ${seeds ? fold('seeds', 'lock', 'Planted seeds', '<span class="rp-drawer-count">Sealed</span>', '<p class="rp-drawer-empty">Seeds stay sealed until the story brings them, so they can still surprise you. Nothing about them is shown here.</p>') : ''}
     </div>
-    <footer class="rp-panel-foot"><span>From this chat’s story so far. Change anything on the World State page.</span>${go('Open World State', 'world', 'pen')}</footer>
+    <footer class="rp-panel-foot">${tools ? tool('foot') : `<span>From this chat’s story so far. Change anything on the World State page.</span>${go('Open World State', 'world', 'pen')}`}</footer>
     ${named ? `<div class="rp-phase-dock">${phaseRow(world, off)}</div>` : ''}`;
 }
 
@@ -142,18 +148,20 @@ function renderReplyChanges(live, fold) {
 
 // A person in the chat's scene, small enough for three in a row: the mood
 // under the name and each detail cut to a few lines. The window shows the
-// More button only where something is cut, and opens the card in place.
-const compactCard = (person, rows, feelings) => {
+// More button only where something is cut, and opens the card in place. On the
+// World State page (tools) the card shows everything, with its edit buttons below.
+const compactCard = (person, rows, feelings, tools = null) => {
   const details = facts(person, rows), mood = feelings ? person.mood : '';
-  return `<article class="rp-character is-compact" data-rp-person="${esc(person.name)}"><header><span class="rp-initial" aria-hidden="true">${esc(initialOf(person.name))}</span><div class="rp-character-who"><h3>${esc(person.name)}</h3>${mood ? `<span class="rp-character-mood" title="${esc(mood)}">${esc(mood)}</span>` : ''}</div>${details || mood ? `<button type="button" class="rp-character-more" data-rp-more data-focus-key="more:${esc(person.name)}" aria-expanded="false" aria-label="Show everything about ${esc(person.name)}" title="Show everything" hidden>${icon('down')}</button>` : ''}</header>${details ? `<dl class="rp-facts">${details}</dl>` : ''}</article>`;
+  return `<article class="rp-character is-compact${tools ? ' is-open' : ''}" data-rp-person="${esc(person.name)}"><header><span class="rp-initial" aria-hidden="true">${esc(initialOf(person.name))}</span><div class="rp-character-who"><h3>${esc(person.name)}</h3>${mood ? `<span class="rp-character-mood" title="${esc(mood)}">${esc(mood)}</span>` : ''}</div>${!tools && (details || mood) ? `<button type="button" class="rp-character-more" data-rp-more data-focus-key="more:${esc(person.name)}" aria-expanded="false" aria-label="Show everything about ${esc(person.name)}" title="Show everything" hidden>${icon('down')}</button>` : ''}</header>${details ? `<dl class="rp-facts">${details}</dl>` : ''}${tools?.person?.(person) ?? ''}</article>`;
 };
 // "the pink-haired sellsword" is P, not T.
 
 // The Inventory tab in a chat, laid out to be read at a glance: what the latest
 // reply changed, what is in your hands and the money on you in a row of boxes,
-// then your belongings grouped by where each is kept.
-function renderLiveInventory(state, model, live) {
-  const world = model.world, off = live.off ?? new Set(), on = part => !off.has(part);
+// then your belongings grouped by where each is kept. The Inventory page draws
+// the same panel with its edit buttons (live.tools).
+export function renderLiveInventory(state, model, live) {
+  const tools = live.tools ?? null, tool = toolsOf(live), world = model.world, off = live.off ?? new Set(), on = part => !off.has(part);
   const rows = wealthRows(world, live.currencies ?? get(state, 'world.currencies', []));
   const changes = live.changes && typeof live.changes === 'object' ? live.changes : null;
   const itemChange = new Map((Array.isArray(changes?.items) ? changes.items : []).filter(entry => entry && typeof entry.name === 'string').map(entry => [entry.name.trim().toLowerCase(), entry]));
@@ -168,7 +176,7 @@ function renderLiveInventory(state, model, live) {
   const hands = on('player') && on('hands') && !live.worldPaused && typeof world.player?.hands === 'string' ? world.player.hands.trim() : '';
   const boxes = [
     ...(hands ? [`<div class="rp-scene-box is-hands"><span class="rp-scene-label">${icon('user')}In your hands</span><strong>${esc(hands)}</strong></div>`] : []),
-    ...rows.map(row => `<div class="rp-scene-box is-coin${row.amount > 0 ? '' : ' is-empty'}"><span class="rp-scene-label">${icon('gem')}${esc(row.currency)}</span><strong title="${esc(`${formatAmount(row.amount)} ${row.currency}`)}">${esc(formatAmount(row.amount))}</strong></div>`),
+    ...rows.map(row => `<div class="rp-scene-box is-coin${row.amount > 0 ? '' : ' is-empty'}"><span class="rp-scene-label">${icon('gem')}${esc(row.currency)}${tool('coin', row)}</span><strong title="${esc(`${formatAmount(row.amount)} ${row.currency}`)}">${esc(formatAmount(row.amount))}</strong></div>`),
   ];
   // Belongings by where each is kept, one group for "in the backpack" and "backpack"; the rest are simply carried.
   const groups = [];
@@ -186,26 +194,26 @@ function renderLiveInventory(state, model, live) {
     const change = itemChange.get(item.name.trim().toLowerCase()), n = delta(change);
     // What it is like ("cracked") and how it was got, in one small line.
     const about = [conditionOf(item.note), item.why].filter(text => typeof text === 'string' && text.trim()).map(itemTitle).join(' · ');
-    return `<li${n ? ` class="${n > 0 ? 'is-gain' : 'is-loss'}"` : ''}><span>${esc(itemTitle(item.name))}${about ? `<small title="${esc(about)}">${esc(about)}</small>` : ''}</span>${item.qty > 1 ? `<b>×${esc(item.qty)}</b>` : ''}${n ? `<em title="Changed in the latest reply">${esc(Number(change.from) <= 0 ? 'new' : signed(n))}</em>` : ''}</li>`;
+    return `<li${n ? ` class="${n > 0 ? 'is-gain' : 'is-loss'}"` : ''}><span>${esc(itemTitle(item.name))}${about ? `<small title="${esc(about)}">${esc(about)}</small>` : ''}</span>${item.qty > 1 ? `<b>×${esc(item.qty)}</b>` : ''}${n ? `<em title="Changed in the latest reply">${esc(Number(change.from) <= 0 ? 'new' : signed(n))}</em>` : ''}${tool('item', item)}</li>`;
   };
   const cards = groups.map(group => `<article class="rp-inv-group"><header>${icon(group.where ? 'archive' : 'user')}<h3>${esc(group.where || 'Carried')}</h3><span>${group.items.length}</span></header><ul>${group.items.map(itemRow).join('')}</ul></article>`).join('');
   return `${moved.length ? `<section class="rp-inv-changes" aria-label="Changed in the latest reply"><span class="rp-scene-label">${icon('refresh')}This reply</span><ul>${moved.join('')}</ul></section>` : ''}
     ${boxes.length ? `<div class="rp-scene-boxes rp-inv-boxes"${columns <= 6 ? ` style="--rp-boxes: ${columns}"` : ''}>${boxes.join('')}</div>` : ''}
-    ${rows.length ? '' : '<p class="rp-drawer-empty">No story currencies are set, so no money is counted. Add them under Settings, Story currencies.</p>'}
-    <div class="rp-section-label"><span>Belongings</span><span>${total} ${total === 1 ? 'item' : 'items'}${groups.length > 1 || (groups.length === 1 && groups[0].where) ? ` in ${groups.length} ${groups.length === 1 ? 'place' : 'places'}` : ''}</span></div>
+    ${rows.length ? '' : tools ? tool('money') : '<p class="rp-drawer-empty">No money is recorded yet. Your story’s currencies are on the Inventory page of the extension.</p>'}
+    ${tool('currencies')}
+    <div class="rp-section-label"><span>Belongings</span><span>${total} ${total === 1 ? 'item' : 'items'}${groups.length > 1 || (groups.length === 1 && groups[0].where) ? ` in ${groups.length} ${groups.length === 1 ? 'place' : 'places'}` : ''}</span>${tool('items')}</div>
     ${cards ? `<div class="rp-inv-groups">${cards}</div>` : `<div class="rp-panel-empty">${world.inventoryStarted === false ? 'Nothing recorded yet. The next story reply writes down everything your character already has.' : 'Nothing carried right now. The story adds items as your character gets them.'}</div>`}
     ${log.length ? `<div class="rp-drawers"><details class="rp-drawer" data-rp-fold="inventory-log"${folds['inventory-log'] ? ' open' : ''}><summary data-focus-key="fold:inventory-log">${icon('clock')}<span class="rp-drawer-title">What happened</span><span class="rp-drawer-count">${log.length} ${log.length === 1 ? 'change' : 'changes'}</span>${icon('down')}</summary><div class="rp-drawer-body">${changeHistory(log, { shown: 12 })}</div></details></div>` : ''}
-    <footer class="rp-panel-foot"><span>From this chat’s story so far. Change anything on the Inventory page.</span>${go('Manage inventory', 'inventory', 'archive')}</footer>`;
+    ${tools ? '' : `<footer class="rp-panel-foot"><span>From this chat’s story so far. Change anything on the Inventory page.</span>${go('Manage inventory', 'inventory', 'archive')}</footer>`}`;
 }
 function renderInventory(state, model, live) {
-  if (live.paused) return emptyPanel('Inventory tracking is paused for this chat, or its block is not in your block stack. Switch it on on the Inventory page.', go('Manage inventory', 'inventory', 'archive'));
+  if (live.paused) return emptyPanel('Inventory is off.', go('Manage inventory', 'inventory', 'archive'));
   return renderLiveInventory(state, model, live);
 }
 
 // Bonds, for the people in this scene or everyone (renderLiveBonds).
 function renderBonds(state, model, live) {
   if (!live.bonds) return emptyPanel('Open a chat to see its bonds.');
-  if (live.bonds.tracking === false) return emptyPanel('Bonds tracking is paused for this chat. Switch it on on the Bonds page.', go('Open Bonds', 'bonds', 'heart'));
   const view = live.bonds.view ?? {}, fields = Array.isArray(view.fields) ? view.fields : [];
   const all = Array.isArray(view.people) ? view.people : [];
   if (!fields.length) return emptyPanel('Bonds has no fields yet. Add them on the Bonds page.', go('Open Bonds', 'bonds', 'heart'));
@@ -296,10 +304,10 @@ function renderCustom(block, live) {
 // armour and what you wear, the body map with its status, the trackers as rings
 // and the injury history the replies reported (live.body).
 function renderBody(state, idPrefix, live) {
-  if (get(state, 'bodyState.enabled', true) === false) return emptyPanel('Body State is switched off for this chat.', go('Open Body State', 'body', 'activity'));
+  if (get(state, 'bodyState.enabled', true) === false) return emptyPanel('Body State is off.', go('Open Body State', 'body', 'activity'));
   let html = '';
   const off = live.off ?? new Set(), on = part => !off.has(part);
-  // While the World State is paused, it says nothing about you here either.
+  // While the World State is off, it says nothing about you here either.
   const you = on('player') && !live.paused?.world ? live.world?.player ?? {} : {};
   const player = { outfit: on('outfit') ? you.outfit : '', hands: on('hands') ? you.hands : '', condition: on('condition') ? you.condition : '' };
   try { html = renderBodyLive(state, { idPrefix, history: live.body?.history, player, tracking: live.body?.tracking, folds: live.folds }); } catch { html = ''; }
@@ -343,11 +351,11 @@ function renderBlock(state, model, block, live) {
 // the blocks your block stack shows, in its order.
 export function renderLivePanels(state, live) {
   const given = (Array.isArray(live?.blocks) ? live.blocks : []).filter(block => block?.id);
-  const blocks = windowTabs(given.map(block => block.id), { abilities: !!live?.abilities?.view }).map(id => {
+  const blocks = windowTabs(given.map(block => block.id), { abilities: !!live?.abilities?.view, layout: systemOn(state.values, 'layout') }).map(id => {
     const own = BUILTIN_BLOCKS.find(item => item.id === id), block = given.find(item => item.id === id);
     return own ? { ...own } : { ...block, symbol: 'blocks', label: block.label || block.tag || 'Block' };
   });
-  if (!blocks.length) return `<div class="rp-no-blocks">${icon('panel')}<div><h3>No reply panels are shown</h3><p>Your block stack has no panels switched on, so replies end with the story.</p></div>${go('Customize blocks', 'blocks', 'sliders')}</div>`;
+  if (!blocks.length) return `<div class="rp-no-blocks">${icon('panel')}<div><p>Everything in this window is off or hidden.</p></div>${go('Open Settings', 'settings', 'settings')}</div>`;
   const world = live.world, off = live.off ?? new Set();
   const model = { world, people: off.has('cast') ? [] : world.cast.filter(person => person.present) };
   const open = blocks.find(block => block.id === live.tab) ?? blocks[0];

@@ -4,9 +4,9 @@
 import { icon, esc, card, get } from './ui.js';
 import { reservedBlockTag } from './reply-blocks.js';
 import { keptBlocks, panelBlocks, panelPrompt, tagFromName, windowTabs } from './reply-panels.js';
-import { partTracked } from './world-model.js';
+import { systemOf, systemOn } from './systems.js';
+import { leaveSystem, switchSystem, withBlock } from './system-switch.js';
 import { bondsTracked } from './bonds-model.js';
-import { questsTracked } from './quest-tracking.js';
 import { notebookOn } from './notebook-model.js';
 
 export const BLOCKS = [
@@ -29,20 +29,13 @@ const allBlocks = state => [...BLOCKS, ...customBlocks(state).map(block => ({ ..
 const visibilityOf = (state, block) => get(state, visibilityKey(block.id), block.visibility || 'open') === 'hidden' ? 'hidden' : 'open';
 const hostBlocks = state => { try { return state.nativeMode ? state.host?.blocks ?? null : null; } catch { return null; } };
 
-// Whether the story keeps a built-in block that is in the stack.
-function keeps(state, id) {
-  if (id === 'world' || id === 'inventory') return partTracked(state.values, id);
-  if (id === 'bonds') return bondsTracked(state.values);
-  if (id === 'quests') return questsTracked(state.values);
-  if (id === 'body') return get(state, 'bodyState.enabled', true) !== false && get(state, 'bodyState.tracking', true) !== false;
-  return true;
-}
 function statusOf(state, block) {
   const hidden = visibilityOf(state, block) === 'hidden';
   if (block.id === 'chatter') return hidden ? 'Not written while hidden, since only you read them.' : 'Written with every reply.';
   if (block.custom) return hidden ? 'No tab. Every reply still writes it.' : 'Written with every reply.';
-  if (block.id === 'body' && get(state, 'bodyState.enabled', true) === false) return 'Switched off on its page.';
-  if (!keeps(state, block.id)) return block.id === 'bonds' && get(state, 'bonds.tracking', true) !== false ? 'Has no fields, so there is nothing to keep.' : 'Paused on its page: only you change it.';
+  if (systemOf(block.id) && !systemOn(state.values, block.id)) return `${block.name} is off. Switch it on on its page.`;
+  if (block.id === 'bonds' && !bondsTracked(state.values)) return 'Has no fields, so there is nothing to keep.';
+  if (block.id === 'body' && get(state, 'bodyState.tracking', true) === false) return 'Only you change it.';
   return hidden ? 'No tab. The story still keeps it.' : 'The story keeps it.';
 }
 // What a custom block says now, from the replies.
@@ -61,15 +54,15 @@ export function renderBlocks(state) {
   const all = allBlocks(state), active = order(state).map(id => all.find(block => block.id === id)).filter(Boolean), available = all.filter(block => !order(state).includes(block.id));
   const written = hostBlocks(state)?.panels?.custom ?? {};
   const kept = keptBlocks(state.values), shown = kept.filter(block => !block.hidden).map(block => block.id);
-  const tabs = windowTabs(shown, { abilities: get(state, 'abilities.enabled', true) !== false }), hidden = active.filter(block => !shown.includes(block.id));
+  const tabs = windowTabs(shown, { abilities: systemOn(state.values, 'abilities'), layout: systemOn(state.values, 'layout') }), hidden = active.filter(block => !shown.includes(block.id));
   const tab = id => { const auto = AUTOMATIC[id], block = auto ?? all.find(item => item.id === id); return `<li><span class="s-stack-summary-icon">${icon(block.symbol)}</span><span>${esc(block.name)}</span>${auto ? `<span class="s-stack-summary-status is-quiet">${esc(auto.with)}</span>` : ''}</li>`; };
   return `<div class="s-block-layout"><div>${card('Your blocks', 'Each one is a tab in the World State window. Hidden takes the tab away; Remove stops the story from keeping it.',
     active.length ? `<div class="s-block-stack">${active.map((block, at) => blockRow(state, block, at, at === active.length - 1, block.custom ? saysNow(written[block.id]) : '')).join('')}</div>`
       : `<div class="s-empty"><h3>No blocks yet</h3><p>Add one below. Until then, the story keeps nothing here.</p></div>`)}
  ${card('Add a block', available.length ? 'Blocks you took out are here, with everything they had.' : 'Every ready-made block is in use. Make one of your own for anything else you want the story to keep.',
     `${available.length ? `<div class="s-preset-chips">${available.map(block => btn(`${icon(block.symbol)} ${esc(block.name)}`, 'story:block-add', `data-id="${esc(block.id)}"`, 's-chip')).join('')}</div>` : ''}${btn(`${icon('plus')} Create custom block`, 'story:block-new', '', 'btn secondary')}`)}</div>
- <div>${card('World State window', `${tabs.length} ${tabs.length === 1 ? 'tab' : 'tabs'}, in this order.`,
-    tabs.length ? `<ol class="s-stack-summary">${tabs.map(tab).join('')}</ol>${hidden.length ? `<p class="s-stack-hidden">Without a tab: ${esc(hidden.map(block => block.name).join(', '))}.</p>` : ''}` : '<div class="s-preview-launch"><p>No tab is shown. Add a block, or set one to Shown.</p></div>')}
+ <div>${card('World State window', tabs.length ? `${tabs.length} ${tabs.length === 1 ? 'tab' : 'tabs'}, in this order.` : '',
+    tabs.length ? `<ol class="s-stack-summary">${tabs.map(tab).join('')}</ol>${hidden.length ? `<p class="s-stack-hidden">Without a tab: ${esc(hidden.map(block => block.name).join(', '))}.</p>` : ''}` : '<div class="s-preview-launch"><p>No tab is shown. Add a block, switch one on, or set one to Shown.</p></div>')}
  ${card('What a reply is asked for', 'Character thoughts and your custom blocks are written by each story reply, where the story never shows them.', `<div class="s-card-actions">${btn(`${icon('eye')} See what the AI receives`, 'story:block-prompt', 'data-focus-key="blocks:prompt"', 'btn secondary')}</div>`)}
  </div></div>`;
 }
@@ -135,18 +128,13 @@ export function handleBlockAction(action, el, api) {
   const name = action.slice(6), v = api.state.values, id = el.dataset.id, find = () => allBlocks(api.state).find(block => block.id === id);
   if (name === 'block-add') {
     if (!find()) return true;
-    const list = [...order(api.state)], at = other => list.indexOf(other);
-    if (!list.includes(id)) {
-      // Each goes next to what it belongs with.
-      if (id === 'world' && list.includes('inventory')) list.splice(at('inventory'), 0, id);
-      else if (id === 'inventory' && list.includes('world')) list.splice(at('world') + 1, 0, id);
-      else if (id === 'quests' && list.includes('world')) list.splice(at(list.includes('inventory') ? 'inventory' : 'world') + 1, 0, id);
-      else list.push(id);
-    }
-    v['blockStack.order'] = list;
+    // A block that is a system comes back switched on, as its own switch would bring it back.
+    if (systemOf(id)) switchSystem(api.state, id, true);
+    v['blockStack.order'] = withBlock(order(api.state), id);
     changed(api);
   } else if (name === 'block-remove') {
     const block = find();
+    if (systemOf(id)) leaveSystem(api.state, id);
     v['blockStack.order'] = order(api.state).filter(item => item !== id);
     changed(api, !block ? '' : block.custom ? `${block.name} is taken out. You can add it again below; Edit has a Delete button.` : block.id === 'chatter' ? 'Replies no longer write character thoughts.' : `The story no longer keeps ${block.name}. ${STILL}`);
   } else if (name === 'block-up' || name === 'block-down') {

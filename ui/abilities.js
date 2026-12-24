@@ -4,7 +4,8 @@
 // while the story may update them, what this chat's replies reported (see
 // abilities-model.js). The author's first edit takes those reports into the
 // stored list, as World State and Bonds do.
-import { icon as sharedIcon, esc, card, badge, get, toggle, touched } from './ui.js';
+import { icon as sharedIcon, esc, card, badge, get, touched } from './ui.js';
+import { systemOn } from './systems.js';
 import {
   ABILITIES_ABSORBED_MAX, ABILITY_LIMITS, ABILITY_TEXT, ABILITY_TYPES, abilitiesPrompt, abilitiesValues, abilityFromLore, abilityFromText,
   findAbility, knownText, loreAbilityChoices, loreEntryFor, newAbilityId, normalizeAbility, pictureChars, projectAbilities, sameAbility,
@@ -40,27 +41,27 @@ function settleFocus(keys, force = false) {
 function changed(api, message, focus = [], force = false) { api.changed(); api.render(); settleFocus(focus, force); if (message) api.toast(message); }
 
 // ------------------------------------------------------------------ view --
-const enabled = state => get(state, 'abilities.enabled', true) !== false;
+const enabled = state => systemOn(state.values, 'abilities');
 const tracking = state => get(state, 'abilities.tracking', true) !== false;
 function abilityReplies(state) {
   if (!state.nativeMode || !enabled(state) || !tracking(state)) return [];
   const replies = state.host?.abilities?.replies;
   return Array.isArray(replies) ? replies : [];
 }
-const bodyTracked = state => get(state, 'bodyState.enabled', true) !== false && get(state, 'bodyState.tracking', true) !== false;
+const bodyTracked = state => systemOn(state.values, 'body') && get(state, 'bodyState.tracking', true) !== false;
 const latestMessage = state => Number.isSafeInteger(state.host?.abilities?.latest) ? state.host.abilities.latest : null;
 const userName = state => { const name = state.host?.abilities?.user ?? state.host?.bonds?.user; return typeof name === 'string' && name.trim() ? name.trim() : ''; };
 // The abilities as shown: stored ones plus this chat's story reports.
 export function abilitiesView(state, replies = abilityReplies(state)) {
   const user = userName(state), world = state.host?.worldState?.replies, times = state.host?.abilities?.times;
   // The story time at a reply as the chat worked it out, else from its World State lines.
-  const lines = storyTimeline(Array.isArray(world) ? world : []);
+  const lines = storyTimeline(Array.isArray(world) && systemOn(state.values, 'world') ? world : []);
   return projectAbilities(get(state, 'abilities.items', []), replies, { absorbed: get(state, 'abilities.absorbed', []), playerNames: user ? [user] : [],
     tail: { index: get(state, 'abilities.tailIndex', -1), keys: get(state, 'abilities.tailKeys', []) }, filled: get(state, 'abilities.filled', null), timeAt: index => (times && typeof times === 'object' && typeof times[index] === 'string' && times[index]) || lines(index) });
 }
 // The author's own change takes everything the story reported so far into the
 // stored list. Those replies then count once, even after a swipe.
-function absorb(api) {
+export function absorb(api) {
   const replies = abilityReplies(api.state), view = abilitiesView(api.state, replies), v = api.state.values;
   if (!replies.length) return view;
   Object.assign(v, abilitiesValues(view));
@@ -133,18 +134,13 @@ function abilityCard(ability) {
   </article>`;
 }
 function renderPage(state) {
-  const on = enabled(state);
   const view = abilitiesView(state);
   const items = view.items, secret = items.filter(item => !item.everyone && !item.knownBy.length).length;
-  const switchCard = card('Abilities in this chat', 'Switch Abilities off to stop sending them to the AI. Your abilities are kept.',
-    toggle('abilities.enabled', 'Use Abilities', 'Each story reply receives your abilities: what they do, their pros, drawbacks, cost and limitations, and who knows about them.', state, true) +
-    (on ? trackingRow(state) + status(state, view) + `<div class="s-card-actions">${btn(`${icon('eye')} See what the AI receives`, 'abilities:prompt', '', 'btn secondary')}${tracking(state) && view.started !== false ? btn(`${icon('refresh')} Let the story fill in what is missing`, 'abilities:refill', focusAttr('refill'), 'btn') : ''}</div>`
-      : note('Abilities is off for this chat. Story replies receive nothing about your abilities, and the story cannot add or reveal any.')));
+  const switchCard = card('Story tracking', '', trackingRow(state) + status(state, view) + `<div class="s-card-actions">${btn(`${icon('eye')} See what the AI receives`, 'abilities:prompt', '', 'btn secondary')}${tracking(state) && view.started !== false ? btn(`${icon('refresh')} Let the story fill in what is missing`, 'abilities:refill', focusAttr('refill'), 'btn') : ''}</div>`);
   const overview = `<div class="s-world-overview"><div class="s-world-top"><span class="eyebrow">ABILITIES</span>${badge(state.host ? 'Chat workspace' : 'Local preview')}</div>
     <h3>Your character’s spells, sword arts and unique powers</h3>
     <div class="s-world-meta"><span>${icon('wand')}${items.length} ${items.length === 1 ? 'ability' : 'abilities'}</span><span>${icon('lock')}${secret} secret</span><span>${icon('eye')}${items.length - secret} known to others</span></div>
     <p>The AI is told what each ability does, its pros and drawbacks, what it costs and its limitations. Only you know an ability until the story or you reveal it to someone.</p></div>`;
-  if (!on) return overview + switchCard;
   const waiting = loreAbilityChoices(storyLore(state), items).filter(choice => !choice.linked && (choice.persona || choice.looks)).length;
   const loreHint = waiting ? note(`${waiting} ${waiting === 1 ? 'entry' : 'entries'} in your active lorebooks ${waiting === 1 ? 'reads' : 'read'} like ${waiting === 1 ? 'an ability' : 'abilities'} or ${waiting === 1 ? 'comes' : 'come'} from your persona’s lorebook. Use Add from a lorebook to bring ${waiting === 1 ? 'it' : 'them'} in.`) : '';
   const list = items.length ? `<div class="ab-list">${items.map(item => abilityCard(item)).join('')}</div>`
@@ -252,7 +248,6 @@ function lorePicker(api) {
 export async function handleAbilitiesAction(action, el, api) {
   if (!action.startsWith('abilities:')) return false;
   const a = action.slice(10), id = el.dataset?.id;
-  if (!enabled(api.state) && a !== 'prompt') { api.toast('Abilities is off for this chat. Switch it on first.'); return true; }
   if (a === 'tracking') {
     // What the story already reported is kept when its updates are paused.
     if (tracking(api.state)) Object.assign(api.state.values, abilitiesValues(absorb(api)));
@@ -270,7 +265,7 @@ export async function handleAbilitiesAction(action, el, api) {
     changed(api, 'The next story reply adds the powers your character already has and fills in the parts left empty. Nothing here is removed.', [['new']]);
   } else if (a === 'prompt') {
     const text = abilitiesPrompt(abilitiesView(api.state), { user: userName(api.state), tracking: tracking(api.state), body: bodyTracked(api.state), latest: latestMessage(api.state) });
-    api.modal({ title: 'What the AI receives', size: 'wide', body: `${api.state.host ? '' : note('In a chat, each story reply receives this text. {{user}} becomes your persona’s name.')}${!enabled(api.state) ? note('Abilities is off, so replies receive nothing now. This is what they would receive.') : ''}${text ? `<pre class="s-notebook-prompt">${esc(text)}</pre>` : note('There are no abilities yet, and the story may not add any, so replies receive nothing.')}`, footer: btn('Close', 'close-modal', '', 'btn secondary') });
+    api.modal({ title: 'What the AI receives', size: 'wide', body: `${api.state.host ? '' : note('In a chat, each story reply receives this text. {{user}} becomes your persona’s name.')}${text ? `<pre class="s-notebook-prompt">${esc(text)}</pre>` : note('There are no abilities yet, and the story may not add any, so replies receive nothing.')}`, footer: btn('Close', 'close-modal', '', 'btn secondary') });
   } else if (a === 'new') {
     if (abilitiesView(api.state).items.length >= ABILITY_LIMITS.items) { api.toast(`Abilities keeps up to ${ABILITY_LIMITS.items}. Remove one first.`); return true; }
     editor(api, null);

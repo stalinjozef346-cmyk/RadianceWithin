@@ -46,7 +46,10 @@ function settled(values, name, read, chat, told) {
   const found = read(told), here = new Set((Array.isArray(found) ? found : list(found?.replies)).map(reply => reply.key));
   let from = taken.length;
   while (from > 0 && !here.has(taken[from - 1])) from--;
-  const rest = taken.slice(from), tail = list(values[`${name}.tailKeys`]), at = values[`${name}.tailIndex`];
+  const rest = taken.slice(from);
+  // The World State keeps the world without that reply, so it need not be here at all.
+  if (rest.every(key => list(values[`${name}.before`]?.keys).includes(key))) return true;
+  const tail = list(values[`${name}.tailKeys`]), at = values[`${name}.tailIndex`];
   return !rest.length || Number.isSafeInteger(at) && at >= 0 && at < chat.length && rest.every(key => tail.includes(key));
 }
 // The names of the values a branch keeps, in groups that belong together. A part whose

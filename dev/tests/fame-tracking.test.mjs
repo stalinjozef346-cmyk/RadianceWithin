@@ -217,7 +217,7 @@ test('Removing and correcting keep the rest of what the story said', async () =>
   assert.equal(p.toasts.filter(text => /changed while/.test(text)).length, 0);
 });
 
-test('The switches: paused, nothing the story says counts, and off, nothing is sent or shown', async () => {
+test('The switches: paused, nothing the story says counts, and off, nothing it reported is taken in', async () => {
   const p = page([...entries(RIVER, 1)]);
   await p.act('tracking');
   p.state.host.reputation.replies = [...entries(RIVER, 1), ...entries('Rumor: He is a spy | Among: Mansion staff | Source: whispers', 3)];
@@ -229,9 +229,7 @@ test('The switches: paused, nothing the story says counts, and off, nothing is s
   await p.act('refill');
   assert.deepEqual([p.state.values['reputation.filled'], fameView(p.state).started, fameView(p.state).records.length], [false, false, 2]);
   p.state.values['reputation.enabled'] = false;
-  const off = renderReputation(p.state);
-  assert.match(off, /is off for this chat/); assert.doesNotMatch(off, /Pulled Petra/);
-  await p.act('audiences'); assert.match(p.toasts.at(-1), /Switch it on first/);
+  assert.doesNotMatch(renderReputation(p.state), /He sings at night/);
   assert.match(renderReputation(page().state), /The next story reply writes down what people already know about you/);
 });
 

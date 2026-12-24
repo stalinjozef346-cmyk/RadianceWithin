@@ -116,12 +116,6 @@ body[data-view="family"] .page-heading-family p{font-size:1rem;line-height:1.65;
 .ft-workspace-footer{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:16px 1px 4px}
 .ft-preview-note{display:flex;align-items:flex-start;gap:7px;font-size:.875rem;line-height:1.65;color:#93afc0;max-width:600px;margin:0}
 .ft-preview-note>.icon{width:15px;height:15px;flex-shrink:0;margin-top:3px}
-.ft-preferences{flex-shrink:0}
-.ft-preferences .setting-row{padding:0;gap:13px;border:0}
-.ft-preferences .setting-label{font-size:.875rem;font-weight:450;color:#b0c5d3}
-.ft-preferences .switch{width:37px;height:22px;padding:3px}
-.ft-preferences .switch span{width:16px;height:16px}
-.ft-preferences .switch.on span{transform:translateX(15px)}
 .ft-disabled{display:grid;justify-items:center;text-align:center;border:1px dashed #b9ced62f;border-radius:14px;padding:55px 24px;background:radial-gradient(circle at 50% 0,#d8c79809,transparent 70%),#102638}
 .ft-disabled>.icon{width:40px;height:40px;color:#d8c393;margin-bottom:18px}
 .ft-disabled h2{font-size:1.25rem;margin-bottom:10px}
@@ -207,7 +201,6 @@ span.ft-limit-note{display:inline;margin:0}
  .ft-tree-actions{width:100%;gap:6px}
  .ft-tree-actions .btn{flex:1}
  .ft-workspace-footer{align-items:flex-start;flex-wrap:wrap;gap:15px}
- .ft-preferences{padding:0 1px}
  .ft-member-header{padding:19px}
  .ft-member-identity{flex-basis:100%}
  .ft-member-content{padding:20px}

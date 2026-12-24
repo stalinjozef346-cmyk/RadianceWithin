@@ -453,11 +453,9 @@ export function questsPrompt(view, { user = '', bonds = false } = {}) {
 }
 
 // -------------------------------------------------------------- workspace --
-// Whether a chat tracks quests: the block is in its stack and tracking is not paused. A hidden block has no tab, but the story still keeps it.
-export const questsInStack = values => !!values && Array.isArray(values['blockStack.order']) && values['blockStack.order'].includes('quests');
-export const questsTracked = values => questsInStack(values) && values['questState.tracking'] !== false;
+// Whether a chat tracks quests: the block is in its stack and it is switched on. A hidden block has no tab, but the story still keeps it.
+export const questsTracked = values => !!values && Array.isArray(values['blockStack.order']) && values['blockStack.order'].includes('quests') && values['questState.tracking'] !== false;
 // Quests in the workspace: the stored journal with this chat's reports applied.
-export const questsTracking = state => state?.values?.['questState.tracking'] !== false;
 let fetched = null, memo = null;
 export function questsHost(state) {
   if (!state?.nativeMode || !state.host) return { replies: [], user: '' };
@@ -471,7 +469,7 @@ export function questsHost(state) {
   return fetched;
 }
 export function questsProjection(state) {
-  const v = state?.values || {}, { replies, user } = questsHost(state), used = questsTracking(state) ? replies : [];
+  const v = state?.values || {}, { replies, user } = questsHost(state), used = questsTracked(state?.values) ? replies : [];
   const parts = [v['questState.records'], v['questState.absorbed'], v['questState.tailIndex'], v['questState.tailKeys'], used.length ? used : null, user];
   if (memo && memo.parts.every((part, index) => part === parts[index])) return memo.view;
   const view = projectQuests(v['questState.records'], used, { absorbed: v['questState.absorbed'], playerNames: user ? [user] : [], tail: { index: v['questState.tailIndex'], keys: v['questState.tailKeys'] } });
@@ -482,7 +480,7 @@ export function questsProjection(state) {
 // the journal. Those replies then count once, even after a swipe.
 function takeIn(state) {
   const { replies } = questsHost(state);
-  if (!questsTracking(state) || !replies.length) return;
+  if (!questsTracked(state?.values) || !replies.length) return;
   const v = state.values, last = Math.max(...replies.map(reply => reply.index));
   v['questState.absorbed'] = [...new Set([...(Array.isArray(v['questState.absorbed']) ? v['questState.absorbed'] : []), ...replies.map(reply => reply.key)])].slice(-QUESTS_ABSORBED_MAX);
   v['questState.tailIndex'] = last;

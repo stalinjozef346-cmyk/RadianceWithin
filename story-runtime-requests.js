@@ -1,8 +1,7 @@
 import { buildStoryRequest, readEnvelope } from './story-runtime.js';
 import { groupSource } from './story-runtime-witness.js';
 import { sha256Hex } from './sha256.js';
-import { trackedParts } from './native-world.js';
-import { questsTracked } from './ui/quest-tracking.js';
+import { bodyOn, bodyTracking } from './native-body.js';
 
 const SLOT = 'radiance-within:requested-hud:v1';
 const KINDS = new Set(['world','quest','body']);
@@ -61,13 +60,13 @@ export function createStoryRequests({getContext,currentScope,storage,isReleaseSe
   function current(record) {
     return !disposed && record && active === record && currentScope() === record.scope && getContext().chat === record.chat && !record.signal?.aborted && available(record.kind,record.scope);
   }
-  // While World State tracking is on, each reply already reports the scene in
-  // its own hidden <World_Update>, so a second, one-turn World_Update in another
-  // syntax is not asked for in the same reply. Quest tracking is the same.
+  // A system that is on already reports in every reply, in its own hidden block, so a second,
+  // one-turn report in another syntax is not asked for in the same reply. One that is off asks for
+  // nothing. That leaves a Body State that is on while only you change it.
   function available(kind,scope) {
     try {
       const values=JSON.parse(storage.getItem(scope))?.values;
-      return kind==='world'?!trackedParts(values).world:kind==='quest'?!questsTracked(values):values?.['bodyState.enabled']!==false;
+      return !values||kind==='body'&&bodyOn(values)&&!bodyTracking(values);
     }catch{return false;}
   }
   function messageDigest(parent) {

@@ -116,7 +116,10 @@ test('The tabs of the window follow the shown blocks, with the ones that come by
   assert.deepEqual(windowTabs(['world', 'inventory', 'chatter'], { abilities: true }), ['world', 'inventory', 'abilities', 'chatter', 'layout']);
   assert.deepEqual(windowTabs(['blk_1']), ['blk_1']);
   assert.deepEqual(windowTabs(['blk_1'], { abilities: true }), ['blk_1', 'abilities']);
-  assert.deepEqual(windowTabs([], { abilities: true }), []);
+  // Abilities has its own switch, so its tab stays when everything else is off. The floor plan needs the World State.
+  assert.deepEqual(windowTabs([], { abilities: true }), ['abilities']);
+  assert.deepEqual(windowTabs(['world', 'inventory'], { abilities: true, layout: false }), ['world', 'inventory', 'abilities']);
+  assert.deepEqual(windowTabs([]), []);
   const html = renderLivePanels({ nativeMode: true, values: {} }, { blocks: [{ id: 'blk_1', label: 'Garden', desc: 'x', custom: true }], tab: 'blk_1', panels: { custom: { blk_1: { at: -1, rows: [{ label: 'Hedge', value: '40/100' }], text: null } } }, world: { cast: [], items: [] } });
   assert.match(html, /Hedge<\/dt><dd><span class="rp-custom-meter">/);
   assert.match(html, /What it starts at\. The next story reply writes it\./);
@@ -162,7 +165,7 @@ test('Each block says whether the story keeps it, and the page shows what the AI
   v['blockStack.custom'] = [block({ content: 'Hedge: 1/2' })]; v['blockStack.order'] = ['world', 'quests', 'body', 'chatter', 'blk_1'];
   v['questState.tracking'] = false; v['bodyState.enabled'] = false; v['blockStack.overrides.world.visibility'] = 'hidden';
   const status = name => new RegExp(`<h3>${name}</h3><span class="s-block-status">([^<]*)`).exec(html())?.[1];
-  assert.deepEqual(['World State', 'Quests &amp; Tasks', 'Body State', 'Character thoughts', 'Garden'].map(status), ['No tab. The story still keeps it.', 'Paused on its page: only you change it.', 'Switched off on its page.', 'Written with every reply.', 'Written with every reply.']);
+  assert.deepEqual(['World State', 'Quests &amp; Tasks', 'Body State', 'Character thoughts', 'Garden'].map(status), ['No tab. The story still keeps it.', 'Quests &amp; Tasks is off. Switch it on on its page.', 'Body State is off. Switch it on on its page.', 'Written with every reply.', 'Written with every reply.']);
   assert.match(html(), /<span>Reply 161<\/span>Hedge: 80\/100/);
   act('block-prompt'); assert.match(api.view.body, /Last values: Hedge: 80\/100\./);
   act('block-remove', { id: 'world' }); assert.equal(log.at(-1), 'The story no longer keeps World State. Its records stay as they are.');

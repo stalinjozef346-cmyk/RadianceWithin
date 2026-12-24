@@ -7,6 +7,7 @@ import {
 } from '../extension/ui/npc-relationship-model.js';
 import { renderNPCRelationships, handleNPCRelationshipAction, handleRelationshipChange, handleRelationshipInput, invalidateNPCRelationshipTransientState } from '../extension/ui/npc-relationships.js';
 import { normalizeState } from '../extension/ui/workspace-state.js';
+import { switchSystem } from '../extension/ui/system-switch.js';
 
 const clone = value => JSON.parse(JSON.stringify(value));
 const names = data => data.actors.map(actor => actor.name);
@@ -254,11 +255,9 @@ test('Limits show before a form is filled, and the example button reflects what 
 });
 
 test('The switch keeps the records and hides the page', () => {
-  const h = harness({ 'npcRelations.data': relationshipExample(), 'npcRelations.enabled': false });
-  assert.match(h.page(), /turned off/);
-  assert.match(h.page(), /data-toggle="npcRelations\.enabled"/);
-  assert.doesNotMatch(h.page(), /Blake/);
-  h.api.state.values['npcRelations.enabled'] = true;
+  const h = harness({ 'npcRelations.data': relationshipExample() }), before = h.page();
+  switchSystem(h.api.state, 'relationships', false); switchSystem(h.api.state, 'relationships', true);
+  assert.equal(h.page(), before);
   h.run('tracking');
   assert.equal(h.api.state.values['npcRelations.tracking'], false);
   h.run('prompt');

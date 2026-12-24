@@ -1,5 +1,5 @@
 // Bonds tracking for story replies. While the Bonds block is in the chat's
-// block stack, it has fields, and tracking is not paused, each story reply
+// block stack, it has fields, and it is switched on, each story reply
 // receives how every tracked character feels about the player, with their
 // recent changes and the pacing rules, and reports changes in a hidden
 // <Bonds_Update> block. How much of a change counts is decided by
@@ -13,6 +13,7 @@ import { hiddenMark, isStoryReply } from './ui/reply-blocks.js';
 import { absorbedTail as worldTail, createWorldReader, trackedParts as worldParts } from './native-world.js';
 import { hasNamed } from './ui/story-names.js';
 import { keepsCast } from './ui/world-model.js';
+import { systemOn } from './ui/systems.js';
 
 const SLOT = 'radiance-within:bonds';
 const STORY_TYPES = ['normal', 'swipe', 'regenerate', 'continue'];
@@ -58,11 +59,10 @@ export function attachBonds({ getContext, currentScope, storage, isReleaseSelect
     owner = null;
     if (slot) { slot = false; getContext().setExtensionPrompt(SLOT, '', -1, 0, false, 0); }
   }
-  // Who is in the scene, from the World State when the chat tracks it.
+  // Who is in the scene, from the World State; nobody while that is off.
   function presentNames(v, chat, skip, user) {
-    const parts = worldParts(v);
-    const replies = parts.world ? readWorld(chat, { skip }) : [];
-    const view = projectWorld(storedWorld(v), replies, { absorbed: v['world.absorbed'], playerNames: [user], currencies: v['world.currencies'], tail: worldTail(v) });
+    if (!worldParts(v).world) return [];
+    const view = projectWorld(storedWorld(v), readWorld(chat, { skip }), { absorbed: v['world.absorbed'], playerNames: [user], currencies: v['world.currencies'], tail: worldTail(v) });
     return view.cast.filter(person => person.present).map(person => person.name);
   }
   // Bonds as this reply should see them. A swipe or regeneration replaces the
@@ -75,7 +75,7 @@ export function attachBonds({ getContext, currentScope, storage, isReleaseSelect
     const skip = ['swipe', 'regenerate'].includes(type) && chat?.[last]?.is_user === false ? last : -1;
     const user = userName();
     const view = projectBonds(storedBonds(v), read(chat, { skip }), { fields: v['blockFields.bonds'], absorbed: v['bonds.absorbed'], playerNames: [user], tail: absorbedTail(v) });
-    return bondsPrompt(view, { user, present: presentNames(v, chat, skip, user), naming: !keepsCast(v) });
+    return bondsPrompt(view, { user, present: presentNames(v, chat, skip, user), naming: !worldParts(v).world || !keepsCast(v) });
   }
   async function start(type, options, dryRun) {
     if (dryRun !== false) return;
@@ -102,7 +102,7 @@ export function attachBonds({ getContext, currentScope, storage, isReleaseSelect
     // Bonds as they stand now, for the World State pop-up.
     view() {
       const scope = currentScope(), v = values(scope);
-      if (!scope || !v) return null;
+      if (!scope || !v || !systemOn(v, 'bonds')) return null;
       const chat = getContext().chat, user = userName();
       return { tracking: bondsTracked(v), view: projectBonds(storedBonds(v), read(chat), { fields: v['blockFields.bonds'], absorbed: v['bonds.absorbed'], playerNames: [user], tail: absorbedTail(v) }) };
     },

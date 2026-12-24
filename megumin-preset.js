@@ -24,99 +24,40 @@ const checkLines = text => String(text ?? '').split(/\r?\n/).map(line => line.re
 
 // What each tag receives. sections: Map of slot key → raw engine text (versionSections).
 // colorOn: whether Dialogue Colors is switched on for this chat (Megumin's [[COLOR]] add-on).
-// extras: the lines Megumin adds from its profile when the engine comes from Megumin's own
-// settings (megumin-source.js): pronouns, language, content rules, the preset's own checks,
-// the dialogue/narration ratio, direct language, your Banned Phrases (banAdditions), the Gemini
-// line, V11 Тайна's repetition rules (config), the add-ons (Death, Combat, Immersive HTML,
-// Organic NPCs & Events, Onomatopoeia, Dice), the persona switches (OOC, control) and whether
-// the engine uses V11 Тайна's wording (frame). roll: how the dice are rolled (tests pass their own).
-export function meguminDict(sections, { colorOn = false, extras = null, roll = rollD20s } = {}) {
+// extras: the player's own lines, { pronouns, language }, or null.
+// A tag that is not listed here belongs to a part Radiance Within does not have (Megumin's dice,
+// add-ons, content rules and the like): the cleanup below removes it.
+export function meguminDict(sections, { colorOn = false, extras = null } = {}) {
   const get = key => { const text = sections?.get?.(key) ?? ''; return text.trim() ? text : ''; };
   const dict = {};
   for (let i = 1; i <= 6; i++) dict[`[[prompt${i}]]`] = get(`p${i}`);
   // The writing style sits right after the engine, where Megumin puts the style you picked.
   dict['[[aiprompt]]'] = get('writing');
-  const more = extras && typeof extras === 'object' ? extras : {};
-  const line = key => typeof more[key] === 'string' ? more[key] : '';
-  const v11 = more.frame === 'v11';
+  const line = key => typeof extras?.[key] === 'string' ? extras[key] : '';
   const planning = get('planning').trim();
-  dict['[[thinking]]'] = planning ? (v11 ? planning : `${THINKING_HEADER}\n${planning}`) : '';
-  // Megumin's order: ratio, colours, the formatting rules, direct language. V11 Тайна wraps
-  // them in <formatting> and leaves the general rules out.
+  dict['[[thinking]]'] = planning ? `${THINKING_HEADER}\n${planning}` : '';
+  // Megumin's order: the colours, then the formatting rules.
   const color = colorOn ? get('dialogueColor') : '';
-  const formatting = filled(v11 ? [line('dnratio'), color, line('direct')] : [line('dnratio'), color, get('formattingRules'), line('direct')]);
-  dict['[[formatting]]'] = !formatting.length ? '' : v11 ? `<formatting>\n${formatting.join('\n')}\n</formatting>` : `${FORMATTING_HEADER}\n\n${formatting.join('\n')}`;
-  const banned = filled([get('banlistBuiltIn'), line('banAdditions')]);
-  dict['[[banned]]'] = banned.length ? `<banlist>\n${banned.join(v11 ? '\n\n' : '\n')}\n</banlist>` : '';
-  const checks = [...checkLines(get('finalChecks')), ...(banned.length ? [BANLIST_CHECK] : []), ...checkLines(line('reminderChecks')), ...checkLines(get('userControl'))];
-  const numbered = checks.map((line, index) => `${index + 1}. ${line}`).join('\n');
-  dict['[[reminder]]'] = !checks.length ? '' : v11 ? `<final_check>\n${line('finalCheckHead') || FINAL_CHECK_HEAD}\n${numbered}\n</final_check>` : `${REMINDER_HEADER}\n${numbered}`;
+  const formatting = filled([color, get('formattingRules')]);
+  dict['[[formatting]]'] = formatting.length ? `${FORMATTING_HEADER}\n\n${formatting.join('\n')}` : '';
+  const banned = get('banlistBuiltIn').trim();
+  dict['[[banned]]'] = banned ? `<banlist>\n${banned}\n</banlist>` : '';
+  const checks = [...checkLines(get('finalChecks')), ...(banned ? [BANLIST_CHECK] : []), ...checkLines(get('userControl'))];
+  dict['[[reminder]]'] = checks.length ? `${REMINDER_HEADER}\n${checks.map((check, index) => `${index + 1}. ${check}`).join('\n')}` : '';
   dict['[[prefill]]'] = get('prefill');
   dict['[[pronouns]]'] = line('pronouns');
-  dict['[[content]]'] = line('content');
   dict['[[Language]]'] = line('language');
-  dict['[[GeminiJB]]'] = line('geminiJB');
-  dict['[[config]]'] = line('config');
   // Older Megumin presets (V10) place each part on its own tag instead of in sections.
   dict['[[THINK]]'] = planning;
-  dict['[[COT]]'] = '';
-  dict['[[DNRATIO]]'] = line('dnratio');
   dict['[[COLOR]]'] = color;
-  // From Megumin's profile these three carry only an engine's or a shared edit, as in Megumin.
-  const own = key => !more.own || typeof more.own !== 'object' || more.own[key] === true ? get(key) : '';
-  dict['[[formatting_rules]]'] = own('formattingRules');
-  dict['[[Direct]]'] = line('direct');
-  dict['[[banlist_builtin]]'] = own('banlistBuiltIn');
-  dict['[[banlist]]'] = line('banAdditions');
-  dict['[[final_checks]]'] = own('finalChecks');
-  dict['[[reminder_checks]]'] = line('reminderChecks');
+  dict['[[formatting_rules]]'] = get('formattingRules');
+  dict['[[banlist_builtin]]'] = get('banlistBuiltIn');
+  dict['[[final_checks]]'] = get('finalChecks');
   dict['[[user]]'] = get('userControl');
-  // The oldest engines' narrator persona, for a preset that carries it.
-  dict['[[main]]'] = line('main');
-  // The style you picked, as written, for a card that says "You narrate as [[style]]".
-  dict['[[style]]'] = line('style');
-  // Megumin's add-ons: each on its own tag (older presets), and together in [[addon_rules]] (V11).
-  dict['[[death]]'] = line('death');
-  dict['[[combat]]'] = line('combat');
-  dict['[[html]]'] = line('html');
-  dict['[[onomato]]'] = line('onomato');
-  dict['[[npc_events]]'] = line('npcEvents');
-  dict['[[addon_rules]]'] = line('addonRules');
-  dict['[[OOC]]'] = line('ooc');
-  dict['[[control]]'] = line('control');
-  // Dice: fresh d20s for each request, so a swipe rolls again. The rules go up top
-  // ([[dice_rules]]) and the numbers in this turn's notes ([[this_turn]]); an older preset
-  // takes the rules with the numbers in them ([[dice]]).
-  const dice = more.dice && typeof more.dice === 'object' && typeof more.dice.text === 'string' && more.dice.text.trim() ? more.dice : null;
-  if (dice) {
-    const rolls = roll(dice.rolls);
-    dict['[[dice]]'] = dice.text.replace('[[dice_rolls]]', () => rolls.join(', '));
-    dict['[[dice_rules]]'] = typeof dice.v11 === 'string' ? dice.v11 : '';
-    dict['[[this_turn]]'] = `<turn_notes>\nDice rolls: ${rolls.join(', ')}\n</turn_notes>`;
-  } else {
-    dict['[[dice]]'] = dict['[[dice_rules]]'] = dict['[[this_turn]]'] = '';
-  }
   // Older Megumin presets spell the engine parts with single brackets. Filled last, so they
   // never cut into a [[prompt1]] that is still waiting.
   for (let i = 1; i <= 6; i++) dict[`[prompt${i}]`] = dict[`[[prompt${i}]]`];
   return dict;
-}
-
-// Megumin's d20s (src/utils/dice.js): rejection sampling, so every face is equally likely.
-export function rollD20s(n) {
-  const count = Math.max(1, Math.min(10, Number(n) || 1));
-  const limit = Math.floor(0xFFFFFFFF / 20) * 20;
-  const buffer = new Uint32Array(1);
-  const out = [];
-  for (let guard = 0; out.length < count && guard < 200; guard++) {
-    let value;
-    if (globalThis.crypto?.getRandomValues) { globalThis.crypto.getRandomValues(buffer); value = buffer[0]; }
-    else value = Math.floor(Math.random() * 0x100000000);
-    if (value >= limit) continue;
-    out.push((value % 20) + 1);
-  }
-  while (out.length < count) out.push(1 + Math.floor(Math.random() * 20));
-  return out;
 }
 
 const escapeRegex = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -152,19 +93,6 @@ export function fillMeguminMessages(messages, dict, substitute = text => text) {
   }
   for (let i = messages.length - 1; i >= 0; i--) if (emptied.has(messages[i])) messages.splice(i, 1);
   return handed;
-}
-
-// The Thinking Cap's rules again as the last thing the model reads (Megumin's thinkingNudge.js):
-// a user message after the last message that is not the assistant's, so a prefill stays
-// last; only when the cap's own text went out. Returns true when it was added.
-export function addThinkingNudge(messages, nudge, mark) {
-  if (!nudge || !Array.isArray(messages)) return false;
-  if (!messages.some(message => typeof message?.content === 'string' && message.content.includes(mark))) return false;
-  if (messages.some(message => message?.content === nudge)) return false;
-  let at = messages.length;
-  while (at > 0 && messages[at - 1]?.role === 'assistant') at--;
-  messages.splice(at, 0, { role: 'user', content: nudge });
-  return true;
 }
 
 // The request check: each filled part is in the request (a long one exactly once), and no tag is left.

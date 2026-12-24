@@ -4,29 +4,22 @@
 // in place before SillyTavern counts tokens and trims history.
 import { SLOTS, macroName, meguminCleanup, versionSections } from './release/engine-format.js';
 import { frameIdentifier, enabledSlots } from './release/frame.js';
-import { meguminDict, fillMeguminMessages, addThinkingNudge } from './megumin-preset.js';
-import { CAP_MARK } from './megumin-source.js';
+import { meguminDict, fillMeguminMessages } from './megumin-preset.js';
 
 // addonOn(key): whether the add-on a slot belongs to (Dialogue Colors) is switched on for the
 // chat being answered. An add-on slot sends nothing while it is off, as Megumin leaves [[COLOR]] empty.
-// source(): the version Megumin Suite's own profile picks for this chat (see megumin-source.js),
-// or null, when the version in use comes from Dev mode instead.
-// personal(): the pronouns and language of your Megumin profile. They are yours, not an engine's,
-// so a Megumin preset gets them with every version.
-export function createLiveAssembly({ getContext, store, addonOn = () => false, source = () => null, personal = () => null }) {
+// personal(): the rules for the story language and your pronouns, from the Settings page, as
+// { pronouns, language }. They are yours, not an engine's, so a preset made of [[tags]] gets
+// them with every version.
+export function createLiveAssembly({ getContext, store, addonOn = () => false, personal = () => null }) {
   let handed = new Map();
   let cache = { version: null, sections: null };
   let registered = null; // 'new' (experimental macro engine) or 'legacy', whichever this host reads
   let resolving = false;
   const names = SLOTS.map(slot => macroName(slot.key));
 
-  function inUse() {
-    let followed = null;
-    try { followed = source(); } catch { followed = null; }
-    return followed ?? store.active();
-  }
   function rawSections() {
-    const version = inUse();
+    const version = store.active();
     if (!version) return null;
     if (cache.version !== version) cache = { version, sections: new Map(versionSections(version).map(s => [s.key, s.text])) };
     return cache.sections;
@@ -122,22 +115,17 @@ export function createLiveAssembly({ getContext, store, addonOn = () => false, s
       await store.ensureLoaded();
       const sections = rawSections();
       if (!sections) return fillMeguminMessages(messages, {});
-      const substitute = getContext()?.substituteParams, version = inUse();
-      let extras = version?.extras ?? null;
-      if (!extras) try { extras = personal() ?? null; } catch { extras = null; }
-      const handed = fillMeguminMessages(messages, meguminDict(sections, { colorOn: addonAllows('dialogueColor'), extras }),
+      const substitute = getContext()?.substituteParams;
+      let extras = null;
+      try { extras = personal() ?? null; } catch { /* Both tags stay empty. */ }
+      return fillMeguminMessages(messages, meguminDict(sections, { colorOn: addonAllows('dialogueColor'), extras }),
         text => typeof substitute === 'function' ? substitute(text) : text);
-      // Megumin repeats the Thinking Cap's rules as the last message the model reads.
-      addThinkingNudge(messages, typeof extras?.nudge === 'string' ? extras.nudge : '', CAP_MARK);
-      return handed;
     },
     // The preset's own Inner Chatter text, or '' when it has none.
     innerChatter() {
-      const text = inUse()?.engine?.npc_inner_chatter;
+      const text = store.active()?.engine?.npc_inner_chatter;
       return typeof text === 'string' ? meguminCleanup(text).trim() : '';
     },
-    // The version a request receives right now: Megumin's pick for this chat, or Dev mode's.
-    inUse,
     dispose: unregister,
   };
 }

@@ -1,6 +1,6 @@
 // The Bonds page: how each other character feels about the player, with every
 // change, its reason, and how much of it counted. Shows the author's stored
-// values plus, while tracking is on, what this chat's story replies changed
+// values plus, while Bonds is on, what this chat's story replies changed
 // (see bonds-model.js). The author's first edit takes the story's changes so
 // far into the stored values.
 import { icon as sharedIcon, esc, card, badge, get, initialOf } from './ui.js';
@@ -11,6 +11,7 @@ import {
 import { sameName } from './world-model.js';
 import { worldView } from './world-panels.js';
 import { keepsCast } from './world-model.js';
+import { systemOn } from './systems.js';
 
 const icon = name => sharedIcon(({ edit: 'pen', x: 'close' })[name] || name);
 const btn = (label, action, extra = '', className = 'btn') => `<button type="button" class="${esc(className)}" data-action="${esc(action)}" ${extra}>${label}</button>`;
@@ -36,11 +37,11 @@ function settleFocus(keys) {
 function changed(api, message, focus = []) { api.changed(); api.render(); settleFocus(focus); if (message) api.toast(message); }
 
 // ------------------------------------------------------------------ view --
-const tracking = state => get(state, 'bonds.tracking', true) !== false;
-const inStack = state => get(state, 'blockStack.order', []).includes('bonds');
+const enabled = state => systemOn(state.values, 'bonds');
+const worldOn = state => systemOn(state.values, 'world');
 export const bondsFieldsOf = state => bondFields(get(state, 'blockFields.bonds', []));
 function bondsReplies(state) {
-  if (!state.nativeMode || !tracking(state)) return [];
+  if (!state.nativeMode || !enabled(state)) return [];
   const replies = state.host?.bonds?.replies;
   return Array.isArray(replies) ? replies : [];
 }
@@ -51,17 +52,19 @@ export function bondsView(state, replies = bondsReplies(state)) {
   return projectBonds(storedBonds(state.values), replies, { fields: get(state, 'blockFields.bonds', []), absorbed: get(state, 'bonds.absorbed', []), playerNames: user ? [user] : [],
     tail: { index: get(state, 'bonds.tailIndex', -1), keys: get(state, 'bonds.tailKeys', []) } });
 }
-// Who is in the scene now, from the World State.
+// Who is in the scene now, from the World State; nobody while that is off.
 export function presentNames(state) {
+  if (!worldOn(state)) return [];
   try { return worldView(state).cast.filter(person => person.present).map(person => person.name); } catch { return []; }
 }
 // People the story has met who have no bond yet, at the starting values.
 export function metPeople(state, view) {
+  if (!worldOn(state)) return [];
   try { return startingPeople(view.people, worldView(state).cast); } catch { return []; }
 }
 // The author's own change takes everything the story has done so far into
 // the stored values. Those replies then count once, even after a swipe.
-function absorbBonds(api) {
+export function absorbBonds(api) {
   const replies = bondsReplies(api.state), view = bondsView(api.state, replies), v = api.state.values;
   if (!replies.length) return view;
   Object.assign(v, bondsValues(view));
@@ -84,10 +87,6 @@ const paceRule = (pace, field) => {
   const n = (value, least) => shown(Math.round(Math.max(least, value * scale) * 10) / 10);
   return `at most +${n(p.rise, 0.1)} a reply and +${n(p.riseBudget, 0.3)} over about ten replies; drops up to −${n(p.drop, 0.1)} a reply`;
 };
-function trackingRow(state) {
-  const on = tracking(state);
-  return `<div class="setting-row"><div class="setting-copy"><span class="setting-label">Let the story keep track</span><p>Each reply receives how everyone feels about you, with their recent changes, and reports a change only with its reason. Every change is held to its field’s pace.</p></div><button type="button" class="switch ${on ? 'on' : ''}" role="switch" aria-checked="${on}" aria-label="Let the story keep track" data-action="bonds:tracking"><span></span></button></div>`;
-}
 const EVENT_TEXT = {
   'people-full': at => `Reply ${at} named someone new while ${BONDS_LIMITS.people} people were already tracked, so they were left out. Remove someone you no longer meet.`,
   'known-late': at => `Reply ${at} tried to give starting numbers to someone already tracked, so they were left out.`,
@@ -95,10 +94,8 @@ const EVENT_TEXT = {
 };
 function trackingStatus(state, view) {
   if (!state.host) return note('In a chat with the Radiance Within preset selected, each story reply receives these bonds and reports what changed and why. This page shows sample people.');
-  if (!tracking(state)) return note('Tracking is paused for this chat. Story replies do not receive Bonds, and only you change them.');
-  if (!inStack(state)) return note('The Bonds block is not in your block stack, so story replies do not receive or update it.') + `<div class="s-card-actions">${btn(`${icon('plus')} Add the Bonds block`, 'story:block-add', 'data-id="bonds"', 'btn small')}</div>`;
   if (!view.fields.length) return note('Bonds has no fields yet, so there is nothing to track. Add fields, such as the Romance pack, with Edit fields below.');
-  if (state.host.releaseStatus?.state === 'not-selected') return note('Tracking is on, but the Radiance Within preset is not selected in SillyTavern, so story replies do not receive Bonds yet.');
+  if (state.host.releaseStatus?.state === 'not-selected') return note('Bonds is on, but the Radiance Within preset is not selected in SillyTavern, so story replies do not receive it yet.');
   const lines = [`Tracking this chat${view.lastUpdate != null ? `: last change in reply ${view.lastUpdate}` : ''}.`];
   const last = view.events.at(-1);
   if (last && EVENT_TEXT[last.kind]) lines.push(EVENT_TEXT[last.kind](last.at));
@@ -147,12 +144,12 @@ function paceCard(state, fields) {
 function renderBondsPage(state) {
   const view = bondsView(state), fields = view.fields, here = presentNames(state);
   const isHere = person => here.some(name => sameName(name, person.name));
-  const people = [...view.people, ...(view.fields.length && inStack(state) ? metPeople(state, view) : [])].sort((a, b) => Number(isHere(b)) - Number(isHere(a)) || (b.updatedAt || b.addedAt || 0) - (a.updatedAt || a.addedAt || 0));
+  const people = [...view.people, ...(view.fields.length ? metPeople(state, view) : [])].sort((a, b) => Number(isHere(b)) - Number(isHere(a)) || (b.updatedAt || b.addedAt || 0) - (a.updatedAt || a.addedAt || 0));
   return `<div class="s-world-overview"><div class="s-world-top"><span class="eyebrow">BONDS</span>${badge(state.host ? 'Chat workspace' : 'Local preview')}</div>
     <h3>How the people in your story feel about you</h3>
     <div class="s-world-meta"><span>${icon('users')}${people.length} ${people.length === 1 ? 'person' : 'people'}</span><span>${icon('heart')}${fields.length ? esc(fields.map(field => field.label).join(' · ')) : 'No fields yet'}</span></div>
     <p>Feelings grow at the pace you set for each field, never all at once. Every change keeps its reason, and the part that did not count says why.</p></div>` +
-    card('Story tracking', 'Only feelings about you: never clothing, posture or place.', trackingRow(state) + trackingStatus(state, view) + promptButton) +
+    card('Story tracking', 'Each story reply receives how everyone feels about you, and reports a change only with its reason.', trackingStatus(state, view) + promptButton) +
     paceCard(state, fields) +
     card(`People · ${people.length}`, 'Everyone you have met, people in the scene first.',
       (!fields.length ? '<p class="w-empty">Add fields first, then the story can record bonds.</p>'
@@ -183,15 +180,10 @@ function personEditor(api, person, fields) {
 export function handleBondsAction(action, el, api) {
   if (!action.startsWith('bonds:')) return false;
   const a = action.slice(6), name = el.dataset.name, fields = bondsFieldsOf(api.state);
-  if (a === 'tracking') {
-    const on = tracking(api.state);
-    if (on) absorbBonds(api);
-    api.state.values['bonds.tracking'] = !on;
-    changed(api, on ? 'Bonds tracking paused for this chat. The story’s changes so far are kept.' : 'The story keeps track of bonds again.');
-  } else if (a === 'prompt') {
+  if (a === 'prompt') {
     const view = bondsView(api.state), preview = !api.state.host;
-    const text = bondsPrompt(view, { user: userName(api.state), present: presentNames(api.state), naming: !keepsCast(api.state.values) });
-    api.modal({ title: 'What the AI receives', size: 'wide', body: `${preview ? note('In a chat, each story reply receives this text. {{user}} becomes your persona’s name.') : !tracking(api.state) ? note('Tracking is paused, so replies receive nothing now. This is what they would receive.') : !inStack(api.state) ? note('The Bonds block is not in your block stack, so replies receive nothing now. This is what they would receive.') : ''}${text ? `<pre class="s-notebook-prompt">${esc(text)}</pre>` : note('Bonds has no fields yet, so replies receive nothing.')}`, footer: btn('Close', 'close-modal', '', 'btn secondary') });
+    const text = bondsPrompt(view, { user: userName(api.state), present: presentNames(api.state), naming: !worldOn(api.state) || !keepsCast(api.state.values) });
+    api.modal({ title: 'What the AI receives', size: 'wide', body: `${preview ? note('In a chat, each story reply receives this text. {{user}} becomes your persona’s name.') : ''}${text ? `<pre class="s-notebook-prompt">${esc(text)}</pre>` : note('Bonds has no fields yet, so replies receive nothing.')}`, footer: btn('Close', 'close-modal', '', 'btn secondary') });
   } else if (a === 'pace') {
     const label = el.dataset.field, pace = el.dataset.pace;
     if (typeof pace !== 'string' || !Object.hasOwn(PACES, pace)) return true;

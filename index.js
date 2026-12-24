@@ -10,6 +10,8 @@ import { createStoryRequests } from './story-runtime-requests.js';
 import { lookupFamilyCards } from './family-identity.js';
 import { attachDialogue, attachDialoguePrompt } from './native-dialogue.js';
 import { attachSounds } from './native-sounds.js';
+import { attachLanguage } from './native-language.js';
+import { tagRules } from './story-language.js';
 import { attachNotebook } from './native-notebook.js';
 import { attachWorld } from './native-world.js';
 import { attachBonds } from './native-bonds.js';
@@ -29,12 +31,11 @@ import { branchValues } from './chat-branch.js';
 import { createPublicContext } from './story-runtime-context.js';
 import { createHostVersionStore, frameStatus, installFrame } from './engine-versions.js';
 import { createLiveAssembly } from './live-assembly.js';
-import { createMeguminSource, followingStore } from './megumin-source.js';
 
 const instanceKey = Symbol.for('radiance-within.host.instance.v1');
 // What the workspace asks of the open chat.
 const CHAT_READERS = ['readStoryUpdates', 'requestStoryUpdate', 'queuePublicContext', 'publicContextStatus', 'currentSpeaker', 'inspectDialogue',
-  'readNotebook', 'readWorldState', 'readBonds', 'readAbilities', 'readReputation', 'readRivals', 'readFamily', 'readRelations', 'readSeeds',
+  'readNotebook', 'readWorldState', 'readWorldChanges', 'readBonds', 'readAbilities', 'readReputation', 'readRivals', 'readFamily', 'readRelations', 'readSeeds',
   'readBody', 'readQuests', 'readColors', 'readBlocks', 'readWriting', 'readActiveLore'];
 const editorUrl = new URL('./ui/index.html?host=1', import.meta.url);
 
@@ -66,6 +67,7 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
   let requests = null;
   let dialogue = null;
   let sounds = null;
+  let language = null;
   let notebook = null;
   let worldState = null;
   let historyFilter = null, secretFilter = null, replyVeil = null;
@@ -87,19 +89,14 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
   const story = createStoryJournal();
   // Dev mode: imported engine versions, and the live frame's slot macros filled from the one in use.
   // An add-on section of the preset (Dialogue Colors) follows that chat's switch in Dialogue & Sounds.
-  const followMegumin = createMeguminSource(getContext);
-  const live = createLiveAssembly({getContext, store: versionStore, source: () => getContext()?.extensionSettings?.radianceWithin?.followMegumin === true ? followMegumin() : null,
-    personal: () => { const extras = followMegumin()?.extras; return extras ? {pronouns: extras.pronouns, language: extras.language} : null; }, addonOn: key => {
+  const live = createLiveAssembly({getContext, store: versionStore,
+    personal: () => { let values = null; try { values = JSON.parse(settled.getItem(workspaceScope()))?.values; } catch { /* English, no pronouns. */ } return tagRules(values); }, addonOn: key => {
     const scope = currentScope();
     if (!scope) return false;
     try { return JSON.parse(settled.getItem(scope))?.values?.[key] === true; } catch { return false; }
   }});
-  // The built-in version is in use until you pick another. Following Megumin's own pick is a
-  // choice made in Dev mode, which then sees that engine as the version in use.
-  const setFollow = on => { const ctx = getContext(); if (!ctx?.extensionSettings) return false; (ctx.extensionSettings.radianceWithin ??= {}).followMegumin = on === true; ctx.saveSettingsDebounced?.(); return true; };
-  const dev = {store: followingStore(versionStore, {followed: () => getContext()?.extensionSettings?.radianceWithin?.followMegumin === true ? followMegumin() : null,
-    available: () => followMegumin(), following: () => getContext()?.extensionSettings?.radianceWithin?.followMegumin === true, setFollow}),
-    setFollow, frameStatus: () => frameStatus(getContext), installFrame: options => installFrame(getContext, options)};
+  const dev = {store: versionStore,
+    frameStatus: () => frameStatus(getContext), installFrame: options => installFrame(getContext, options)};
   // A workspace that could not move to a renamed chat's or card's new name (storage full)
   // waits under its old key and is read and saved there as the new name's, so the renamed
   // chat keeps working. rewriteScopes reads it as if it were under the new name, so later
@@ -361,6 +358,7 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
       inspectDialogue: () => dialogue?.inspect(),
       readNotebook: () => notebook?.read(),
       readWorldState: () => worldState?.read(),
+      readWorldChanges: () => worldState?.view()?.changes ?? null,
       readBonds: () => bonds?.read(),
       readAbilities: () => abilities?.read(),
       readReputation: () => fame?.read(),
@@ -378,7 +376,7 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
       readActiveLore: () => readActiveLore(getContext),
       freshState: alone => freshState(scope, alone),
       closeWorkspace: () => setTimeout(() => { if (active?.scope === scope) dismiss(); }, 0),
-      didSave: () => {dialogue?.refresh(); sounds?.refresh(); notebook?.refresh(); worldState?.refresh(); bonds?.refresh(); abilities?.refresh(); fame?.refresh(); rivals?.refresh(); family?.refresh(); relations?.refresh(); quests?.refresh(); seeds?.refresh(); writing?.refresh(); buttons?.refresh?.();},
+      didSave: () => {dialogue?.refresh(); sounds?.refresh(); language?.refresh(); notebook?.refresh(); worldState?.refresh(); bonds?.refresh(); abilities?.refresh(); fame?.refresh(); rivals?.refresh(); family?.refresh(); relations?.refresh(); quests?.refresh(); seeds?.refresh(); writing?.refresh(); buttons?.refresh?.();},
       dev,
       hasChat: !home,
       sharing, setSharing: on => { const done = setSharing(on === true, scope); if (done) { notifyFrame(); buttons?.refresh?.(); } return done; },
@@ -446,6 +444,9 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
   async function ready() {
     if (initialized || disposed) return;
     initialized = true;
+    // A choice from before (following another extension's preset) no longer means anything.
+    const own = getContext()?.extensionSettings?.radianceWithin;
+    if (own && 'followMegumin' in own) { delete own.followMegumin; getContext().saveSettingsDebounced?.(); }
     try { identity = await identityLoader(); } catch { /* Retry on explicit open. */ }
     if (disposed) return;
     dialogue = attachDialogue({getContext,currentScope,document,storage:settled,
@@ -454,6 +455,7 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
     const nativeServices = {getContext,currentScope,storage:settled,isReleaseSelected:()=>radianceActive(getContext()),onUpdate:notifyFrame};
     requests = createStoryRequests(nativeServices);
     sounds = attachSounds(nativeServices);
+    language = attachLanguage(nativeServices);
     notebook = attachNotebook(nativeServices);
     worldState = attachWorld({ ...nativeServices, known: () => bonds?.names() });
     bonds = attachBonds(nativeServices);
@@ -524,6 +526,7 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
     requests?.dispose();
     dialogue?.dispose();
     sounds?.dispose();
+    language?.dispose();
     notebook?.dispose();
     worldState?.dispose();
     bonds?.dispose();

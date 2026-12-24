@@ -1,7 +1,7 @@
 // Dev mode: import new versions of the preset (Megumin engine export + writing style), read every
-// section in the Radiance frame's order, compare versions, and choose the one in use.
+// section in the order it is sent, and choose the one in use.
 import { icon, esc, card, badge } from './ui.js';
-import { SLOTS, versionSections, outline, compareVersions, sizeGroups, LIMITS, lf } from '../release/engine-format.js';
+import { SLOTS, versionSections, outline, sizeGroups, LIMITS, lf } from '../release/engine-format.js';
 import { buildFramePreset, frameName } from '../release/frame.js';
 import { markers, hostPrompts } from '../release/contract.js';
 import { createVersionStore, loadBuiltinSources } from '../release/version-store.js';
@@ -11,7 +11,6 @@ const PREVIEW_KEY = 'radiance-within:dev-versions:v1';
 const VIEWS = [
   { id: 'versions', label: 'Versions', symbol: 'layers' },
   { id: 'reader', label: 'Reader', symbol: 'book' },
-  { id: 'changes', label: 'What changed', symbol: 'code' },
 ];
 let view = 'versions';
 let status = null;          // { activeId, versions:[summary], builtinError, limit }
@@ -19,9 +18,7 @@ let frame = null;           // host frame status, or { preview:true }
 let loadError = '';
 let loading = null;
 let readerId = null;
-let compare = { from: null, to: null };
 let expanded = new Set();   // reader: open sections
-let changeOpen = new Set(); // what changed: open sections
 let jump = null;            // reader: heading to scroll to after render
 let draft = null;           // import draft
 let generation = 0;
@@ -68,13 +65,6 @@ async function getVersion(api, id) {
   }
   return versionsById.get(id);
 }
-// Compare the version in use with the one before it (or the newest import when the built-in is in use).
-function defaultCompare() {
-  const list = status?.versions ?? [];
-  const index = list.findIndex(version => version.id === status?.activeId);
-  const other = index > 0 ? list[index - 1] : list.at(-1);
-  return other && other.id !== status.activeId ? { from: other.id, to: status.activeId } : { from: status?.activeId ?? null, to: status?.activeId ?? null };
-}
 function summaryOf(id) { return status?.versions.find(version => version.id === id) ?? null; }
 function activeSummary() { return summaryOf(status?.activeId) ?? status?.versions[0] ?? null; }
 
@@ -94,7 +84,6 @@ export function primeDevMode(api, { force = false } = {}) {
       const active = await getVersion(api, status.activeId);
       if (active) setEngineSizes(sizeGroups(active));
       if (!readerId || !summaryOf(readerId)) readerId = status.activeId;
-      if (!summaryOf(compare.from) || !summaryOf(compare.to) || compare.from === compare.to) compare = defaultCompare();
     } catch (error) {
       if (ticket === generation) loadError = error?.message || 'Dev mode could not load its versions.';
     } finally {
@@ -125,7 +114,7 @@ export function renderDevMode(state, api) {
   const tabs = `<div class="segmented dm-views" role="group" aria-label="Dev mode views">${VIEWS.map(item =>
     `<button type="button" data-action="dev:view" data-view="${item.id}" class="${view === item.id ? 'selected' : ''}" aria-pressed="${view === item.id}">${icon(item.symbol)}${esc(item.label)}</button>`).join('')}</div>`;
   const error = loadError ? `<div class="callout warning" role="alert">${icon('info')}<span>${esc(loadError)}</span></div>` : '';
-  const body = !status ? '' : view === 'reader' ? renderReader() : view === 'changes' ? renderChanges() : renderVersions(state);
+  const body = !status ? '' : view === 'reader' ? renderReader(state) : renderVersions(state);
   return `<div class="dm-page">${error}<div class="dm-toolbar">${tabs}${status ? btn(`${icon('upload')} Import a version`, 'dev:import', '', 'btn btn-primary') : ''}</div>${body}</div>`;
 }
 
@@ -139,18 +128,17 @@ function renderFrame(state) {
   }
   const state_ = frame.selected ? (frame.intact ? ['Installed and selected', 'success'] : frame.outdated ? ['Selected, needs a reinstall', 'amber'] : ['Selected, but its cards were changed', 'amber'])
     : frame.installed ? ['Installed, not selected', 'amber'] : ['Not installed yet', 'neutral'];
-  // A selected Megumin preset is filled straight from the version in use: nothing to install.
+  // A selected preset made of [[tags]] is filled straight from the version in use: nothing to install.
   if (state.host?.presetMode === 'megumin') {
-    return `<div class="dm-frame"><div class="dm-frame-copy"><span class="dm-frame-title">${icon('sliders')}SillyTavern preset ${badge('Your Megumin Suite preset', 'success')}</span>
-      <p><strong>${esc(state.host.presetName || 'Your Megumin Suite preset')}</strong> is selected in SillyTavern, and Radiance Within fills its [[tags]] from the version in use with every story request. You do not need ${preset}, the frame for chats without a Megumin preset.</p>${renderDelivery(state)}</div>
-      <div class="dm-frame-actions">${btn(`${icon('download')} Download the frame anyway`, 'dev:download-frame', '', 'btn btn-sm btn-subtle')}</div></div>`;
+    return `<div class="dm-frame"><div class="dm-frame-copy"><span class="dm-frame-title">${icon('sliders')}SillyTavern preset ${badge('Your own preset', 'success')}</span>
+      <p>Radiance Within fills the [[tags]] in your own preset from the version in use with every story request. You do not need ${preset}.</p>${renderDelivery(state)}</div>
+      <div class="dm-frame-actions">${btn(`${icon('download')} Download ${esc(frameName)}`, 'dev:download-frame', '', 'btn btn-sm btn-subtle')}</div></div>`;
   }
-  const alone = activeSummary()?.megumin ? ' It carries the engine, the writing style and the reasoning only: what your Megumin profile adds around them (language, pronouns, add-ons, Dice, Banned Phrases and the like) goes out only with your Megumin preset selected.' : '';
-  const advice = frame.selected && frame.intact ? `Every story request gets the sections of the version in use.${alone}`
+  const advice = frame.selected && frame.intact ? `Every story request gets the sections of the version in use.`
     : frame.selected && frame.outdated ? 'It was installed by an earlier Radiance Within, before the Dialogue Colors slot was added, so the trackers and add-ons are paused until it is reinstalled. Reinstall it once; your chats and records stay as they are.'
-    : frame.selected ? 'Some cards differ from the frame (a card added, removed, moved or edited). Reinstall it to restore the slots.'
-    : frame.installed ? `Select ${esc(frameName)} in SillyTavern's Chat Completion preset menu to use it.${alone}`
-    : `Install it once. Later versions only need Dev mode.${alone}`;
+    : frame.selected ? 'Some of its cards were added, removed, moved or edited. Reinstall it to restore them.'
+    : frame.installed ? `Select ${esc(frameName)} in SillyTavern's Chat Completion preset menu to use it.`
+    : `Install it once. Later versions only need Dev mode.`;
   const api = frame.api === 'chat-completion' ? '' : `<p class="dm-preview-note">${icon('info')}SillyTavern is not on the Chat Completion API right now. The preset works only there.</p>`;
   const legacy = frame.legacySelected ? `<p class="dm-preview-note">${icon('info')}A fixed Radiance Within preset is selected. It always sends its own text, whatever version is in use here.</p>` : '';
   const delivery = renderDelivery(state);
@@ -161,59 +149,39 @@ function renderFrame(state) {
 function renderDelivery(state) {
   const result = state.host?.releaseStatus;
   if (!result || !['frame', 'megumin'].includes(result.mode)) return '';
-  const text = { complete: result.mode === 'megumin' ? `The last story request filled ${fmt(result.fieldsChecked)} parts of your Megumin Suite preset, once each, with no [[tags]] left.` : `The last story request carried all ${fmt(result.fieldsChecked)} sections, once each and in order.`,
+  const text = { complete: result.mode === 'megumin' ? `The last story request filled ${fmt(result.fieldsChecked)} parts of your own preset, once each, with no [[tags]] left.` : `The last story request carried all ${fmt(result.fieldsChecked)} sections, once each and in order.`,
     incomplete: `The last story request was missing or repeating: ${esc((result.failed ?? []).join(', '))}.`,
     unverified: 'The last story request could not be checked.' }[result.state];
   return text ? `<p class="dm-delivery ${result.state === 'complete' ? 'ok' : 'warn'}">${icon(result.state === 'complete' ? 'check' : 'info')}${text}</p>` : '';
 }
 
-// Where the version in use comes from: Megumin Suite's own pick for this chat, or Dev mode.
-function renderMeguminSource(active) {
-  const megumin = status?.megumin;
-  if (!megumin?.available && !megumin?.following) return '';
-  if (active?.megumin) return `<p class="dm-delivery ok">${icon('check')}Following Megumin Suite: your Megumin profile for this chat picks <strong>${esc(active.label)}</strong> and its writing style${active.modules?.length ? `, with ${esc(active.modules.join(', '))} switched on` : ''}. Radiance Within reads them from Megumin's saved settings, even while Megumin Suite is switched off, and fills a Megumin preset with them the way Megumin does, except the Gemini add-on's word-prefix rule and the Immersive HTML and Onomatopoeia add-ons (see How a version is read). ${btn(`${icon('x')} Stop following`, 'dev:follow', 'data-on="0"', 'btn btn-sm btn-subtle')}</p>`;
-  if (megumin.following && !megumin.available) return `<p class="dm-delivery warn">${icon('info')}Megumin Suite has no saved profile for this chat, or its profile picks an engine Radiance Within cannot read, so the version below is in use.</p>`;
-  return `<p class="dm-delivery warn">${icon('info')}Megumin Suite picks <strong>${esc(megumin.label)}</strong> for this chat. Radiance Within sends the version above instead, and with a Megumin preset it adds your pronouns and language from the Megumin profile. ${btn(`${icon('refresh')} Follow Megumin Suite`, 'dev:follow', 'data-on="1"', 'btn btn-sm')}</p>`;
-}
-
 function renderVersions(state) {
   const active = activeSummary();
-  const kind = active?.megumin ? badge('From Megumin Suite', 'success') : active?.builtin ? badge('Built-in', 'accent') : badge('Imported', 'neutral');
+  const kind = active?.builtin ? badge('Built-in', 'accent') : badge('Imported', 'neutral');
   const inUse = card('In use', 'The version SillyTavern receives in every story request.',
     `<div class="dm-inuse"><div><span class="dm-inuse-label">${esc(active?.label ?? 'Built-in version')}</span>
       <span class="dm-inuse-meta">${kind}<span>${esc(sizeLine(active))}</span></span>
       <dl class="dm-files"><div><dt>Engine</dt><dd>${esc(active?.engineFile || '—')}</dd></div><div><dt>Writing style</dt><dd>${esc(active?.styleFile || 'None')}</dd></div></dl></div>
-      <div class="dm-inuse-actions">${btn(`${icon('book')} Read it`, 'dev:read', `data-id="${esc(active?.id ?? '')}"`)}</div></div>${renderMeguminSource(active)}${renderFrame(state)}`);
+      <div class="dm-inuse-actions">${btn(`${icon('book')} Read it`, 'dev:read', `data-id="${esc(active?.id ?? '')}"`)}</div></div>${renderFrame(state)}`);
   const rows = status.versions.map(version => {
-    const meta = [version.megumin ? 'Megumin Suite’s pick for this chat' : version.builtin ? ['Bundled with the extension', version.note].filter(Boolean).join(' · ') : version.importedAt ? 'Imported ' + when(version.importedAt) : 'Imported', sizeLine(version)].filter(Boolean).join(' · ');
+    const meta = [version.builtin ? ['Bundled with the extension', version.note].filter(Boolean).join(' · ') : version.importedAt ? 'Imported ' + when(version.importedAt) : 'Imported', sizeLine(version)].filter(Boolean).join(' · ');
     const actions = [
       version.active ? '' : btn(`${icon('check')} Use this version`, 'dev:use', `data-id="${esc(version.id)}"`, 'btn btn-sm btn-primary'),
       btn(`${icon('book')} Read`, 'dev:read', `data-id="${esc(version.id)}"`, 'btn btn-sm btn-subtle'),
-      version.active ? '' : btn(`${icon('code')} Compare`, 'dev:compare', `data-id="${esc(version.id)}"`, 'btn btn-sm btn-subtle'),
       btn(`${icon('download')} Export`, 'dev:export', `data-id="${esc(version.id)}"`, 'btn btn-sm btn-subtle'),
-      version.builtin || version.megumin ? '' : btn(`${icon('pen')}<span class="dm-sr">Rename ${esc(version.label)}</span>`, 'dev:rename', `data-id="${esc(version.id)}" title="Rename" aria-label="Rename ${esc(version.label)}"`, 'btn btn-sm btn-subtle dm-icon-btn'),
-      version.builtin || version.megumin ? '' : btn(`${icon('trash')}<span class="dm-sr">Delete ${esc(version.label)}</span>`, 'dev:remove', `data-id="${esc(version.id)}" title="Delete" aria-label="Delete ${esc(version.label)}"`, 'btn btn-sm btn-subtle dm-icon-btn dm-danger'),
+      version.builtin ? '' : btn(`${icon('pen')}<span class="dm-sr">Rename ${esc(version.label)}</span>`, 'dev:rename', `data-id="${esc(version.id)}" title="Rename" aria-label="Rename ${esc(version.label)}"`, 'btn btn-sm btn-subtle dm-icon-btn'),
+      version.builtin ? '' : btn(`${icon('trash')}<span class="dm-sr">Delete ${esc(version.label)}</span>`, 'dev:remove', `data-id="${esc(version.id)}" title="Delete" aria-label="Delete ${esc(version.label)}"`, 'btn btn-sm btn-subtle dm-icon-btn dm-danger'),
     ].join('');
-    return `<li class="dm-version ${version.active ? 'active' : ''}" ${version.active ? 'aria-current="true"' : ''}><div class="dm-version-copy"><span class="dm-version-name">${esc(version.label)}${version.active ? badge('In use', 'success') : ''}${version.builtin ? badge('Built-in', 'accent') : ''}${version.megumin ? badge('Megumin Suite', 'success') : ''}</span>
+    return `<li class="dm-version ${version.active ? 'active' : ''}" ${version.active ? 'aria-current="true"' : ''}><div class="dm-version-copy"><span class="dm-version-name">${esc(version.label)}${version.active ? badge('In use', 'success') : ''}${version.builtin ? badge('Built-in', 'accent') : ''}</span>
       <span class="dm-version-meta">${esc(meta)}</span><span class="dm-version-files">${esc(version.engineFile || '—')}${version.styleFile ? ' · ' + esc(version.styleFile) : ''}</span></div><div class="dm-version-actions">${actions}</div></li>`;
   }).join('');
-  const imported = status.versions.filter(version => !version.builtin && !version.megumin).length;
+  const imported = status.versions.filter(version => !version.builtin).length;
   const list = card('Versions', `Import a new version whenever your preset changes. Earlier versions stay here so you can switch back. ${fmt(imported)} of ${fmt(status.limit)} imported.`,
     `<ul class="dm-versions">${rows}</ul>`);
-  const how = card('How a version is read', 'Word for word, in the order Megumin Suite sends an engine. Your preset is the only writing style and reasoning: Radiance Within has no style, thinking or story-option pickers of its own.', `<ul class="dm-how">
-    <li><strong>p1 to p6</strong> go out in order right after the Main Prompt, then the <strong>writing style</strong>.</li>
-    <li><strong>CoT</strong> goes inside the <strong>think</strong> wrapper at <code>{Thinking}</code>, after Post-History Instructions, followed by Formatting Rules, Release Prose Rules, Final Checks and Player Agency.</li>
-    <li><strong>Dialogue Colors</strong> goes just before Formatting Rules, as in Megumin, and only while Dialogue Colors is switched on in Dialogue &amp; Sounds.</li>
-    <li>An engine that holds <code>[[aiprompt]]</code> (Megumin's V8 to V11) gets the writing style right there, and V9's word counts are Megumin's defaults.</li>
-    <li>SillyTavern macros such as <code>{{user}}</code> are filled in. Empty sections are left out.</li>
-    <li>While Radiance Within follows Megumin Suite, it also reads what your Megumin profile adds, and sends all of it while a Megumin Suite preset is selected: the engine (one of yours or one Megumin ships), the chain of thought you picked, the modules you switched on, the thinking switch and word limit, your pronouns, your language, the dialogue and narration ratio, direct language, the add-ons (Death, Combat, Organic NPCs &amp; Events and Dice, with fresh rolls for each request), the OOC and control switches of the older engines, your Megumin Dev Mode edits of these and of the language and pronoun lines, Enhanced Dialogue, V9's word counts, the Thinking Cap reminder, the built-in ban list and your Banned Phrases. Parts the engine leaves empty get Megumin's own built-in text, as in Megumin, and a V11 engine with no style picked uses Megumin's V11 Default. With the Gemini add-on on, its Gemini line is sent but not the rule that puts ^ before every word, since Radiance Within does not take those marks out of replies. Megumin's Immersive HTML and Onomatopoeia add-ons are not sent: Radiance Within has no HTML panels or animated sound words, its own Cinematic Sounds switch decides the sound rule (as Dialogue Colors decides the colour rule), and a reply whose story text carries HTML has its tracker updates ignored.</li>
-    <li>With a Megumin Suite preset (such as V11 Universal) selected in SillyTavern, the preset decides where each part goes and as which role; the order above is the Radiance frame's.</li>
-    <li>Megumin's own features, such as its notebook, memory, NPC bank, story settings and block rules, are left out: Radiance Within's own trackers and blocks take their place. Their tags are removed, as Megumin removes the ones it leaves empty.</li>
-    <li>The <strong>prefill</strong> is sent only when you switch on the Assistant Prefill card, as in Megumin.</li></ul>`);
-  return inUse + list + how;
+  return inUse + list;
 }
 
-// The whole request in send order, SillyTavern's own parts included, as Megumin's document view shows it.
+// The whole request in send order, SillyTavern's own parts included.
 function documentRows(version) {
   const sections = new Map(versionSections(version).map(section => [section.key, section]));
   const order = buildFramePreset().prompt_order[0].order;
@@ -245,38 +213,18 @@ function documentRows(version) {
       <button type="button" class="btn btn-sm btn-subtle" data-action="dev:toggle-section" data-key="${esc(key)}" aria-expanded="${open}">${icon(open ? 'chevron-up' : 'chevron-down')}${open ? 'Hide text' : 'Show text'}</button>${tags}${text}</li>`;
   }).join('');
 }
-function versionSelect(action, selected, label) {
-  return `<label class="dm-select"><span>${esc(label)}</span><span class="select-wrap"><select data-dev-select="${esc(action)}" aria-label="${esc(label)}">${status.versions.map(version =>
+function versionSelect(selected) {
+  return `<label class="dm-select"><span>Version</span><span class="select-wrap"><select data-dev-select="reader" aria-label="Version">${status.versions.map(version =>
     `<option value="${esc(version.id)}" ${version.id === selected ? 'selected' : ''}>${esc(version.label)}${version.active ? ' (in use)' : ''}</option>`).join('')}</select>${icon('down')}</span></label>`;
 }
-function renderReader() {
+function renderReader(state) {
   const version = versionsById.get(readerId);
   const summary = summaryOf(readerId);
-  const head = `<div class="dm-reader-head">${versionSelect('reader', readerId, 'Version')}<div class="dm-reader-tools">${btn(`${icon('plus')} Show all`, 'dev:expand-all')}${btn(`${icon('minus')} Hide all`, 'dev:collapse-all', '', 'btn btn-sm btn-subtle')}</div></div>`;
-  if (!version) return card('Reader', 'Every section in the Radiance frame\'s order.', head + `<div class="dm-loading" role="status">${icon('clock')}Loading the text…</div>`);
-  return card('Reader', `Every section of ${esc(summary?.label ?? 'this version')} in the Radiance frame's order, with the headings inside each one. With a Megumin Suite preset selected, the preset decides the order and roles. ${esc(sizeLine(summary))}.`,
+  const head = `<div class="dm-reader-head">${versionSelect(readerId)}<div class="dm-reader-tools">${btn(`${icon('plus')} Show all`, 'dev:expand-all')}${btn(`${icon('minus')} Hide all`, 'dev:collapse-all', '', 'btn btn-sm btn-subtle')}</div></div>`;
+  if (!version) return card('Reader', 'Every section, in the order it is sent.', head + `<div class="dm-loading" role="status">${icon('clock')}Loading the text…</div>`);
+  return card('Reader', `Every section of ${esc(summary?.label ?? 'this version')} with its headings, in the order ${esc(frameName)} sends it. ${state.host?.presetMode === 'megumin' ? 'Your own preset has its own order. ' : ''}${esc(sizeLine(summary))}.`,
     head + `<ol class="dev-document dm-document">${documentRows(version)}</ol>`);
 }
-function renderChanges() {
-  const head = `<div class="dm-reader-head">${versionSelect('from', compare.from, 'From')}<span class="dm-arrow" aria-hidden="true">→</span>${versionSelect('to', compare.to, 'To')}</div>`;
-  const from = versionsById.get(compare.from), to = versionsById.get(compare.to);
-  if (!from || !to) return card('What changed', 'Section by section, line by line.', head + `<div class="dm-loading" role="status">${icon('clock')}Loading the text…</div>`);
-  if (compare.from === compare.to) return card('What changed', 'Section by section, line by line.', head + `<p class="dm-same">Choose two different versions to compare.</p>`);
-  const rows = compareVersions(from, to);
-  const changed = rows.filter(row => row.state !== 'same');
-  const total = changed.length ? `${fmt(changed.length)} of ${fmt(rows.length)} sections differ · ${fmt(rows.reduce((s, r) => s + r.added, 0))} lines added · ${fmt(rows.reduce((s, r) => s + r.removed, 0))} lines removed` : 'The two versions send exactly the same text.';
-  const tone = { same: ['Same', 'neutral'], changed: ['Changed', 'amber'], added: ['Added', 'success'], removed: ['Removed', 'accent'] };
-  const list = rows.map(row => {
-    const open = changeOpen.has(row.key) && row.state !== 'same';
-    const delta = row.state === 'same' ? `${fmt(row.afterChars)} characters` : `<span class="dm-plus">+${fmt(row.added)}</span> <span class="dm-minus">−${fmt(row.removed)}</span> lines · ${fmt(row.beforeChars)} → ${fmt(row.afterChars)} characters`;
-    const toggle = row.state === 'same' ? '' : btn(`${icon(open ? 'chevron-up' : 'chevron-down')}${open ? 'Hide lines' : 'Show lines'}`, 'dev:toggle-change', `data-key="${esc(row.key)}" aria-expanded="${open}"`, 'btn btn-sm btn-subtle');
-    const hunks = open ? `<div class="dm-diff">${row.hunks.slice(0, 60).map(hunk => `<div class="dm-hunk">${hunk.map(op =>
-      `<span class="dm-op dm-op-${op.type === '+' ? 'add' : op.type === '-' ? 'del' : 'ctx'}"><span class="dm-ln">${op.type === '+' ? '' : op.a}</span><span class="dm-ln">${op.type === '-' ? '' : op.b}</span><span class="dm-sign">${op.type === '=' ? ' ' : op.type === '-' ? '−' : '+'}</span><span class="dm-code">${esc(op.text) || ' '}</span></span>`).join('')}</div>`).join('')}${row.hunks.length > 60 ? `<p class="dm-same">${fmt(row.hunks.length - 60)} more changed places not shown.</p>` : ''}</div>` : '';
-    return `<li class="dm-change ${row.state}"><div class="dm-change-row"><strong>${esc(row.label)}</strong>${badge(...tone[row.state])}<span class="dm-size">${delta}</span>${toggle}</div>${hunks}</li>`;
-  }).join('');
-  return card('What changed', esc(total), head + `<ul class="dm-changes">${list}</ul>`);
-}
-
 // ---- Import ----
 function readFile(accept, limit) {
   return new Promise((resolve, reject) => {
@@ -300,7 +248,8 @@ async function checkDraft(api) {
   draft.diff = null;
   if (draft.result?.ok && draft.result.version) {
     const active = await getVersion(api, status.activeId);
-    if (active) draft.diff = compareVersions(active, draft.result.version).filter(row => row.state !== 'same');
+    // Which sections differ from the version in use.
+    if (active) { const now = versionSections(active); draft.diff = versionSections(draft.result.version).filter((section, index) => lf(section.text) !== lf(now[index].text)); }
   }
 }
 function openImport(api) {
@@ -311,11 +260,11 @@ function openImport(api) {
   const sections = result?.ok ? `<table class="diff-table dm-summary"><thead><tr><th scope="col">Section</th><th scope="col">Size</th></tr></thead><tbody>${versionSections(result.version).filter(s => s.text.trim()).map(s =>
     `<tr><th scope="row">${esc(s.label)}</th><td>${fmt([...s.text].length)} characters</td></tr>`).join('')}</tbody></table>` : '';
   const diff = result?.ok && draft.diff ? `<p class="dm-diffline">${draft.diff.length ? `Compared with the version in use, ${fmt(draft.diff.length)} section${draft.diff.length === 1 ? '' : 's'} differ: ${esc(draft.diff.map(row => row.label).join(', '))}.` : 'This text is identical to the version in use.'}</p>` : '';
-  const body = `<p>Choose the engine you exported from Megumin's Dev Mode, and the writing style that goes with it. Nothing changes until you add the version.</p>
-    ${pick('dev:pick-engine', 'Engine (.json)', draft?.engineFile, 'Required. A Megumin engine export with p1 to p6, CoT and the rest.')}
+  const body = `<p>Choose an engine file and the writing style that goes with it. Nothing changes until you add the version.</p>
+    ${pick('dev:pick-engine', 'Engine (.json)', draft?.engineFile, 'Required. An exported engine with its parts p1 to p6.')}
     ${pick('dev:pick-style', 'Writing style (.txt)', draft?.styleFile, keepStyle ? 'Optional. Without one, the writing style of the version in use is kept.' : '')}
     ${draft?.styleText != null ? `<div class="dm-pick-extra">${btn('Keep the current writing style instead', 'dev:clear-style', '', 'btn btn-sm btn-subtle')}</div>` : ''}
-    <label class="field"><span class="field-label">Name</span><input name="dmLabel" maxlength="${LIMITS.label}" value="${esc(draft?.label ?? '')}" placeholder="For example, Radiance Within V 3.2.2"></label>
+    <label class="field"><span class="field-label">Name</span><input name="dmLabel" maxlength="${LIMITS.label}" value="${esc(draft?.label ?? '')}" placeholder="For example, My preset 2"></label>
     ${result ? `<div class="dm-check-results" role="status">${list(result.errors, 'error', 'close')}${list(result.warnings, 'warn', 'info')}${list(result.notes, 'note', 'check')}${diff}${sections}</div>` : ''}`;
   const ready = Boolean(result?.ok);
   api.modal({ title: 'Import a version', size: 'wide', body,
@@ -365,16 +314,8 @@ export async function handleDevAction(name, el, api) {
       view = el.dataset.view;
       api.render();
       if (view === 'reader') { await getVersion(api, readerId); api.render(); }
-      if (view === 'changes') { await Promise.all([getVersion(api, compare.from), getVersion(api, compare.to)]); api.render(); }
     } else if (action === 'read') {
       await openRead(api, id || status.activeId);
-    } else if (action === 'compare') {
-      compare = { from: status.activeId, to: id };
-      changeOpen = new Set();
-      view = 'changes';
-      api.render();
-      await Promise.all([getVersion(api, compare.from), getVersion(api, compare.to)]);
-      api.render();
     } else if (action === 'toggle-section') {
       const key = el.dataset.key;
       if (!SLOTS.some(slot => slot.key === key)) return true;
@@ -389,15 +330,6 @@ export async function handleDevAction(name, el, api) {
       jump = { key, line };
       api.render();
       scrollToJump();
-    } else if (action === 'toggle-change') {
-      const key = el.dataset.key;
-      changeOpen.has(key) ? changeOpen.delete(key) : changeOpen.add(key);
-      api.render();
-    } else if (action === 'follow') {
-      const on = el?.dataset?.on === '1';
-      if (!(await dev.setFollow?.(on))) throw new Error('The setting could not be saved.');
-      await refresh(api);
-      api.toast(on ? 'Radiance Within follows Megumin Suite’s engine again. The next story request gets it.' : 'Radiance Within no longer follows Megumin Suite. The next story request gets the version in use here.');
     } else if (action === 'use') {
       if (!(await dev.setActive(id))) throw new Error('That version is no longer available.');
       await refresh(api);
@@ -405,8 +337,7 @@ export async function handleDevAction(name, el, api) {
     } else if (action === 'export') {
       const files = await dev.exportFiles(id);
       if (!files) throw new Error('That version is no longer available.');
-      const own = summaryOf(id)?.builtin ? '' : ' Megumin’s own switches, such as modules, Dice, content rules and repetition rules, are not part of these files.';
-      api.modal({ title: 'Export a version', body: `<p>Save the engine as a Megumin engine export, and the writing style as text. Both can be imported again here or in Megumin.${files.styleInside ? ' This engine carries its writing style inside its own text, so there is no separate style file.' : ''}${own}</p>
+      api.modal({ title: 'Export a version', body: `<p>Save the engine and the writing style as two files. Both can be imported here again.</p>
         <div class="button-row">${btn(`${icon('download')} Engine (.json)`, 'dev:export-engine', `data-id="${esc(id)}"`, 'btn')}${btn(`${icon('download')} Writing style (.txt)`, 'dev:export-style', `data-id="${esc(id)}" ${files.styleText ? '' : 'disabled'}`, 'btn')}</div>`,
         footer: '<button class="btn btn-primary" data-action="close-modal">Done</button>' });
     } else if (action === 'export-engine' || action === 'export-style') {
@@ -495,14 +426,11 @@ export async function handleDevAction(name, el, api) {
 
 export async function handleDevChange(event, api) {
   const el = event.target;
-  const which = el?.dataset?.devSelect;
-  if (!which || !summaryOf(el.value)) return false;
-  if (which === 'reader') { readerId = el.value; expanded = new Set(); }
-  else if (which === 'from') { compare.from = el.value; changeOpen = new Set(); }
-  else if (which === 'to') { compare.to = el.value; changeOpen = new Set(); }
-  else return false;
+  if (el?.dataset?.devSelect !== 'reader' || !summaryOf(el.value)) return false;
+  readerId = el.value;
+  expanded = new Set();
   api.render();
-  await Promise.all([getVersion(api, readerId), getVersion(api, compare.from), getVersion(api, compare.to)]);
+  await getVersion(api, readerId);
   api.render();
   return true;
 }
@@ -510,4 +438,4 @@ export async function handleDevChange(event, api) {
 // The version in use, once Dev mode has loaded (for the Preset page).
 export function activeVersionSummary() { return activeSummary(); }
 // The versions bundled with the extension, for the choice on the Preset page.
-export function builtinSummaries() { return (status?.versions ?? []).filter(version => version.builtin && !version.megumin); }
+export function builtinSummaries() { return (status?.versions ?? []).filter(version => version.builtin); }

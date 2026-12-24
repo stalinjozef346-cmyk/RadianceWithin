@@ -64,7 +64,7 @@ test('Unknown native anatomy stays unassessed across normalization, rendering an
   assert.deepEqual(getBodyRecords({ nativeMode: true, values: { 'bodyState.trackers': [], 'bodyState.trackersSet': true } }, 'trackers'), []);
   assert.deepEqual(getBodyRecords(state, 'armor'), []);
   const page = renderBodyState(state);
-  assert.match(page, /bs-overall-status[^>]*>[^]*?Unassessed<\/span>/);
+  assert.match(page, /bs-overall-status[^>]*>Not assessed yet<\/span>/);
   assert.doesNotMatch(page, /All (?:areas|parts) healthy|Load a sample|data-action="body:scenario"|Sample body state|bs-sample-tag/);
   assert.match(page, /Left arm[^<]*Unassessed/);
   const before = structuredClone(state);
@@ -73,7 +73,7 @@ test('Unknown native anatomy stays unassessed across normalization, rendering an
   state.values['bodyState.regions'] = [{ id: 'head', severity: 'healthy' }];
   assert.match(renderBodyHUD(state), /Partly assessed/);
   state.values['bodyState.regions'][0].severity = 'critical';
-  assert.match(renderBodyHUD(state), /1 area affected/);
+  assert.match(renderBodyHUD(state), /1 part hurt/);
   state.values['bodyState.enabled'] = false;
   assert.equal(renderBodyHUD(state), '');
   assert.equal(state.values['bodyState.regions'][0].severity, 'critical');

@@ -211,10 +211,13 @@ export function bodyHistory(replies, { limit = BODY_HISTORY_MAX, stored = null, 
       parts.set(key, op);
     }
     for (const [key, op] of parts) {
-      const before = last.get(key) ?? (skip.has(reply.key) ? undefined : record(op.kind, op.id));
+      // Your own record holds what the replies taken into it said and what you changed since, so the
+      // first newer report on a part is compared with that.
+      const said = last.get(key), old = skip.has(reply.key);
+      const before = said && (old || !said.old) ? said : old ? undefined : record(op.kind, op.id) ?? said;
       const conditions = (Array.isArray(op.conditions) ? op.conditions : []).filter(id => Object.hasOwn(CONDITION, id));
       const note = squash(op.note).slice(0, LIMITS.note);
-      last.set(key, { severity: op.severity, conditions, note });
+      last.set(key, { severity: op.severity, conditions, note, old });
       const unchanged = before ? before.severity === op.severity && before.conditions.join() === conditions.join() && before.note === note
         : op.severity === 'healthy' && !conditions.length;
       if (unchanged) continue;

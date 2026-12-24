@@ -1,4 +1,4 @@
-import { card, esc, field, get, icon, toggle } from './ui.js';
+import { card, esc, field, icon } from './ui.js';
 import { alreadySo,
   RELATIONSHIP_BONDS, RELATIONSHIP_TONES, RELATIONSHIP_EVENT_KINDS, RELATIONSHIP_KNOWLEDGE, RELATIONSHIP_LIMITS,
   relationshipView, relationshipLabel, getRelationshipData, upsertRelationshipActor, changeKind, changeTitle,
@@ -32,7 +32,7 @@ const initials = name => name.trim().split(/\s+/).slice(0, 2).map(part => Array.
 const uid = prefix => `${prefix}_${Date.now().toString(36)}_${(++serial).toString(36)}`;
 // The people the player's character has met, read once for everything drawn in one go.
 let met = null;
-function peopleMet(state) {
+export function peopleMet(state) {
   if (met?.state !== state) { met = { state, names: storyPeople(state, relationsHost(state).user) }; queueMicrotask(() => { met = null; }); }
   return met.names;
 }
@@ -376,23 +376,20 @@ const status = text => `<p class="nr-status">${icon('info')}<span>${text}</span>
 const SKIPPED = { unclear: name => `it was not clear who ${name} is`, full: name => `there is no room left for ${name}`, journal: name => `the journal of ${name} is full`, young: name => `love between ${name} is not kept, because one of them is described as a child`, partner: name => `love between ${name} is not kept, because one of them is your character’s partner` };
 function storyStatus(state, story) {
   if (!state.host) return status('In a chat, each story reply receives these love lives. This page is a local preview.');
-  if (state.host.releaseStatus?.state === 'not-selected') return status('NPC Relationships are on, but Radiance Within does not run with the preset selected in SillyTavern, so story replies do not receive them yet.');
+  if (state.host.releaseStatus?.state === 'not-selected') return status('NPC Relationships is on, but Radiance Within does not run with the preset selected in SillyTavern, so story replies do not receive them yet.');
   const lines = [relationsTracking(state.values) ? `Story replies receive these love lives and move them on${story.lastUpdate != null ? `: the last change was in reply ${story.lastUpdate}` : ''}.` : 'Story replies receive these love lives, and only you change them.'];
   const last = story.skipped.at(-1);
   // Said while it is news: not once a later reply changed something else.
   if (last && SKIPPED[last.what] && last.at > (story.lastUpdate ?? 0)) lines.push(`One line of reply ${last.at} was left out: ${SKIPPED[last.what](last.name)}.`);
   return status(esc(lines.join(' ')));
 }
-function chatCard(state, story, enabled) {
+function chatCard(state, story) {
   const told = state.values['npcRelations.tracking'] !== false;
   const tracked = `<div class="setting-row"><div class="setting-copy"><span class="setting-label">Let the story keep them</span><p>In the background, people who keep coming back meet someone, fall in love, date, marry, quarrel and break up, step by step as story time passes. You see every change here.</p></div><button type="button" class="switch ${told ? 'on' : ''}" role="switch" aria-checked="${told}" aria-label="Let the story keep them" data-action="relationship:tracking"><span></span></button></div>`;
-  return card('NPC Relationships in this chat', 'Switch them off to stop sending them to the AI. They are kept.',
-    toggle('npcRelations.enabled', 'Use NPC Relationships', 'Each story reply receives the love lives of the people around you, and what your character does not know of them.', state, true)
-    + (enabled ? `${tracked}${storyStatus(state, story)}<div class="s-card-actions">${button(icon('eye') + ' See what the AI receives', 'prompt', focusKey('prompt'), 'btn secondary')}</div>` : status('NPC Relationships are off for this chat. Story replies receive nothing about them, and the story cannot change them.')), 'nr-story-card');
+  return card('Story tracking', '', `${tracked}${storyStatus(state, story)}<div class="s-card-actions">${button(icon('eye') + ' See what the AI receives', 'prompt', focusKey('prompt'), 'btn secondary')}</div>`, 'nr-story-card');
 }
 export function renderNPCRelationships(state) {
-  const story = storyOn(state), enabled = get(state, 'npcRelations.enabled', true) !== false;
-  if (!enabled) return `<section class="nr-workspace" aria-label="NPC Relationships"><section class="nr-empty is-off"><span class="nr-empty-icon">${icon('users')}</span><h3>NPC Relationships are turned off</h3><p>Everything written down so far is kept here, ready whenever you want to return.</p></section>${chatCard(state, story, false)}</section>`;
+  const story = storyOn(state);
   const full = viewOf(state);
   if (mapPerson && !full.actors.some(actor => actor.id === mapPerson)) mapPerson = '';
   // "Show" narrows the map and the list to one person's ties.

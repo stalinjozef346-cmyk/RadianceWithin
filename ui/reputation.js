@@ -1,4 +1,5 @@
-import { badge, card, esc, field, get, icon, toggle } from './ui.js';
+import { badge, card, esc, field, get, icon } from './ui.js';
+import { systemOn } from './systems.js';
 import { currencyHint, currencyList, getCurrencies } from './world-currency.js';
 import { REPUTATION_LIMITS, RECORD_KINDS, SOURCE_KINDS, CHANNELS, normalizeReputationAudiences, normalizeReputationRecords, getReputationAudiences, getReputationRecords, getActiveReputationAudience, reputationView } from './reputation-model.js';
 import { FAME_ABSORBED_MAX, famePrompt, fameValues, projectFame } from './reputation-tracking.js';
@@ -54,7 +55,7 @@ const certaintyLabel = record => record.certainty === 'confirmed' && record.kind
 const certaintyBadge = record => `<span class="rp-certainty is-${esc(record.certainty)}">${icon(record.certainty === 'confirmed' ? 'check' : record.certainty === 'debunked' ? 'close' : 'help')}${esc(certaintyLabel(record))}</span>`;
 
 // ------------------------------------------------------- the story's part --
-const enabled = state => get(state, 'reputation.enabled', true) !== false;
+const enabled = state => systemOn(state.values, 'reputation');
 const tracking = state => get(state, 'reputation.tracking', true) !== false;
 const list = value => Array.isArray(value) ? value : [];
 const userName = state => { const name = state.host?.reputation?.user; return typeof name === 'string' ? name.trim() : ''; };
@@ -75,7 +76,7 @@ function withStory(state, view = fameView(state)) {
 }
 // What an own edit starts from: everything the story reported so far is taken
 // into the stored records. Those replies then count once, even after a swipe.
-function takenIn(state) {
+export function takenIn(state) {
   const replies = fameReplies(state), patch = fameValues(fameView(state, replies));
   if (!replies.length) return patch;
   const last = Math.max(...replies.map(reply => reply.index));
@@ -105,12 +106,9 @@ function storyStatus(state, view) {
   return note(esc(lines.join(' ')));
 }
 function storyCard(state, view) {
-  const on = enabled(state), told = tracking(state);
+  const told = tracking(state);
   const trackingRow = `<div class="setting-row"><div class="setting-copy"><span class="setting-label">Let the story spread word of you</span><p>Deeds that get around, rumors, news, bounties and public roles are added here, with who told it and who heard it. Word reaches another group only when someone in the story carries it there. How one person feels about you stays in Bonds.</p></div><button type="button" class="switch ${told ? 'on' : ''}" role="switch" aria-checked="${told}" aria-label="Let the story spread word of you" data-action="reputation:tracking"><span></span></button></div>`;
-  return card('Fame & Infamy in this chat', 'Switch it off to stop sending your reputation to the AI. Your records are kept.',
-    toggle('reputation.enabled', 'Use Fame & Infamy', 'Each story reply receives what groups of people have heard about you, so strangers treat you by what reached them.', state, true) +
-    (on ? trackingRow + storyStatus(state, view) + `<div class="s-card-actions">${button(`${icon('eye')} See what the AI receives`, 'prompt', '', 'btn secondary')}${told && view.started !== false ? button(`${icon('refresh')} Let the story fill in what is missing`, 'refill', '', 'btn') : ''}</div>`
-      : note('Fame & Infamy is off for this chat. Story replies receive nothing about your reputation, and the story cannot change it.')), 'rp-story-card');
+  return card('Story tracking', '', trackingRow + storyStatus(state, view) + `<div class="s-card-actions">${button(`${icon('eye')} See what the AI receives`, 'prompt', '', 'btn secondary')}${told && view.started !== false ? button(`${icon('refresh')} Let the story fill in what is missing`, 'refill', '', 'btn') : ''}</div>`, 'rp-story-card');
 }
 // Who wrote a record down, and everything that changed since, newest first.
 const origin = record => record.by === 'story' ? `From the story${Number.isSafeInteger(record.at) ? `, reply ${record.at}` : ''}` : 'Added by you';
@@ -232,7 +230,6 @@ export function renderReputation(stored) {
   const actions = `<div class="rp-toolbar-actions">${button(icon('help'), 'knowledge', 'aria-label="How reputation knowledge works" title="Knowledge rules"', 'rp-square-button')}${button(icon('plus') + ' <span>Record <span class="rp-wide-only">public </span>update</span>', 'add-menu', `${attrs(audience)} ${audience ? '' : 'disabled'}`, 'btn btn-sm btn-primary')}</div>`;
   const recognition = audience ? `<div class="rp-recognition"><span>Recognition here</span><strong>${esc(view.recognitionLabel)}</strong><small>${esc(recognitionBasis(view))}</small></div>` : '';
   const header = `<div class="rp-toolbar rp-header"><div class="rp-audience-heading"><span class="rp-person-symbol">${icon('user')}</span><div><div class="rp-header-name-row"><h2 class="rp-header-name">${esc(displayName(state))}</h2>${button(icon('pen'), 'subject-edit', 'aria-label="Edit your public name" title="Edit public name"', 'rp-identity-edit')}${badge(state.nativeMode ? 'Active chat' : 'Local preview')}</div><div class="rp-seen-by"><span>as seen by</span>${audience ? audienceMenu(state, audiences, audience) : `<span class="rp-no-audience-label">no audience yet</span>`}</div></div></div>${recognition}${actions}</div>${audience?.description ? `<p class="rp-audience-desc">${icon('info')}<span>${esc(audience.description)}</span></p>` : ''}`;
-  if (!enabled(stored)) return `<div class="rp-workspace">${settings}</div>`;
   const waiting = !!stored.host && tracking(stored) && told.started === false;
   if (!audience) return `<div class="rp-workspace">${settings}${header}<section class="reputation-panel rp-no-audience">${emptyState('users', 'Who knows your story?', waiting ? 'The next story reply writes down what people already know about you. You can also add a community, faction or social circle yourself.' : tracking(stored) && stored.host ? 'No group has heard of you yet. The story adds one when word of you gets around, or you can add a community, faction or social circle yourself.' : 'Add a community, faction or social circle to begin. Reputation stays with the audiences that actually receive it.', button(icon('plus') + ' Add audience', 'audience-new', '', 'btn btn-primary'))}</section></div>`;
   const active = tabFor(audience), prefix = `reputation-${audience.id}`;
@@ -314,7 +311,6 @@ function openRemoval(api, type, target, title, body, buttonText) {
 export async function handleReputationAction(name, el, host) {
   if (!name.startsWith('reputation:')) return false;
   const action = name.slice(11);
-  if (!enabled(host.state) && action !== 'prompt') { host.toast('Fame & Infamy is off for this chat. Switch it on first.'); return true; }
   // Everything below reads what the page shows; only `keep` and `host` write.
   const api = { ...host, state: withStory(host.state) };
   try {
@@ -334,8 +330,8 @@ export async function handleReputationAction(name, el, host) {
       finish(host, 'The next story reply adds what people already know about you and is missing here. Nothing is removed.', false); return true;
     }
     if (action === 'prompt') {
-      const v = host.state.values, text = famePrompt(fameView(host.state), { user: userName(host.state), tracking: tracking(host.state), bonds: bondsTracked(v), quests: questsTracked(v), abilities: v['abilities.enabled'] !== false && v['abilities.tracking'] !== false, alias: alias(host.state), currencies: getCurrencies(host.state) });
-      host.modal({ title: 'What the AI receives', size: 'wide', body: `${host.state.host ? '' : note('In a chat, each story reply receives this text. {{user}} becomes your persona’s name.')}${enabled(host.state) ? '' : note('Fame & Infamy is off, so replies receive nothing now. This is what they would receive.')}${text ? `<pre class="s-notebook-prompt">${esc(text)}</pre>` : note('No group has heard of you yet, and the story may not add any, so replies receive nothing.')}`, footer: '<button class="btn btn-primary" data-action="close-modal">Close</button>' });
+      const v = host.state.values, text = famePrompt(fameView(host.state), { user: userName(host.state), tracking: tracking(host.state), bonds: bondsTracked(v), quests: questsTracked(v), abilities: systemOn(v, 'abilities') && v['abilities.tracking'] !== false, alias: alias(host.state), currencies: getCurrencies(host.state) });
+      host.modal({ title: 'What the AI receives', size: 'wide', body: `${host.state.host ? '' : note('In a chat, each story reply receives this text. {{user}} becomes your persona’s name.')}${text ? `<pre class="s-notebook-prompt">${esc(text)}</pre>` : note('No group has heard of you yet, and the story may not add any, so replies receive nothing.')}`, footer: '<button class="btn btn-primary" data-action="close-modal">Close</button>' });
       return true;
     }
     if (action === 'knowledge') { openKnowledge(api); return true; }

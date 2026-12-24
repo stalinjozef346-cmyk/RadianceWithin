@@ -17,7 +17,7 @@ Two versions of the preset come with the extension. Choose one on the workspace'
 - **Radiance Within Holo Alpha 1**: the default, with the full writing style.
 - **Radiance Within Holo Alpha 1 Experimental**: the same engine and reasoning with a shorter writing style.
 
-The version you choose reaches the story through a Megumin Suite Chat Completion preset (such as V11 Universal) or through Radiance Within Live, which you can install from Dev mode. Other versions can be imported in Dev mode.
+The version you choose reaches the story through a Chat Completion preset of your own made of [[tags]] (such as Megumin Suite's V11 Universal) or through Radiance Within Live, which you can install from Dev mode. Other versions can be imported in Dev mode.
 
 ## Update
 

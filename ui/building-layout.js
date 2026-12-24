@@ -4,6 +4,7 @@ import { renderBuildingDiagram, markerLabels, markerInk, zoomLimit, ZOOM_OUT_FLO
 import { trackPlaces, savedFor, savedRoomFor, sketchBuilding, sketchRoomId, addRoomTo, redrawBuilding, furnishEmptyRooms, placePeople, placeKey } from './building-track.js';
 import { roomType } from './building-furnish.js';
 import { worldPlaces } from './world-panels.js';
+import { systemOn } from './systems.js';
 
 // Local layout editing and scene previews; story interpretation belongs to the host adapter.
 const selectedRooms = new Map(), zooms = new Map(), floors = new Map(), editing = new Set();
@@ -189,6 +190,7 @@ function renderManualBuildingLayout(state) {
 // It draws a saved floor plan when you have one for that building, and
 // otherwise a sketch of the rooms visited. Nothing is written until you act.
 function colorLookup(state) {
+  if (!systemOn(state.values, 'colors')) return () => '';
   const colors = new Map();
   let story = [];
   try { story = state.host?.colors?.story ?? []; } catch { story = []; }
@@ -202,6 +204,8 @@ const idFor = key => 'sketch_' + [...key].reduce((hash, char) => (Math.imul(hash
 function trackStory(state) {
   let world;
   try { world = worldPlaces(state); } catch { world = { tracking: false, requested: false, locationOff: false, location: '', latest: null, history: [], cast: [], user: '' }; }
+  // While the World State is off it says nothing about where the story is.
+  if (!world.tracking) world = { ...world, location: '', latest: null, history: [], cast: [] };
   const saved = normalizeBuildingLocations(state.values?.['buildingLayout.locations'] ?? []);
   const { place, buildings } = trackPlaces(world, saved);
   const plan = building => {
@@ -294,10 +298,9 @@ function trackedBuildingView(state) {
     body = planPanel(view, browsed, null, { here: false });
   } else if (!world.tracking || !world.requested || world.locationOff) {
     heading = `<span class="bl-eyebrow">Where the story is now</span><strong>Not followed</strong>`;
-    const why = !world.tracking ? 'World State tracking is off for this chat, so the Building Layout can’t see where the story is. Turn it on in World State.'
-      : world.locationOff ? 'World State’s Location is switched off, so replies don’t report where the story is. Switch it on in World State.'
-      : 'The World State block isn’t in your block stack, so replies don’t report where the story is. Add it on the Blocks page.';
-    body = storyMessage('compass', 'Building Layout', 'The story’s location isn’t tracked', esc(why));
+    const why = world.tracking && world.requested ? 'World State’s Location is switched off, so replies don’t report where the story is. Switch it on in World State.'
+      : 'World State is off, so the Building Layout can’t see where the story is. Switch World State on to see the floor plan. Your saved layouts can still be edited.';
+    body = storyMessage('compass', 'Building Layout', 'The story’s location isn’t tracked', esc(why), `<button type="button" class="btn" data-nav="world">${icon('globe')}Open World State</button>`);
   } else if (place.status === 'inside') {
     heading = `<span class="bl-eyebrow">Where the story is now</span><strong>${place.room ? `${esc(place.room.name)} · ` : ''}${esc(place.building.name)}</strong>${source}`;
     actions = saveOrEdit(place.building);

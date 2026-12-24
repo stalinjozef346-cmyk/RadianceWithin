@@ -1,12 +1,12 @@
-import { icon as sharedIcon, esc, card, field, select, input, toggle, subnav, badge, get } from './ui.js';
+import { icon as sharedIcon, esc, card, field, select, input, subnav, badge, get } from './ui.js';
+import { systemOn, systemRow } from './systems.js';
 import { dialogueColorDefaults, renderDialogueColors } from './dialogue-colors.js';
 import { approvedFor,approveReport,foldQuestApprovals,reportCandidate,withdrawReport,withdrawTrackerReports } from '../story-runtime-approvals.js';
 import { shareableWorld } from '../story-runtime-context.js';
 import { activeVersionSummary, builtinSummaries } from './dev-mode.js';
 import { RELEASES, releaseName } from '../release/contract.js';
-import { renderWorldPanels, worldParts } from './world-panels.js';
+import { renderWorldPanels } from './world-panels.js';
 import { renderBondsPanels } from './bonds-panels.js';
-import { questsTracked } from './quest-tracking.js';
 import { PACES, paceOf } from './bonds-model.js';
 import { handleBlockAction, renderBlocks } from './blocks.js';
 import { NOTEBOOK_ABSORBED_MAX, NOTEBOOK_LIMITS, nextTruthId, notebookCap, notebookOf, notebookPrompt, resolutionLabel, truthMark, truthNumber } from './notebook-model.js';
@@ -51,7 +51,7 @@ export const storyDefaults = {
  'bonds.tracking':true,'bonds.people':sampleBonds,'bonds.absorbed':[],'bonds.tailIndex':-1,'bonds.tailKeys':[],
  'blockFields.sheet':[{label:'HP',type:'meter',max:100,start:100},{label:'Stamina',type:'meter',max:100,start:100},{label:'Mana',type:'meter',max:100,start:100}],
  'demo.world.location':'The Lantern Archive, old town','demo.world.date':'Day 3','demo.world.season':'Late autumn','demo.world.clock':'18:10','demo.world.pace':'Building','demo.world.arc':'Setup','demo.world.weather':'Rain against the windows','demo.world.mood':'Quiet anticipation','demo.world.threads':'Find the missing atlas.\nLearn why the eastern gate is closed.',
- 'world.tracking':true,'world.absorbed':[],'world.tailIndex':-1,'world.tailKeys':[],
+ 'world.tracking':true,'world.absorbed':[],'world.tailIndex':-1,'world.tailKeys':[],'world.before':null,
  'world.off':[],'world.card':[],'world.cardTitle':'','world.clockRuns':true,'world.savedAt':-1,'world.savedStamp':0,'world.savedCard':null,
  'world.player':{outfit:'Travel cloak over a grey tunic',position:'At the reading table, standing',condition:'Tired but unhurt',hands:'The folded note'},
  'world.cast':sampleCast,'inventory.items':sampleItems,'inventory.wealth':[{currency:'silver',amount:14},{currency:'gold',amount:2}],'inventory.log':[],'inventory.tracking':true,
@@ -78,7 +78,7 @@ function renderPreset(state) {
  const selection = typeof name === 'string' && name.trim()
    ? esc(name.trim()) : 'Selection unavailable';
  const delivery = {
-   'not-selected':'Radiance Within does not run with this preset. Select your Megumin Suite preset, Radiance Within Live or a fixed Radiance Within preset.',
+   'not-selected':'Radiance Within does not run with this preset. Select Radiance Within Live, a fixed Radiance Within preset or your own preset made of [[tags]].',
    'selected-awaiting-request':'Nothing checked yet. The next story reply is checked here.',
    complete:'It carried every part of the preset, once each.',
    incomplete:'Some parts of the preset were missing, repeated or out of order.',
@@ -91,11 +91,11 @@ function renderPreset(state) {
  const engine = version?.label ?? shipped?.name ?? (fixed ? state.host?.presetName : releaseName);
  const style = version ? (version.styleFile || 'None') : shipped?.styleName ?? 'Its own';
  const choices = fixed ? [] : builtinSummaries();
- const choice = choices.length < 2 ? '' : card('Preset version', 'Both come with the extension. The next story request gets the one you pick.', `<ul class="dm-versions">${choices.map(item => `<li class="dm-version ${item.active ? 'active' : ''}" ${item.active ? 'aria-current="true"' : ''}><div class="dm-version-copy"><span class="dm-version-name">${esc(item.label)}${item.active ? badge('In use', 'success') : ''}</span><span class="dm-version-meta">${esc([item.note, item.stats ? `about ${Number(item.stats.tokens).toLocaleString('en-US')} tokens` : ''].filter(Boolean).join(' · '))}</span></div><div class="dm-version-actions">${item.active ? '' : `<button type="button" class="btn btn-sm btn-primary" data-action="dev:use" data-id="${esc(item.id)}">${icon('check')}Use this version</button>`}</div></li>`).join('')}</ul>`);
- return choice + card('Your preset', version?.megumin ? 'Picked by your Megumin Suite profile' : version && !version.builtin ? 'Imported version' : fixed ? 'A fixed preset' : 'Built-in version', `<dl class="s-host-preset">
+ const choice = choices.length < 2 ? '' : card('Writing styles', '', `<ul class="dm-versions">${choices.map(item => `<li class="dm-version ${item.active ? 'active' : ''}" ${item.active ? 'aria-current="true"' : ''}><div class="dm-version-copy"><span class="dm-version-name">${esc(item.label)}${item.active ? badge('In use', 'success') : ''}</span><span class="dm-version-meta">${esc([item.note, item.stats ? `about ${Number(item.stats.tokens).toLocaleString('en-US')} tokens` : ''].filter(Boolean).join(' · '))}</span></div><div class="dm-version-actions">${item.active ? '' : `<button type="button" class="btn btn-sm btn-primary" data-action="dev:use" data-id="${esc(item.id)}">${icon('check')}Use this style</button>`}</div></li>`).join('')}</ul>`);
+ return choice + card('Your preset', version && !version.builtin ? 'Imported version' : fixed ? 'A fixed preset' : 'Built-in version', `<dl class="s-host-preset">
    <div><dt>Core engine</dt><dd>${esc(engine)}</dd></div>
    <div><dt>Writing style</dt><dd>${esc(style)}</dd></div>
-   </dl><p>Your preset is the story’s only engine, writing style and reasoning. ${state.host?.presetMode === 'megumin' ? `SillyTavern is using your Megumin Suite preset <strong>${selection}</strong>. Radiance Within fills its [[tags]] from the version in use in every story request, the way Megumin Suite does, so keep Megumin Suite switched off.` : fixed ? `SillyTavern is using the fixed <strong>${selection}</strong> Chat Completion preset, which sends it word for word in every story request.` : 'Radiance Within sends it word for word through the <strong>Radiance Within Live</strong> Chat Completion preset, in every story request.'} Radiance Within adds only the trackers and add-ons you switch on. ${fixed ? 'Versions from Dev mode do not reach it: for those, select Radiance Within Live or your Megumin Suite preset.' : 'Import new versions, read their sections and switch between them in Dev mode; a new version reaches the story through Radiance Within Live or your Megumin Suite preset.'}</p>
+   </dl>
    <div class="s-card-actions"><a class="btn primary" href="#devmode" data-nav="devmode">${icon('code')}Open Dev mode</a></div>
    <p class="s-release-fallback">Prefer a fixed preset? Download one, then import and select it in SillyTavern’s Chat Completion preset menu. It always sends its own text; switch on its Dialogue Colors card in Prompt Manager if you want colored dialogue. ${RELEASES.map(item => `<a href="../release/${encodeURIComponent(item.name)}.json" download>${icon('download')}${esc(item.name)}</a>`).join(' ')}</p>`) +
    card('SillyTavern preset', '', `<dl class="s-host-preset"><div><dt>Selected in SillyTavern</dt><dd>${selection}</dd></div>${delivery?`<div><dt>Last story request</dt><dd>${delivery}</dd></div>`:''}</dl><p>Change it in SillyTavern’s own preset menu.</p>`);
@@ -103,12 +103,12 @@ function renderPreset(state) {
 
 function renderAddons(state) {
  return renderDialogueColors(state) +
-   card('Cinematic Sounds', '', toggle('onomatopoeia.enabled','Cinematic Sounds','Allow a relevant environmental sound in bold during normal roleplay with the Radiance Within preset. A quiet scene can stay quiet.',state,false))
+   card('Cinematic Sounds', '', systemRow(state,'sounds','Allow a relevant environmental sound in bold during normal roleplay with the Radiance Within preset. A quiet scene can stay quiet.'))
 }
 
 export function renderStoryReports(page,state) {
  const kind = {world:'world',quests:'quest',body:'body'}[page];
- if (!state.nativeMode || !kind || (kind === 'body' && !get(state,'bodyState.enabled',true))) return '';
+ if (!state.nativeMode || !kind || !systemOn(state.values,page)) return '';
  const journal = state.host?.storyUpdates;
  const rows = kind === 'world' ? journal?.world : journal?.reports?.filter(row => row.kind === kind);
  const display = Array.isArray(rows) && rows.length
@@ -123,15 +123,13 @@ export function renderStoryReports(page,state) {
      return `<div><dt>${esc(row.field)}</dt><dd>${esc(row.value)} <small>Message ${esc(row.index+1)} · swipe ${esc(row.swipe+1)}</small>${controls}</dd></div>`;
    }).join('')}</dl>`
    : '<p>No supported changes have been reported for this chat.</p>';
- // World State tracking already asks every reply for its own <World_Update>.
- const tracked = (kind === 'world' && worldParts(state).world) || (kind === 'body' && get(state,'bodyState.tracking',true) !== false) || (kind === 'quest' && questsTracked(state.values));
- // Body State and quest tracking report every change themselves; with nothing older to show, there is no card.
- if (kind !== 'world' && tracked && !(Array.isArray(rows) && rows.length) && !(state.values['storyReports.approvals']??[]).some(a=>a.kind===kind)) return '';
+ // Every reply already reports for these by itself. Only a Body State that you alone change can ask
+ // for one report; with nothing older to show, the others have no card.
+ const tracked = kind !== 'body' || get(state,'bodyState.tracking',true) !== false;
+ if (tracked && !(Array.isArray(rows) && rows.length) && !(state.values['storyReports.approvals']??[]).some(a=>a.kind===kind) && !(kind === 'world' && contextReceipt(state,'world'))) return '';
  const manage = (state.values['storyReports.approvals']??[]).some(a=>a.kind===kind)?btn('Manage approvals','story:manage-reports',`data-kind="${kind}"`,'btn secondary'):'';
  return card('Reported in replies','Records from requested updates in the active transcript.',display +
-   (tracked
-     ? `<p>${kind === 'body' ? 'Body State tracking already reports changes in every story reply' : kind === 'quest' ? 'Quest tracking already reports changes in every story reply' : 'World State tracking already reports scene changes in every story reply'}, so a one-turn update is not requested while it is on. Pause tracking to request one.</p>`
-     : '<p>With the Radiance Within preset selected, request an update before sending your next story message. The model may report an observable change. Your edits in the workspace stay separate.</p>') +
+   (tracked ? '' : '<p>With the Radiance Within preset selected, request an update before sending your next story message. The model may report an observable change. Your edits in the workspace stay separate.</p>') +
    (tracked ? (manage ? `<div class="s-card-actions">${manage}</div>` : '') : `<div class="s-card-actions">${btn('Request update on next reply','story:request-report',`data-kind="${kind}"`)}${manage}</div>`)+
    (kind==='world'?contextReceipt(state,'world'):''));
 }
@@ -149,10 +147,10 @@ function findReport(state,el) {
  return state.host?.storyUpdates?.reports?.find(row=>row.sourceId===el.dataset.source&&row.revision===el.dataset.revision&&row.field===el.dataset.field);
 }
 
-// The notebook as shown: the stored truths plus, while tracking is on, the
+// The notebook as shown: the stored truths plus, while the Notebook is on, the
 // story's changes in this chat's active replies. The preview has no replies.
 function notebookReplies(state){
- if(!state.nativeMode||get(state,'notebook.tracking',false)!==true)return [];
+ if(!state.nativeMode||!systemOn(state.values,'notebook'))return [];
  const replies=state.host?.notebook?.replies;
  return Array.isArray(replies)?replies:[];
 }
@@ -160,7 +158,7 @@ const notebookUser=state=>typeof state.host?.notebook?.user==='string'?state.hos
 function notebookView(state,replies=notebookReplies(state)){return notebookOf(state.values,replies,{user:notebookUser(state)});}
 // The author's own change takes everything the story has done so far into the
 // stored notebook. Those replies then count once, even after a swipe.
-function absorbNotebook(api){
+export function absorbNotebook(api){
  const replies=notebookReplies(api.state),view=notebookView(api.state,replies),v=values(api);
  if(!replies.length)return view;
  v['demo.notebook']=view.truths;v['notebook.nextId']=view.nextId;
@@ -198,7 +196,6 @@ const NOTEBOOK_EVENTS={
 };
 function notebookStatus(state,view,cap,live){
  if(!state.host)return note('In a chat, each story reply receives the live truths and reports clues, reveals and new truths. This page shows the sample notebook.');
- if(get(state,'notebook.tracking',false)!==true)return note('The Notebook is paused for this chat. The story does not receive these truths, and only you change them.');
  if(state.host.releaseStatus?.state==='not-selected')return note('The Notebook is on, but Radiance Within does not run with the preset selected in SillyTavern, so story replies do not receive it yet.');
  const lines=[live?`The story keeps ${live} of ${cap} live${view.lastUpdate!=null?`. The last change was in reply ${view.lastUpdate}`:''}.`:`No truth is live, so the next story reply is asked to write ${cap===1?'one':cap===2?'one or two':cap===3?'two or three':`two to ${cap}`}.`];
  const last=view.events.at(-1);
@@ -219,18 +216,17 @@ function truthCard(state,t){
 }
 function renderNotebook(state){
  const view=notebookView(state),entries=view.truths;
- const page=state.subtabs.notebook||'active',cap=notebookCap(get(state,'notebook.maxTruths',3)),tracking=get(state,'notebook.tracking',false)===true;
+ const page=state.subtabs.notebook||'active',cap=notebookCap(get(state,'notebook.maxTruths',3));
  const live=entries.filter(e=>!e.past).length,filed=entries.length-live;
  const at=t=>Number.isSafeInteger(t.resolved?.at)?t.resolved.at:Infinity;
  const list=page==='past'?entries.map((t,i)=>[t,i]).filter(([t])=>t.past).sort((a,b)=>at(b[0])-at(a[0])||b[1]-a[1]).map(([t])=>t):entries.filter(e=>!e.past);
- const trackingRow=`<div class="setting-row"><div class="setting-copy"><span class="setting-label">Let the story keep the notebook</span><p>The story writes its own hidden truths, plants clues for them and reports when somebody finds one out or it comes out. What came out is filed away, and a new truth may take its place.</p></div><button type="button" class="switch ${tracking?'on':''}" role="switch" aria-checked="${tracking}" aria-label="Let the story keep the notebook" data-action="story:notebook-tracking"><span></span></button></div>`;
  const capRow=field('Story secrets kept live',`<span class="select-wrap"><select name="notebookCap" data-notebook-cap aria-label="Story secrets kept live">${Array.from({length:10},(_,i)=>i+1).map(n=>`<option value="${n}" ${n===cap?'selected':''}>${n}</option>`).join('')}</select>${icon('chevron-down')}</span>`,'Default 3. Lowering it keeps existing truths; no new ones are added until fewer are live.');
  const covered=list.some(truthCovered);
  return `<div class="s-notebook-intro"><div class="s-notebook-mark">${icon('book')}</div><div><span class="eyebrow">THE THINGS A STORY KEEPS</span><h3>Every secret needs its moment.</h3><p>Keep hidden truths, follow their clues, and let revelations land when the story is ready.</p></div>${badge(state.host ? 'Chat notebook' : 'Sample notebook')}</div>`+
- card('The author’s notebook','What is true behind the scenes, and who does not know it yet.',trackingRow+capRow+notebookStatus(state,view,cap,live)+`<div class="s-card-actions">${btn(`${icon('eye')} See what the AI receives`,'story:notebook-prompt','','btn secondary')}</div>`)+
+ card('Story tracking','The story writes its own hidden truths, plants clues for them and reports when one comes out.',capRow+notebookStatus(state,view,cap,live)+`<div class="s-card-actions">${btn(`${icon('eye')} See what the AI receives`,'story:notebook-prompt','','btn secondary')}</div>`)+
  bar(subnav('notebook',[{id:'active',label:`Active · ${live}`},{id:'past',label:`Filed away · ${filed}`}],state,'active')+btn(`${icon('plus')} Add a truth`,'story:truth-new','','btn primary'))+
  (covered?note(page==='past'?'What was settled off screen has not been on the page yet. Choose “Show this truth” to read it anyway.':'Hidden truths contain story spoilers. Choose “Show this truth” when you want to inspect one.'):'')+
- `<div class="s-truths">${list.length?list.map(t=>truthCard(state,t)).join(''):`<div class="s-empty">${icon('book')}<h3>${page==='past'?'Nothing filed away yet':'A blank page'}</h3><p>${page==='past'?'Truths that came out are filed here, with how they were resolved.':tracking&&state.host?filed?'Every truth has come out. The story may write a new one with one of the next replies, and you can add your own.':'The story writes its first truths with the next reply. You can add your own as well.':'Add a truth to begin shaping the mystery.'}</p></div>`}</div>`;
+ `<div class="s-truths">${list.length?list.map(t=>truthCard(state,t)).join(''):`<div class="s-empty">${icon('book')}<h3>${page==='past'?'Nothing filed away yet':'A blank page'}</h3><p>${page==='past'?'Truths that came out are filed here, with how they were resolved.':state.host?filed?'Every truth has come out. The story may write a new one with one of the next replies, and you can add your own.':'The story writes its first truths with the next reply. You can add your own as well.':'Add a truth to begin shaping the mystery.'}</p></div>`}</div>`;
 }
 // The live-truth limit, chosen from a list so it can never leave 1 to 10.
 export function handleStoryChange(event,api){
@@ -330,14 +326,9 @@ export function handleStoryAction(action,el,api){
    const d=dialogOf(el),key=d.querySelector('[data-stat-block]')?.dataset.statBlock;const rows=[...d.querySelectorAll('.s-stat-edit-row')].map(row=>{const type=['meter','number','text','list'].includes(read(row,'stat-type'))?read(row,'stat-type'):'meter',raw=read(row,'stat-start'),max=Math.max(1,Number(read(row,'stat-max'))||100);const pace=key==='bonds'&&Object.hasOwn(PACES,read(row,'stat-pace'))?{pace:read(row,'stat-pace')}:{};if(type==='meter')return {label:read(row,'stat-label'),type,max,start:startNumber(raw,max),...pace};if(type==='number')return {label:read(row,'stat-label'),type,start:startNumber(raw),...pace};return {label:read(row,'stat-label'),type,start:raw};}).filter(f=>f.label);v[`blockFields.${key}`]=rows;api.closeModal();changed(api,'Block fields saved.');
  } else if(a==='truth-new'){if(notebookView(api.state).truths.length>=100){api.toast('The notebook holds up to 100 truths. Delete a filed truth first.');return true;}if(canActivateTruth(api))truthEditor(api);}
  else if(a==='truth-edit'){const t=truthFor(api,el);if(t)truthEditor(api,t);}
- else if(a==='notebook-tracking'){
-   const on=get(api.state,'notebook.tracking',false)===true;
-   // Turning tracking off keeps what the story has done so far.
-   if(on)absorbNotebook(api);
-   v['notebook.tracking']=!on;changed(api,on?'The Notebook is paused for this chat. What the story wrote so far is kept.':api.state.host?'The story keeps the notebook in this chat.':'The Notebook is on. It runs in a chat.');
- } else if(a==='notebook-prompt'){
+ else if(a==='notebook-prompt'){
    const view=notebookView(api.state),cap=notebookCap(get(api.state,'notebook.maxTruths',3));
-   const status=!api.state.host?'<p>In a chat this is added to each story reply while the Notebook is on.</p>':get(api.state,'notebook.tracking',false)!==true?'<p>The Notebook is paused, so nothing is sent until you turn it on.</p>':api.state.host.releaseStatus?.state==='not-selected'?'<p>Nothing is sent: Radiance Within does not run with the preset selected in SillyTavern.</p>':'<p>This is added to each story reply in this chat.</p>';
+   const status=!api.state.host?'<p>In a chat this is added to each story reply while the Notebook is on.</p>':api.state.host.releaseStatus?.state==='not-selected'?'<p>Nothing is sent: Radiance Within does not run with the preset selected in SillyTavern.</p>':'<p>This is added to each story reply in this chat.</p>';
    api.modal({title:'What the AI receives',size:'wide',body:`${note('This shows every live truth and what came out lately, so it contains spoilers.')}${status}<pre class="s-notebook-prompt">${esc(notebookPrompt(view.truths,{cap,nextId:view.nextId,user:notebookUser(api.state),latest:api.state.host?.notebook?.latest??null,seeds:get(api.state,'seeds.enabled',true)!==false&&get(api.state,'seeds.planting',true)!==false}))}</pre>`,footer:btn('Close','close-modal','','btn secondary')});
  }
  else if(a==='truth-show'){

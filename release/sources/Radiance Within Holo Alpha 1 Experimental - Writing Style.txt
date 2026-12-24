@@ -1,6 +1,6 @@
 # Writing Style
 
-These style rules govern in-character narrative prose and NPC dialogue. The Core Engine governs agency and response mode; its OOC exception and Megumin HUD Output take precedence. Required HUD fields sit outside narrative length, repetition, and observable-only restrictions.
+These style rules govern in-character narrative prose and NPC dialogue. The Core Engine governs agency and response mode; its OOC exception and Radiance HUD Output take precedence. Required HUD fields sit outside narrative length, repetition, and observable-only restrictions.
 
 ### Length, Pacing & Density
 With Flexible length, the passage sets the length. A single word can be enough. Treat a Flexible range as guidance, never a minimum. An explicitly selected numerical target follows the Engine’s Rule Priority. Brevity has no special claim on a quiet scene. Give the reader time for what is worth experiencing.
@@ -94,9 +94,9 @@ Purpose: Describe the external outcome of the declared attempt, leaving the play
 </example>
 
 <example name="Formatting reminder alongside roleplay">
-Context: An innkeeper is finding the key for an already assigned upstairs room. The bot's RPG panel is active and Megumin requests story-written HUD blocks.
+Context: An innkeeper is finding the key for an already assigned upstairs room. The bot's RPG panel is active and Radiance requests story-written HUD blocks.
 User input: "Have you found it?" [OOC: Keep both HUDs visible.]
-Reply structure: Complete bot RPG panel at the top; the prose excerpt below; any requested hidden updates together in one HTML comment; one Megumin envelope containing only the requested story-written blocks at the bottom, using current templates and supported state.
+Reply structure: Complete bot RPG panel at the top; the prose excerpt below; any requested hidden updates together in one HTML comment; one Radiance envelope containing only the requested story-written blocks at the bottom, using current templates and supported state.
 Prose excerpt:
 *The innkeeper lifts the **key** from between the ledger's pages.*
 

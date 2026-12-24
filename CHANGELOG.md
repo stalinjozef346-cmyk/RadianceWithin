@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.0 (2026-12-24)
+
+- Every system has one switch, "[System name] Toggle ON/OFF", at the top of its page and in a Systems list in Settings. Building Layout can be switched off now. While a system is off, nothing about it is sent to the AI or read from replies, and its tab leaves the World State window.
+- Story language and your character's pronouns can be set in Settings. 29 languages are listed and any other can be typed.
+- The World State, Inventory and Body State pages look like the World State window and show the same data.
+- Story currencies moved from Settings to the Inventory page.
+- Dev mode no longer has "What changed", "How a version is read" or the option to follow Megumin Suite. The Preset page has "Writing styles" and less text.
+- "Megumin HUD" in the built-in preset is now "Radiance HUD". Nothing else in its text changed.
+- World State: swiping or deleting a reply after your own edit takes back its time and items; dates in other languages and invented calendars are understood; several names on one line, a renamed persona and more ways to write money are read; the clock keeps the last time a reply gives.
+- Body State: a fully healed injury leaves the history on the page too.
+
+All tests passed on this version. It has not been tried with a live story yet. A re-check found further problems, which are being fixed next: other extensions generating at the same moment can make a reply go out without tracker instructions, switching off "Use the same settings with every bot and chat" does not give every chat its own settings back, and very long chats are slow on the first reply.
+
 ## 0.2.0 (2026-12-23)
 
 - The extension opens without a chat. Pages that belong to a story show only their settings until a chat is open.

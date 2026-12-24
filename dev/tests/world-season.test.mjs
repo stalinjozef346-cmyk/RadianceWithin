@@ -64,7 +64,7 @@ test('The page shows, edits and clears the season, and a new chat starts without
   assert.equal(validateValues({ 'demo.world.season': 'Wet season' })['demo.world.season'], 'Wet season');
   const state = { values: { ...storyDefaults, 'blockStack.order': ['world'] } };
   const page = renderWorldPanels('world', state);
-  assert.match(page, /data-world-season>[\s\S]*?Late autumn<\/span>/);
+  assert.match(page, /<div class="rp-scene-box is-date"[\s\S]*?Late autumn<\/small>/);
   let modal = null;
   const api = { state, modal(m) { modal = m; }, closeModal() {}, toast() {}, render() {}, persist() {}, save() {} };
   handleWorldAction('world:scene-edit', { dataset: {} }, api);
@@ -73,7 +73,7 @@ test('The page shows, edits and clears the season, and a new chat starts without
   handleWorldAction('world:reset', { dataset: {} }, api);
   assert.match(modal.body, /the calendar, the season, the clock/);
   const off = renderWorldPanels('world', { values: { ...state.values, 'world.off': ['season'] } });
-  assert.doesNotMatch(off, /data-world-season/);
+  assert.doesNotMatch(off, /Late autumn/);
 });
 
 test('An unknown season is no season: the story can still record it later', () => {

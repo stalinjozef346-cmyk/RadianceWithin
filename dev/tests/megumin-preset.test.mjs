@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { isMeguminPreset, meguminDict, fillMeguminMessages, inspectMegumin, THINKING_HEADER, FORMATTING_HEADER, REMINDER_HEADER, BANLIST_CHECK } from '../extension/megumin-preset.js';
-import { versionSections } from '../extension/release/engine-format.js';
+import { MEGUMIN_TAGS, versionSections } from '../extension/release/engine-format.js';
 import { createVersionStore, loadBuiltinSources } from '../extension/release/version-store.js';
 import { createLiveAssembly } from '../extension/live-assembly.js';
 import { attachReleaseRuntime, getReleaseStatus, matchesRelease, radianceActive, selectedMode } from '../extension/release-runtime.js';
@@ -98,6 +98,31 @@ test('Dialogue Colors joins the formatting section while it is on; a repeated or
   const dollars = [{ role: 'system', content: '[[prompt1]]' }];
   fillMeguminMessages(dollars, { '[[prompt1]]': 'Costs $& and $1' });
   assert.equal(dollars[0].content, 'Costs $& and $1');
+});
+
+test('The player’s pronouns and language reach their tags with every version; tags of parts Radiance Within has not are removed', async () => {
+  const cards = () => MEGUMIN_TAGS.map((tag, index) => ({ role: 'system', content: `${index}\n${tag}\nend` }));
+  const at = (messages, tag) => messages[MEGUMIN_TAGS.indexOf(tag)].content;
+  const imported = { label: 'Mine', engineText: JSON.stringify({ label: 'Mine', p1: 'My engine.' }), styleText: 'My style.' };
+  let saved = null, personal = { pronouns: '{{user}} is female.', language: 'Write in Polish.' };
+  const store = createVersionStore({ read: () => structuredClone(saved), write: value => { saved = structuredClone(value); }, loadBuiltin: async () => builtin, makeId: () => 'v-1' });
+  const live = createLiveAssembly({ getContext: () => ({ substituteParams: substitute }), store, personal: () => personal });
+  for (const engine of ['', 'My engine.']) {
+    if (engine) assert.ok(store.add(imported, { activate: true }).ok);
+    const messages = cards(), handed = await live.fillMegumin(messages);
+    assert.doesNotMatch(allText(messages), /\[\[(?!custom)[^\]\n]+\]\]|\[prompt\d\]/);
+    assert.ok(at(messages, '[[prompt1]]').includes(engine || sections.get('p1').trim().slice(0, 60)));
+    assert.ok(at(messages, '[[pronouns]]').includes('Ada is female.'));
+    assert.ok(at(messages, '[[Language]]').includes('Write in Polish.'));
+    for (const tag of ['[[dice]]', '[[addon_rules]]', '[[content]]', '[[GeminiJB]]', '[[this_turn]]']) {
+      assert.equal(at(messages, tag), `${MEGUMIN_TAGS.indexOf(tag)}\nend`, tag);
+      assert.equal(handed.has(tag), false);
+    }
+  }
+  personal = null;
+  const without = cards(), handed = await live.fillMegumin(without);
+  assert.equal(at(without, '[[Language]]'), `${MEGUMIN_TAGS.indexOf('[[Language]]')}\nend`);
+  assert.equal(handed.has('[[pronouns]]'), false);
 });
 
 test('with the Megumin preset selected the runtime fills each request, checks it, and counts as Radiance being on', async () => {

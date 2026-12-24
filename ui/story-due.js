@@ -3,7 +3,7 @@
 // "when" is as free: "within 3 days", "May 7, 09:00", "by the end of the week". What
 // it says is counted only when it plainly gives a day; a time tied to something else
 // ("two days after the wedding", "the night of the full moon") is left to the story.
-import { MONTHS, MONTH_DAYS, WEEK, clockMinutes, dateParts, splitTime } from './world-clock.js';
+import { MONTHS, MONTH_DAYS, WEEK, clockMinutes, dateParts, monthIndex, splitTime } from './world-clock.js';
 
 const DAY = 1440;
 const squash = value => String(value ?? '').replace(/\s+/g, ' ').trim();
@@ -11,13 +11,14 @@ const escape = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // ---------------------------------------------------------------- points --
 export const storyDay = value => { const match = /\bday\s*#?\s*(\d{1,6})\b(?!\s*(?:st|nd|rd|th)?\s+of\b)/i.exec(String(value ?? '')); return match ? Number(match[1]) : null; };
-const ordinalOf = (month, day) => { const at = MONTHS.indexOf(String(month).toLowerCase()); return at >= 0 && day ? MONTH_DAYS.slice(0, at).reduce((sum, length) => sum + length, day) : null; };
+const ordinalOf = (month, day) => { const at = day ? monthIndex(month) : -1; return at >= 0 && day ? MONTH_DAYS.slice(0, at).reduce((sum, length) => sum + length, day) : null; };
 const point = ({ count = null, day = 0, month = '', year = null, weekday = -1, minutes = null } = {}) => ({ count, day, month, year, weekday, ofYear: ordinalOf(month, day), minutes });
 // The day a story time names (the story's own count, a calendar day, or a day of a
 // month only this world has) and the minutes into it.
 export function pointOf(value) {
   const { date, clock } = splitTime(value), parts = dateParts(date);
-  return point({ count: storyDay(value), day: Number(parts.day) || 0, month: parts.month, year: parts.year === '' ? null : parseInt(parts.year, 10), weekday: WEEK.indexOf(parts.weekday.toLowerCase()), minutes: clock ? clockMinutes(clock) : null });
+  // "Tag 12" counts the days as "Day 12" does; in "Month 3, Day 12" it is a day of that month.
+  return point({ count: parts.count ? Number(parts.count) : parts.day ? null : storyDay(value), day: Number(parts.day) || 0, month: parts.month, year: parts.year === '' ? null : parseInt(parts.year, 10), weekday: WEEK.indexOf(parts.weekday.toLowerCase()), minutes: clock ? clockMinutes(clock) : null });
 }
 const dated = at => at.count !== null || at.ofYear !== null || !!(at.day && at.month);
 // Days from one point to another, or null when nothing says so.
@@ -81,7 +82,7 @@ function plainWhen(value) {
 // A calendar day written out in the text: where it stands and which day it is. A month
 // of this world's own counts when it is the planted one, or stands as "9th of Suncrest".
 function findDate(text, planted) {
-  const own = planted.month && planted.ofYear === null ? `|${escape(planted.month)}` : '';
+  const own = planted.month && !MONTHS.includes(planted.month.toLowerCase()) ? `|${escape(planted.month)}` : '';
   const year = found => { const match = /(\d{1,6})\s*(?:AD|BC|BCE|CE|AC|AE|AF|AR|AS)?$/i.exec(found || ''); return match ? Number(match[1]) : null; };
   const count = /\bday\s*#?\s*(\d{1,6})\b(?!\s*(?:st|nd|rd|th)?\s+of\b)/i.exec(text);
   if (count) return { index: count.index, end: count.index + count[0].length, at: point({ count: Number(count[1]) }) };
@@ -141,7 +142,7 @@ export function seedDue({ when: raw, plantedTime } = {}) {
   const nth = new RegExp(`\\b(?:the|on)\\s+${NTH}(?:\\s+of\\s+(this|next|the)\\s+month)?(?=\\s*(?:$|[,.;(·–—-]|at\\b|by\\b|around\\b|before\\b|in the\\b))`, 'i').exec(when);
   if (nth && planted.day && !conditional) {
     let days = Number(nth[1]) - planted.day;
-    if (/^next/i.test(nth[2] || '') || days < 0) { if (planted.ofYear === null) return null; days += MONTH_DAYS[MONTHS.indexOf(planted.month.toLowerCase())]; }
+    if (/^next/i.test(nth[2] || '') || days < 0) { if (planted.ofYear === null) return null; days += MONTH_DAYS[monthIndex(planted.month)]; }
     return due(planted, days);
   }
   const hours = HOURS.exec(when);
@@ -158,7 +159,7 @@ export function seedDue({ when: raw, plantedTime } = {}) {
   if (/\bend of (?:the|this) day\b|\bday's end\b/i.test(when)) return due(planted, 0);
   if (/\bwithin the day\b/i.test(when)) return due(planted, 1);
   if (/\b(?:immediately|right away|at once|any (?:moment|minute) now)\b/i.test(when)) return due(planted, 0);
-  const lastDay = MONTHS.includes(planted.month.toLowerCase()) ? MONTH_DAYS[MONTHS.indexOf(planted.month.toLowerCase())] - planted.day : 30;
+  const lastDay = planted.ofYear !== null ? MONTH_DAYS[monthIndex(planted.month)] - planted.day : 30;
   if (/\bend of (?:the|this) month\b|\bmonth(?:'s end| is out| ends| is over)\b/i.test(when)) return due(planted, Math.max(0, lastDay));
   if (/\bend of (?:the|this) week\b|\bweek(?:'s end| is out| ends| is over)\b/i.test(when)) return due(planted, planted.weekday >= 0 ? 6 - planted.weekday : 7);
   if (/\bweekend\b/i.test(when) && planted.weekday >= 0) return due(planted, Math.max(0, 6 - planted.weekday));

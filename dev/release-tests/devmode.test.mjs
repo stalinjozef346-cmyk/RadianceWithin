@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { releaseName, releaseSections, engineName, styleName, storyTypes, inspectMessages } from '../extension/release/contract.js';
-import { SLOTS, planningText, versionSections, checkVersion, parseEngineFile, diffLines, compareVersions, outline, macroName, sizeGroups, meguminCleanup } from '../extension/release/engine-format.js';
+import { SLOTS, planningText, versionSections, checkVersion, parseEngineFile, outline, macroName, sizeGroups, meguminCleanup } from '../extension/release/engine-format.js';
 import { buildFramePreset, frameName, frameIdentifier, matchesFrame, enabledSlots } from '../extension/release/frame.js';
 import { createVersionStore, loadBuiltinSources, BUILTINS, BUILTIN_ID } from '../extension/release/version-store.js';
 import { sha256Hex } from '../extension/sha256.js';
@@ -93,6 +93,7 @@ test('imports accept a Megumin engine export or a wrapper with one engine, and e
   assert.match(text, /1 custom toggle/);
   assert.match(text, /extraField/);
   assert.match(text, /Assistant Prefill card/);
+  assert.doesNotMatch([...warned.warnings, ...warned.notes].join(' '), /megumin/i);
   assert.equal(warned.version.style, 'S');
   assert.match(warned.notes.join(' '), /writing style from the active version is kept/);
   assert.equal(checkVersion({ engineText: JSON.stringify({ ...engine, think: '' }), styleText: '' }).version.engine.think, '');
@@ -380,16 +381,7 @@ test('the workspace bridge copies Dev mode results and passes only expected text
   assert.throws(() => without.devState(), /unavailable/);
 });
 
-test('reader outline and line diff', () => {
+test('reader outline', () => {
   const heads = outline('## Critical Rules\ntext\n### Rule Priority\nFORMATTING PROTOCOL\nnot a HEADING here');
   assert.deepEqual(heads.map(h => [h.level, h.title, h.line]), [[2, 'Critical Rules', 1], [3, 'Rule Priority', 3], [5, 'FORMATTING PROTOCOL', 4]]);
-  const diff = diffLines('a\nb\nc', 'a\nB\nc\nd');
-  assert.equal(diff.added, 2);
-  assert.equal(diff.removed, 1);
-  assert.deepEqual(diffLines('', 'x\ny'), { same: false, added: 2, removed: 0, hunks: diffLines('', 'x\ny').hunks });
-  assert.equal(diffLines('same', 'same').same, true);
-  const base = { engine: builtin.engine, style: builtin.style };
-  const next = { engine: { ...builtin.engine, p2: 'new', p3: builtin.engine.p3 + '\nmore' }, style: builtin.style };
-  const rows = compareVersions(base, next);
-  assert.deepEqual(rows.filter(r => r.state !== 'same').map(r => [r.key, r.state, r.added, r.removed]), [['p2', 'added', 1, 0], ['p3', 'changed', 1, 0]]);
 });

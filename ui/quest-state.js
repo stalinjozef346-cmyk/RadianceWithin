@@ -1,9 +1,9 @@
-import { esc, field, icon } from './ui.js';
+import { card, esc, field, icon } from './ui.js';
 import { currencyHint } from './world-currency.js';
 import { QUEST_STATUSES, QUEST_KINDS, GIVER_KINDS, REWARD_MODES, QUEST_LIMITS, cleanQuestText, normalizeQuests, getQuests, setQuests, questProgress, questView, withQuestProgress } from './quest-model.js';
 import { bondsView } from './bonds-panels.js';
 import { bondsTracked, signed } from './bonds-model.js';
-import { OWN_GOAL, questBond, questsHost, questsProjection, questsPrompt, questsInStack, questsTracking } from './quest-tracking.js';
+import { OWN_GOAL, questBond, questsHost, questsProjection, questsPrompt } from './quest-tracking.js';
 import { foldQuestApprovals, questReplyMarks, withApprovedReports, withdrawReport } from '../story-runtime-approvals.js';
 
 // Quest journal page and the World State pop-up's quest tab. In a chat, the story
@@ -237,11 +237,10 @@ function renderJournal(state, { editable, view, compact = false, people = null }
   const matches = record => !query || searchText(record).includes(query.toLowerCase());
   const shown = visible.filter(matches).length;
   const description = editable ? 'Keep the request, its progress, and the agreed reward together.' : `${model.counts.ongoing} ongoing${model.counts.ready ? ` · ${model.counts.ready} ready to report` : ''}`;
-  const note = !editable && state.values?.questTracking === false ? `<footer class="qt-local-note">${icon('info')}<span>Tracking is paused for this chat, so the story does not change your quests. Switch it on again on the Quests & Tasks page.</span></footer>`
-    : editable && !state.nativeMode ? `<footer class="qt-local-note">${icon('info')}<span>Editable local preview. In a chat, the story adds quests here and keeps their progress by itself.</span></footer>` : '';
+  const note = editable && !state.nativeMode ? `<footer class="qt-local-note">${icon('info')}<span>Editable local preview. In a chat, the story adds quests here and keeps their progress by itself.</span></footer>` : '';
   return `<section class="qt-journal ${editable ? 'qt-editor-page' : 'qt-hud'} ${compact ? 'is-compact' : ''}" aria-label="Quests and tasks"><header class="qt-journal-header"><div><span class="qt-eyebrow">${icon('book')}${editable ? 'Your quest journal' : 'Quests & tasks'}</span><h2>${editable ? 'Every promise, in one place' : 'Your current objectives'}</h2><p>${esc(description)}</p></div>${editable ? button(icon('plus') + ' Add quest or task', 'new', `data-view="${esc(view)}"`, 'btn btn-primary') : button(icon('pen') + 'Manage quests', 'manage', '', 'btn btn-sm')}</header><div class="qt-toolbar">${filterControls(view, model, filter)}${searchable ? searchBox(view, query, shown, visible.length, filter) : ''}</div><div class="qt-list" aria-live="polite">${visible.map(record => questCard(record, view, editable, true, { marks, tracked: record.id === tracked, hidden: !matches(record), pinned: record === pin, people })).join('') || emptyState(filter, editable, view)}</div>${note}</section>`;
 }
-// How the story keeps the journal in this chat: the switch, what it last did, and what it is told.
+// How the story keeps the journal in this chat: what it last did, and what it is told.
 const EVENTS = {
   replaced: item => `Message ${item.at} was swiped after your last change. Its progress was already counted, so it is not counted again.`,
   full: item => `Message ${item.at} brought “${item.name}”, but the journal holds ${QUEST_LIMITS.records} quests. Remove some from History to make room.`,
@@ -249,14 +248,12 @@ const EVENTS = {
 };
 function trackingCard(state) {
   if (!state.nativeMode) return '';
-  const on = questsTracking(state), view = questsProjection(state), last = view.events.at(-1);
-  const kept = questsInStack(state.values);
-  const status = !on ? 'Tracking is paused for this chat. Story replies do not receive your quests, and only you change them.'
-    : !kept ? 'The Quests & Tasks block is not in your block stack, so story replies do not receive or update your quests. Add it on the Blocks page.'
-      : state.host?.releaseStatus?.state === 'not-selected' ? 'Tracking is on, but the Radiance Within preset is not selected in SillyTavern, so story replies do not receive your quests yet.'
-        : [`Tracking this chat${view.lastUpdate != null ? `: last change in message ${number(view.lastUpdate)}` : '. Nothing has changed a quest yet'}.`, last && EVENTS[last.kind] ? EVENTS[last.kind](last) : '',
-          view.dropped ? `${view.dropped} ${view.dropped === 1 ? 'line was' : 'lines were'} left out because ${view.dropped === 1 ? 'it' : 'they'} named no quest in the journal or could not be read.` : ''].filter(Boolean).join(' ');
-  return `<section class="qt-tracking"><div class="setting-row"><div class="setting-copy"><span class="setting-label">Let the story keep track</span><p>Each reply receives your open quests and reports what was offered, accepted, moved on, finished or given up. You can still change everything here.</p></div><button type="button" class="switch ${on ? 'on' : ''}" role="switch" aria-checked="${on}" aria-label="Let the story keep track of quests" data-action="quest:tracking" data-focus-key="page:tracking"><span></span></button></div><div class="qt-tracking-foot"><p role="status">${icon('info')}<span>${esc(status)}</span></p>${button(`${icon('eye')} See what the AI receives`, 'prompt', 'data-focus-key="page:prompt"', 'btn btn-sm')}</div></section>`;
+  const view = questsProjection(state), last = view.events.at(-1);
+  const status = state.host?.releaseStatus?.state === 'not-selected' ? 'Quests & Tasks is on, but the Radiance Within preset is not selected in SillyTavern, so story replies do not receive your quests yet.'
+    : [`Tracking this chat${view.lastUpdate != null ? `: last change in message ${number(view.lastUpdate)}` : '. Nothing has changed a quest yet'}.`, last && EVENTS[last.kind] ? EVENTS[last.kind](last) : '',
+      view.dropped ? `${view.dropped} ${view.dropped === 1 ? 'line was' : 'lines were'} left out because ${view.dropped === 1 ? 'it' : 'they'} named no quest in the journal or could not be read.` : ''].filter(Boolean).join(' ');
+  return card('Story tracking', 'Each story reply receives your open quests, and reports what was offered, accepted, moved on, finished or given up.',
+    `<div class="s-note" role="status">${icon('info')}<span>${esc(status)}</span></div><div class="s-card-actions">${button(`${icon('eye')} See what the AI receives`, 'prompt', 'data-focus-key="page:prompt"', 'btn secondary')}</div>`);
 }
 export function renderQuests(state) { return trackingCard(state) + renderJournal(state, { editable: true, view: 'page', people: bondPeople(state) }); }
 // people: the pop-up's own reading of everyone's bonds.
@@ -370,6 +367,8 @@ function neighbourFocus(api, record, view) {
   return [...(next ? [titleKey(view, next.id)] : []), focusKey(view, 'filter', filter)];
 }
 
+// What the story has done so far, taken into the journal before Quests & Tasks goes off.
+export const takeInQuests = state => setQuests(state, getQuests(state));
 export function handleQuestAction(name, el, api) {
   if (!name.startsWith('quest:')) return false;
   const action = name.slice(6), view = viewKey(el?.dataset?.view);
@@ -386,15 +385,8 @@ export function handleQuestAction(name, el, api) {
         if (expanded.has(key)) expanded.delete(key); else { if (expanded.size > 400) expanded.clear(); expanded.add(key); }
         api.render();
       }
-    } else if (action === 'tracking') {
-      const on = questsTracking(api.state);
-      // Pausing keeps what the story has done so far.
-      if (on) setQuests(api.state, getQuests(api.state));
-      api.state.values['questState.tracking'] = !on;
-      finish(api, on ? 'Quest tracking paused for this chat. The story’s changes so far are kept.' : 'The story keeps track of quests again.', { close: false, focus: ['page:tracking'] });
     } else if (action === 'prompt') {
-      const on = questsTracking(api.state);
-      api.modal({ title: 'What the AI receives', size: 'wide', body: `${on ? '' : `<p class="qt-help">Tracking is paused, so replies receive nothing now. This is what they would receive.</p>`}<pre class="s-notebook-prompt">${esc(questsPrompt(questsProjection(api.state), { user: questsHost(api.state).user, bonds: bondsTracked(api.state.values) }))}</pre>`, footer: '<button type="button" class="btn" data-action="close-modal">Close</button>' });
+      api.modal({ title: 'What the AI receives', size: 'wide', body: `<pre class="s-notebook-prompt">${esc(questsPrompt(questsProjection(api.state), { user: questsHost(api.state).user, bonds: bondsTracked(api.state.values) }))}</pre>`, footer: '<button type="button" class="btn" data-action="close-modal">Close</button>' });
     } else if (action === 'new') openEditor(api, { view });
     else if (action === 'edit') openEditor(api, { record: findRecord(api, el), view });
     else if (action === 'details') {

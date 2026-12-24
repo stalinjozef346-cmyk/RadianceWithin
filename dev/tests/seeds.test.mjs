@@ -311,7 +311,7 @@ test('The page never shows a seed in play, not even how many; past seeds stay cl
   const { state, api, modals } = ui();
   let html = renderSeeds(state);
   assert.match(html, /Events already in motion, out of sight/);
-  assert.match(html, /data-toggle="seeds\.enabled"/);
+  assert.match(html, /Planted Seeds Toggle [\s\S]*data-action="system:toggle" data-system="seeds"/);
   assert.match(html, /Seeds in play: sealed until the story brings them/);
   assert.doesNotMatch(html, /\d+ in play|\d+ sealed seeds?|known to you in the story<|\d+ attended|\d+ dismissed|Past seeds · /, 'no counts');
   // A new seed planted by a reply changes nothing on the page.
@@ -334,7 +334,7 @@ test('The page never shows a seed in play, not even how many; past seeds stay cl
   // Switched off: only the switch and a note.
   state.values['seeds.enabled'] = false;
   html = renderSeeds(state);
-  assert.match(html, /Planted Seeds is off for this chat/);
+  assert.match(html, /aria-checked="false" aria-label="Planted Seeds Toggle ON\/OFF"[\s\S]*Nothing about it is sent to the AI or read from replies/);
   assert.doesNotMatch(html, /sd-vault|Add a canon event/);
 });
 
@@ -373,10 +373,6 @@ test('A canon event is planted and sealed; story reports are taken in once; plan
   // A later reply that names an old id gets a new one.
   assert.deepEqual(seedsView(state, [...story, ...entries('Planted: S2 | event | The bridge falls soon', 14)]).items.map(item => item.id), ['S3']);
   assert.equal(seedsView(state).items.length, 0, 'replies already written are not read again');
-  // Off: actions say so and change nothing.
-  state.values['seeds.enabled'] = false;
-  await handleSeedsAction('seeds:new', { dataset: {} }, api);
-  assert.match(toasts.at(-1), /Planted Seeds is off for this chat/);
 });
 
 test('The newest reply is not taken in by an author change, so swiping it still replaces its seed', async () => {

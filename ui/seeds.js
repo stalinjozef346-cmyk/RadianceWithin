@@ -4,9 +4,10 @@
 // never shows a seed in play, not even how many there are: a count that moves
 // after a reply would give a new seed away. The player cannot edit or end a
 // seed; only the story does, as attended or dismissed. The author may plant a
-// canon event (sealed once planted), open the past seeds, pause new planting,
+// canon event (sealed once planted), open the past seeds, stop new planting,
 // or forget every seed in the chat. See seeds-model.js and docs/seeds.md.
-import { icon, esc, card, badge, get, toggle } from './ui.js';
+import { icon, esc, card, badge, get } from './ui.js';
+import { OFF_TEXT, systemOn, systemRow } from './systems.js';
 import { SEED_ID_MAX, SEED_KIND_NAMES, SEED_LIMITS, SEEDS_ABSORBED_MAX, formatSeedId, normalizeSeed, projectSeeds, seedCounts, seedsValues, storyTimeline } from './seeds-model.js';
 import { worldView } from './world-panels.js';
 
@@ -29,7 +30,7 @@ function settleFocus(key) {
 function changed(api, message, focus = '') { api.changed(); api.render(); settleFocus(focus); if (message) api.toast(message); }
 
 // ------------------------------------------------------------------ view --
-const enabled = state => get(state, 'seeds.enabled', true) !== false;
+const enabled = state => systemOn(state.values, 'seeds');
 const planting = state => get(state, 'seeds.planting', true) !== false;
 function seedReplies(state) {
   if (!state.nativeMode || !enabled(state)) return [];
@@ -40,10 +41,10 @@ function seedReplies(state) {
 // running clock included), else from its World State updates.
 function timeline(state) {
   const replies = state.host?.worldState?.replies, times = state.host?.seeds?.times;
-  const fallback = storyTimeline(Array.isArray(replies) ? replies : []);
+  const fallback = storyTimeline(Array.isArray(replies) && systemOn(state.values, 'world') ? replies : []);
   return index => (times && typeof times === 'object' && typeof times[index] === 'string' && times[index]) || fallback(index);
 }
-function storyNow(state) { try { const time = worldView(state).scene.time; return typeof time === 'string' ? time : ''; } catch { return ''; } }
+function storyNow(state) { if (!systemOn(state.values, 'world')) return ''; try { const time = worldView(state).scene.time; return typeof time === 'string' ? time : ''; } catch { return ''; } }
 const latestMessage = state => Number.isSafeInteger(state.host?.seeds?.latest) ? state.host.seeds.latest : null;
 // The seeds as the story stands: stored ones plus this chat's story reports.
 export function seedsView(state, replies = seedReplies(state)) {
@@ -54,7 +55,7 @@ export function seedsView(state, replies = seedReplies(state)) {
 // list, so those replies count once. With keepLast, the newest message stays
 // out: a swipe of it still replaces its seeds. Returns the stored part and the
 // whole view; ids for new seeds come from the whole view.
-function absorb(api, { keepLast = false } = {}) {
+export function absorb(api, { keepLast = false } = {}) {
   const all = seedReplies(api.state), latest = latestMessage(api.state), v = api.state.values;
   const replies = keepLast && latest !== null ? all.filter(reply => reply.index !== latest - 1) : all;
   const full = seedsView(api.state, all), stored = replies.length === all.length ? full : seedsView(api.state, replies);
@@ -77,12 +78,13 @@ function plantingRow(state) {
 function status(state) {
   if (!state.host) return note('In a chat with the Radiance Within preset selected, each story reply receives the seeds in play. This page shows sample seeds.');
   if (state.host.releaseStatus?.state === 'not-selected') return note('Planted Seeds is on, but the Radiance Within preset is not selected in SillyTavern, so story replies do not receive it yet.');
-  return note(planting(state) ? 'Story replies receive the seeds in play, may plant new ones, and report when you learn of one in the story or one ends.'
-    : 'Story replies receive the seeds in play and report when you learn of one in the story or one ends. Nothing new is planted.');
+  return note((planting(state) ? 'Story replies receive the seeds in play, may plant new ones, and report when you learn of one in the story or one ends.'
+    : 'Story replies receive the seeds in play and report when you learn of one in the story or one ends. Nothing new is planted.') +
+    (systemOn(state.values, 'world') ? '' : ' World State is off, so the AI judges from the story itself when a seed is due.'));
 }
 // Seeds in play are sealed: nothing about them shows, not even how many there are.
 function vault(state) {
-  return `<div class="sd-vault"><span class="sd-vault-icon" aria-hidden="true">${icon('lock')}</span><div><strong>Seeds in play: sealed until the story brings them</strong><p>This page never shows what they are, what kind, or how many, so a new one cannot be spotted after a reply. The story plays each seed out when its time comes, whether you are ready or not. You learn of one only inside the story: a warning, a rumour, a knock at the door. ${planting(state) ? '' : 'New planting is paused; seeds already planted still come.'}</p></div></div>`;
+  return `<div class="sd-vault"><span class="sd-vault-icon" aria-hidden="true">${icon('lock')}</span><div><strong>Seeds in play: sealed until the story brings them</strong><p>This page never shows what they are, what kind, or how many, so a new one cannot be spotted after a reply. The story plays each seed out when its time comes, whether you are ready or not. You learn of one only inside the story: a warning, a rumour, a knock at the door. ${planting(state) ? '' : 'New planting is off; seeds already planted still come.'}</p></div></div>`;
 }
 function canonPart() {
   return `<div class="sd-canon"><h3>Canon events</h3><p class="w-hint">Events from the canon your story follows, such as a novel, anime or game. Write one and when it comes. Once planted it is sealed like every other seed: it is not shown here again, and it cannot be edited or removed. It happens in the story at its time, unless the story changes what causes it.</p>
@@ -115,10 +117,9 @@ function pastCard(state, view) {
 // The section the World State page shows, after the people in the scene.
 export function renderSeedsSection(state) {
   const on = enabled(state), view = on ? seedsView(state) : null;
-  const meta = `<div class="s-world-meta sd-meta"><span>${icon('lock')}Sealed while in play</span><span>${icon('hourglass')}Ended only by the story</span>${on ? `<span>${icon(planting(state) ? 'check' : 'close')}New planting ${planting(state) ? 'on' : 'paused'}</span>` : ''}</div>`;
+  const meta = `<div class="s-world-meta sd-meta"><span>${icon('lock')}Sealed while in play</span><span>${icon('hourglass')}Ended only by the story</span><span>${icon(planting(state) ? 'check' : 'close')}New planting ${planting(state) ? 'on' : 'off'}</span></div>`;
   const main = card('Planted seeds', 'Events already in motion, out of sight: a threat on its way, a promise someone is waiting on, a canon event of this world. You learn of one only inside the story, and only the story decides how it ends.',
-    meta + toggle('seeds.enabled', 'Use Planted Seeds', 'Each story reply receives the seeds in play and the rules that keep them off screen until they arrive. Switched off, seeds already planted are kept, sealed.', state, true) +
-    (on ? plantingRow(state) + status(state) + vault(state) + canonPart() : note('Planted Seeds is off for this chat. Story replies receive no seeds, and nothing new is planted.')), 'sd-section');
+    systemRow(state, 'seeds') + (on ? meta + plantingRow(state) + status(state) + vault(state) + canonPart() : note(OFF_TEXT)), 'sd-section');
   return on ? main + pastCard(state, view) : main;
 }
 export const renderSeeds = renderSeedsSection;
@@ -143,7 +144,6 @@ function editor(api) {
 export async function handleSeedsAction(action, el, api) {
   if (!action.startsWith('seeds:')) return false;
   const a = action.slice(6);
-  if (!enabled(api.state)) { api.toast('Planted Seeds is off for this chat. Switch it on first.'); return true; }
   const v = api.state.values;
   if (a === 'planting') {
     // Pausing keeps what the replies already there planted, and leaves out

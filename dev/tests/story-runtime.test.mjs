@@ -175,7 +175,7 @@ test('dry runs, unrequested results, malformed completions, aborted streams and 
 });
 
 test('observations stay outside the manual editor and are escaped for display',()=>{
-  const current={nativeMode:true,values:{'demo.world.location':'My correction'},host:{storyUpdates:{
+  const current={nativeMode:true,values:{'blockStack.order':['world'],'demo.world.location':'My correction'},host:{storyUpdates:{
     world:[{field:'location',value:'<script>hidden markup</script>',kind:'world',index:1,swipe:0}],reports:[],
   }}};
   const html=renderStoryReports('world',current);
@@ -403,6 +403,7 @@ test('body collection stops when disabled and group receipts reject a different 
   const f=fixture();
   f.map.set('A',JSON.stringify({values:{'bodyState.enabled':false}}));
   assert.equal(await f.requests.queue('body'),false);
+  f.map.delete('A');
   Object.assign(f.ctx,{groupId:'g',characterId:0,groups:[{id:'g',members:['a.png','b.png']}],characters:[{avatar:'a.png',name:'Sam'},{avatar:'b.png',name:'Sam'}]});
   const id=await f.start('world');
   f.ctx.chat.push({...reply('world',id),original_avatar:'b.png',name:'Sam'});

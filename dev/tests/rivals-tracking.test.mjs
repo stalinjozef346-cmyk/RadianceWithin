@@ -329,8 +329,6 @@ test('A story suggestion can be customized before you accept it, and pausing kee
   // What the AI receives matches the page, and off says so.
   await p.act('prompt');
   assert.match(p.modals.at(-1).body, /Current_Rivals[\s\S]*Julius Juukulius/);
-  p.state.values['rivalState.enabled'] = false;
-  assert.match(renderRivals(p.state), /Rivals is off for this chat/);
 });
 
 test('Someone from the World State or Bonds can be picked as a rival, and never doubled as a new name', async () => {
@@ -461,9 +459,9 @@ test('A huge or hostile report never freezes the page', () => {
   assert.ok(performance.now() - started < 20000);
 });
 
-test('Switched off, the page still shows how they stand; a renamed or doubly suggested person stays declined', async () => {
+test('Off, nothing replies say counts; a renamed or doubly suggested person stays declined', async () => {
   const p = page({ 'rivalState.data': accepted(), 'rivalState.enabled': false }, entries(['Julius.Condition: dead'], 13));
-  assert.match(renderRivals(p.state), /Dead/);
+  assert.doesNotMatch(renderRivals(p.state), /Dead/);
   // Renamed, then declined: the story's own name for them stays declined too.
   const found = entries([JULIUS], 1), id = story([JULIUS]).data.proposals[0].id, w = page({}, found);
   await w.act('edit', { id, stamp: w.stamp(renderRivals(w.state), id) });

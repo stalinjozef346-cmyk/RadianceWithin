@@ -1,4 +1,5 @@
-import { card, esc, field, icon, toggle } from './ui.js';
+import { card, esc, field, icon } from './ui.js';
+import { systemOn } from './systems.js';
 import {
   RIVAL_APPROACHES, RIVAL_PROFILE_FIELDS, RIVAL_GROUNDING_FIELDS,
   RIVAL_SOURCE_TYPES, RIVAL_EVENT_KINDS, RIVAL_ROLES, RIVAL_CONDITIONS, RIVAL_LIMITS,
@@ -34,10 +35,10 @@ const originLabel = origin => ({ example: 'Preview example', manual: 'Manual pro
 const list = value => Array.isArray(value) ? value : [];
 
 // ------------------------------------------------------- the story's part --
-const enabled = state => state.values?.['rivalState.enabled'] !== false;
+const enabled = state => systemOn(state.values, 'rivals');
 const tracking = state => state.values?.['rivalState.tracking'] !== false;
 const userOf = host => typeof host?.user === 'string' ? host.user.trim() : '';
-const repliesOf = (state, host = state.host?.rivals) => state.nativeMode && tracking(state) ? list(host?.replies) : [];
+const repliesOf = (state, host = state.host?.rivals) => state.nativeMode && enabled(state) && tracking(state) ? list(host?.replies) : [];
 // The rivals as shown: the stored ones plus this chat's story reports.
 function projected(state, host = state.host?.rivals) {
   const at = (map, index) => typeof map?.[index] === 'string' ? map[index] : '';
@@ -47,7 +48,7 @@ const viewOf = (state, story = projected(state)) => rivalsView(familyValues(stat
 const dataOf = state => projected(state).data;
 // What an own edit starts from: everything the story reported so far is taken
 // into the stored rivals. Those replies then count once, even after a swipe.
-function takenIn(state) {
+export function takenIn(state) {
   const host = state.host?.rivals, replies = repliesOf(state, host), patch = { 'rivalState.data': projected(state, host).data };
   if (!replies.length) return patch;
   const last = Math.max(...replies.map(reply => reply.index));
@@ -288,7 +289,7 @@ function establishedCard(record) {
 }
 function emptyState(section, state) {
   if (section === 'established') return `<div class="rv-empty"><span class="rv-empty-mark">${icon('users')}</span><span class="rv-eyebrow">Room for a meaningful connection</span><h3>No established rivals yet</h3><p>Accept a proposal and they move here. What happens between you is added as the story goes on.</p>${button('View proposals', 'section', 'data-section="proposals"', 'btn rv-primary-soft')}</div>`;
-  return `<div class="rv-empty"><span class="rv-empty-mark">${icon('compass')}</span><span class="rv-eyebrow">Let the story make room</span><h3>No suitable rival right now</h3><p>Most stories go a long way without one. ${state.nativeMode && enabled(state) && tracking(state) ? 'When someone in the story sets out to be your rival, they appear here for you to accept or decline.' : 'A rivalry needs a shared stake, believable timing, and a character who belongs in your world.'}</p><div class="rv-empty-actions">${button(icon('plus') + ' Draft proposal', 'new', '', 'btn btn-primary')}${exampleButton(state, 'btn')}</div><span class="rv-empty-caption">${exampleStatus(state) === 'hidden' ? 'Nobody becomes a rival without your yes.' : 'Examples are illustrative. Nobody becomes a rival without your yes.'}</span></div>`;
+  return `<div class="rv-empty"><span class="rv-empty-mark">${icon('compass')}</span><span class="rv-eyebrow">Let the story make room</span><h3>No suitable rival right now</h3><p>Most stories go a long way without one. ${state.nativeMode && tracking(state) ? 'When someone in the story sets out to be your rival, they appear here for you to accept or decline.' : 'A rivalry needs a shared stake, believable timing, and a character who belongs in your world.'}</p><div class="rv-empty-actions">${button(icon('plus') + ' Draft proposal', 'new', '', 'btn btn-primary')}${exampleButton(state, 'btn')}</div><span class="rv-empty-caption">${exampleStatus(state) === 'hidden' ? 'Nobody becomes a rival without your yes.' : 'Examples are illustrative. Nobody becomes a rival without your yes.'}</span></div>`;
 }
 
 const EVENT_TEXT = {
@@ -310,15 +311,13 @@ function storyStatus(state, story) {
   return status(esc(lines.join(' ')));
 }
 function storyCard(state, story) {
-  const on = enabled(state), told = tracking(state);
+  const told = tracking(state);
   const trackingRow = `<div class="setting-row"><div class="setting-copy"><span class="setting-label">Let the story follow your rivals</span><p>What happens between you, a change of heart, an injury or a death is added to them. Someone new only ever waits under Proposals. How warmly they feel about you stays in Bonds.</p></div><button type="button" class="switch ${told ? 'on' : ''}" role="switch" aria-checked="${told}" aria-label="Let the story follow your rivals" data-action="rival:tracking"><span></span></button></div>`;
-  return card('Rivals in this chat', 'Switch it off to stop sending your rivals to the AI. They are kept.',
-    toggle('rivalState.enabled', 'Use Rivals', 'Each story reply receives your accepted rivals, what drives them and what happened last.', state, true) +
-    (on ? trackingRow + storyStatus(state, story) + `<div class="s-card-actions">${button(`${icon('eye')} See what the AI receives`, 'prompt', '', 'btn secondary')}</div>`
-      : status('Rivals is off for this chat. Story replies receive nothing about your rivals, and the story cannot change them.')), 'rv-story-card');
+  return card('Story tracking', '', trackingRow + storyStatus(state, story) + `<div class="s-card-actions">${button(`${icon('eye')} See what the AI receives`, 'prompt', '', 'btn secondary')}</div>`, 'rv-story-card');
 }
-// Who is in the scene, from the World State.
+// Who is in the scene, from the World State; nobody while that is off.
 function here(state) {
+  if (!systemOn(state.values, 'world')) return [];
   try { return worldView(state).cast.filter(person => person.present).map(person => person.name); } catch { return []; }
 }
 const isHere = (record, names) => !['deceased', 'missing'].includes(record.known.condition) && names.some(name => findRivalByName([record], name));
@@ -645,8 +644,8 @@ export async function handleRivalAction(name, element, api) {
       api.toast(on ? 'Only you change your rivals now.' : 'The story follows your rivals again.');
     } else if (action === 'prompt') {
       const v = api.state.values, host = api.state.host?.rivals, view = viewOf(api.state);
-      const text = rivalsPrompt(view, { user: userOf(host), tracking: tracking(api.state), bonds: bondsTracked(v), quests: questsTracked(v), fame: v['reputation.enabled'] !== false && v['reputation.tracking'] !== false, near: list(host?.near) });
-      api.modal({ title: 'What the AI receives', size: 'wide', body: `${api.state.host ? '' : status('In a chat, each story reply receives this text. {{user}} becomes your persona’s name.')}${enabled(api.state) ? '' : status('Rivals is off, so replies receive nothing now. This is what they would receive.')}${text ? `<pre class="s-notebook-prompt">${esc(text)}</pre>` : status('You have no rivals, and the story is not asked to look for one, so replies receive nothing.')}`, footer: done });
+      const text = rivalsPrompt(view, { user: userOf(host), tracking: tracking(api.state), bonds: bondsTracked(v), quests: questsTracked(v), fame: systemOn(v, 'reputation') && v['reputation.tracking'] !== false, near: list(host?.near) });
+      api.modal({ title: 'What the AI receives', size: 'wide', body: `${api.state.host ? '' : status('In a chat, each story reply receives this text. {{user}} becomes your persona’s name.')}${text ? `<pre class="s-notebook-prompt">${esc(text)}</pre>` : status('You have no rivals, and the story is not asked to look for one, so replies receive nothing.')}`, footer: done });
     } else if (action === 'section') {
       if (!['proposals', 'established'].includes(element?.dataset?.section)) return true;
       activeSection = element.dataset.section;

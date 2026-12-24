@@ -142,13 +142,12 @@ const api = state => { const toasts = [], modals = []; return { state, toasts, m
 const dialog = (fields, item = '') => ({ dataset: {}, closest: () => ({ querySelector: selector => selector === '[data-item]' ? { dataset: { item } } : fields[/name="([^"]+)"/.exec(selector)?.[1]] !== undefined ? { value: fields[/name="([^"]+)"/.exec(selector)[1]] } : null, querySelectorAll: () => [] }) });
 const named = (name, extra = {}) => ({ dataset: { name, ...extra } });
 
-test('Pausing the Inventory keeps what it holds, leaves the World State on, and skips what was written meanwhile', () => {
+test('Switching the Inventory off keeps what it holds, leaves the World State on, and skips what was written meanwhile', () => {
   const first = reply('Item+: Phone (pocket)', 3), state = nativeState([first]), tools = api(state);
   handleWorldAction('world:tracking', { dataset: { part: 'inventory' } }, tools);
   assert.deepEqual([state.values['inventory.tracking'], state.values['world.tracking']], [false, true]);
   assert.deepEqual(state.values['inventory.items'].map(item => item.name), ['Phone']);
-  assert.match(renderStory('inventory', state), /Tracking is paused for this chat/);
-  assert.doesNotMatch(renderStory('world', state), /Tracking is paused for this chat/);
+  assert.match(tools.toasts.at(-1), /Inventory is off for this chat\. Everything in it is kept/);
   state.host.worldState.replies = [first, reply('Item+: Torch', 5)];
   assert.doesNotMatch(renderStory('inventory', state), /Torch/);
   handleWorldAction('world:tracking', { dataset: { part: 'inventory' } }, tools);
@@ -193,7 +192,7 @@ test('The pop-up groups belongings by place, says how each was got, and opens th
   assert.match(html, /A gift from Rem/);
   assert.match(html, /data-rp-fold="inventory-log"/);
   const paused = renderWorldCard({ active: true, tracking: true, parts: { world: true, inventory: false }, off: [], currencies: ['silver'], user: 'Subaru', view, changes: null }, { tab: 'inventory' });
-  assert.match(paused, /Inventory tracking is paused/);
+  assert.match(paused, /Inventory is off/);
   const empty = renderWorldCard({ active: true, tracking: true, parts: { world: true, inventory: true }, off: [], currencies: ['silver'], user: 'Subaru', view: projectWorld(storedWorld({}), []), changes: null }, { tab: 'inventory' });
   assert.match(empty, /The next story reply writes down everything your character already has/);
 });

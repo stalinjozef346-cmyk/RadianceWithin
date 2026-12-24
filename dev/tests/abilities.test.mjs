@@ -158,11 +158,10 @@ function dialog(fields, marker = {}, checks = []) {
   return { closest: () => root, dataset: {} };
 }
 
-test('The Abilities page shows each ability with its parts, who knows it, and the picture on the far side; it can be switched off', () => {
+test('The Abilities page shows each ability with its parts, who knows it, and the picture on the far side', () => {
   const { state } = ui();
   let html = renderAbilities(state);
   assert.match(html, /Your character’s spells, sword arts and unique powers/);
-  assert.match(html, /data-toggle="abilities\.enabled"/);
   assert.match(html, /<article class="ab-card " aria-label="Frost Lance">[\s\S]*<span class="ab-tag">Spell<\/span><span class="ab-tag">Adept<\/span>[\s\S]*Known to The archive keeper/);
   assert.match(html, /<h5>Cost<\/h5><p>10 Mana<\/p>/);
   assert.match(html, /<h5>Pros<\/h5><ul><li>Strong at range<\/li><li>Can pin someone who runs<\/li><\/ul>/);
@@ -173,11 +172,6 @@ test('The Abilities page shows each ability with its parts, who knows it, and th
   state.values['abilities.items'][0].image = PICTURE;
   html = renderAbilities(state);
   assert.match(html, /<figure class="ab-picture"><img src="data:image\/webp;base64,[^"]+" alt="Picture for Frost Lance">/);
-  // Switched off: only the switch and a note, and actions explain why nothing happens.
-  state.values['abilities.enabled'] = false;
-  html = renderAbilities(state);
-  assert.match(html, /Abilities is off for this chat/);
-  assert.doesNotMatch(html, /ab-card/);
 });
 
 test('Abilities are added, edited, revealed by hand, given a picture and removed; story reports are taken in once', async () => {
@@ -216,10 +210,6 @@ test('Abilities are added, edited, revealed by hand, given a picture and removed
   assert.deepEqual(state.values['abilities.items'].map(item => item.name), ['Frost Lance', 'Silver Tongue']);
   await handleAbilitiesAction('abilities:prompt', { dataset: {} }, api);
   assert.match(modals.at(-1).body, /&lt;Player_Abilities&gt;/);
-  // Off: actions say so and change nothing.
-  state.values['abilities.enabled'] = false;
-  await handleAbilitiesAction('abilities:new', { dataset: {} }, api);
-  assert.match(toasts.at(-1), /Abilities is off for this chat/);
 });
 
 const LORE = { books: [

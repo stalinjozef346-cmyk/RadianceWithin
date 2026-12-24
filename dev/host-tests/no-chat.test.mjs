@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mount, EVENT_TYPES } from './st-host.mjs';
 import { preferencesKey } from '../extension/preferences.js';
+import { systemOn } from '../extension/ui/systems.js';
 
 const PREFS = preferencesKey('default-user');
 const values = storage => JSON.parse(storage.data.get(PREFS) ?? '{}');
@@ -94,6 +95,21 @@ test('one set of settings reaches every chat, and each gets its own back', async
   assert.notEqual(alice['reputation.enabled'], false, 'the other chat has its own again');
 });
 
+test('the Building Layout switch is carried like the others, and is on in a chat saved before it had one', async () => {
+  const h = await mount({ characters: characters() });
+  await change(h, v => { v['layout.enabled'] = true; });
+  const key = [...h.storage.data.keys()].find(name => /Alice/.test(name) && JSON.parse(h.storage.data.get(name))?.values), saved = JSON.parse(h.storage.data.get(key));
+  delete saved.values['layout.enabled']; delete saved.values['systems.left'];
+  h.storage.data.set(key, JSON.stringify(saved));
+  assert.equal(systemOn(await shown(h), 'layout'), true);
+  await change(h, v => { v['layout.enabled'] = false; });
+  h.st.characterId = 1;
+  assert.equal((await shown(h))['layout.enabled'], false, 'a new chat starts with it');
+  const { bridge } = await h.open(); bridge.load(); bridge.setSharing(true); const state = bridge.load(); state.values['layout.enabled'] = true; bridge.save(state); h.close();
+  h.st.characterId = 0;
+  assert.equal((await shown(h))['layout.enabled'], true, 'and one set of settings reaches every chat');
+});
+
 test('a block of your own that other chats do not have stays hidden in this one', async () => {
   const h = await mount({ characters: characters() });
   const block = { id: 'custom_mood', title: 'Mood', tag: 'MoodRing', instructions: 'Say the mood.', visibility: 'open' };
@@ -106,4 +122,14 @@ test('a block of your own that other chats do not have stays hidden in this one'
   const alice = await shown(h);
   assert.deepEqual(alice['blockStack.custom'], []);
   assert.deepEqual(alice['blockStack.oldTags'], ['MoodRing']);
+});
+
+test('the old choice to follow another extension is taken out of the settings, the rest stays', async () => {
+  for (const followMegumin of [true, false]) {
+    const extensionSettings = { radianceWithin: { followMegumin, sharedSettings: true, devMode: { schema: 1, versions: [], activeId: 'x' } }, 'Megumin-Suite': { profiles: { default: { mode: 'v11' } } } };
+    const other = structuredClone(extensionSettings['Megumin-Suite']);
+    await mount({ characters: characters(), extensionSettings });
+    assert.deepEqual(extensionSettings.radianceWithin, { sharedSettings: true, devMode: { schema: 1, versions: [], activeId: 'x' } });
+    assert.deepEqual(extensionSettings['Megumin-Suite'], other, 'the other extension keeps its own settings');
+  }
 });

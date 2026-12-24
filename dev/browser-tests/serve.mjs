@@ -10,9 +10,9 @@ if (!['baseline', 'development'].includes(variant)) throw new Error('Choose base
 const ui = resolve(here, variant === 'baseline' ? '../../megumin-ui/dist' : '../extension/ui');
 const ticket = randomUUID();
 const types = { '.html':'text/html', '.js':'text/javascript', '.css':'text/css', '.png':'image/png', '.woff2':'font/woff2', '.json':'application/json', '.txt':'text/plain; charset=utf-8' };
-const extensionFiles = new Set(['map-witness.js','sha256.js','story-runtime-approvals.js','story-runtime-context.js',
+const extensionFiles = new Set(['map-witness.js','sha256.js','story-runtime-approvals.js','story-runtime-context.js','story-language.js',
   'story-runtime-witness.js','release/Radiance Within Holo Alpha 1.json','release/Radiance Within Holo Alpha 1 Experimental.json','release/contract.js','release/engine-format.js',
-  'release/frame.js','release/version-store.js','release/sources/Radiance Within Holo Alpha 1 - Megumin Core Engine and CoT.json',
+  'release/frame.js','release/version-store.js','release/sources/Radiance Within Holo Alpha 1 - Core Engine and CoT.json',
   'release/sources/Radiance Within Holo Alpha 1 - Writing Style.txt','release/sources/Radiance Within Holo Alpha 1 Experimental - Writing Style.txt']);
 let origin;
 const server = createServer(async (request, response) => {

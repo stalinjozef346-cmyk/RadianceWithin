@@ -32,6 +32,8 @@ import * as worldCurrency from '../extension/ui/world-currency.js';
 import * as abilities from '../extension/ui/abilities.js';
 import * as seeds from '../extension/ui/seeds.js';
 import * as writingCheck from '../extension/ui/writing-check.js';
+import * as systems from '../extension/ui/systems.js';
+import * as systemSwitch from '../extension/ui/system-switch.js';
 
 // The preserved pack's controlled DOM fixture, adapted to the development shell.
 const sourcePath=new URL('../extension/ui/main.js',import.meta.url);
@@ -72,7 +74,7 @@ export function harness(initialStore={}){
  const tokenShell=node('DIV');tokenShell.className='navigation-shell';tokenShell.appendChild(tokenTrigger);tokenShell.appendChild(tokenPanel);elements.get('app').appendChild(tokenShell);
  selectorNodes.set('.brand-tokens',tokenTrigger);selectorNodes.set('.token-popover',tokenPanel);selectorNodes.set('.navigation-shell',tokenShell);
  globalThis.document=document;
- const context=vm.createContext({withApprovedReports,...ui,...story,...settings,...workspace,...token,...colors,...body,...family,...building,...reputation,...quests,...rivals,...npcRelationships,...devMode,...worldCurrency,...abilities,...seeds,...writingCheck,document,navigator:{clipboard:{writeText:async(text)=>{context.copiedText=text;}}},window:{location:{search:''},innerWidth:1280,innerHeight:900,scrollY:0,scrollTo(){},addEventListener(type,fn){const list=winListeners.get(type)||[];list.push(fn);winListeners.set(type,list);},removeEventListener(){}},
+ const context=vm.createContext({withApprovedReports,...ui,...story,...settings,...workspace,...token,...colors,...body,...family,...building,...reputation,...quests,...rivals,...npcRelationships,...devMode,...worldCurrency,...abilities,...seeds,...writingCheck,...systems,...systemSwitch,document,navigator:{clipboard:{writeText:async(text)=>{context.copiedText=text;}}},window:{location:{search:''},innerWidth:1280,innerHeight:900,scrollY:0,scrollTo(){},addEventListener(type,fn){const list=winListeners.get(type)||[];list.push(fn);winListeners.set(type,list);},removeEventListener(){}},
   localStorage:{getItem:key=>storage.get(key)||null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)},
   JSON,structuredClone,Blob,URLSearchParams,URL:{createObjectURL(blob){const url=`blob:smoke-${++urlID}`;blobs.set(url,blob);return url;},revokeObjectURL(){}},
   setTimeout(fn,delay=0){const id=++timerID;timers.set(id,{fn,delay});return id;},clearTimeout:id=>timers.delete(id),console,

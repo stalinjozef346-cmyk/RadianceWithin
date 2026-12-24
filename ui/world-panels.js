@@ -2,17 +2,21 @@
 // plus, while tracking is on, what this chat's story replies changed (see
 // world-model.js). The author's first edit takes the story's changes so far
 // into the stored values.
-import { icon as sharedIcon, esc, card, badge, editedField, get, initialOf, touched } from './ui.js';
+import { icon as sharedIcon, esc, card, editedField, get, touched } from './ui.js';
 import {
-  cardSignature, ARC_PHASES, CARD_FEEDS, CARD_LIMITS, FEED_PART, NPC_FIELDS, OFFSCREEN_LAPSE, OFFSCREEN_LIMIT, PLAYER_FIELDS, SCENE_FIELDS, SCENE_PACES, SCENE_PART, SEASON_NAMES, WORLD_ABSORBED_MAX, WORLD_LIMITS, WORLD_PARTS,
-  belongingsParts, cardFeed, cardValue, emptyPerson, formatAmount, handsParts, normalizeCard, normalizeOff, conditionOf, partTracked, placeLabel, placeOf, projectWorld, recordChange, sameCurrency, sameItem, sameLabel, sameName, storedWorld, threadList, trackedReplies, wealthRows, worldPrompt, worldValues,
+  cardSignature, ARC_PHASES, CARD_FEEDS, CARD_LIMITS, FEED_PART, NPC_FIELDS, OFFSCREEN_LAPSE, PLAYER_FIELDS, SCENE_FIELDS, SCENE_PACES, SEASON_NAMES, WORLD_ABSORBED_MAX, WORLD_LIMITS, WORLD_PARTS,
+  belongingsParts, cardFeed, cardValue, emptyPerson, handsParts, normalizeCard, normalizeOff, partTracked, placeOf, projectWorld, rebaseWorld, recordChange, sameCurrency, sameItem, sameLabel, sameName, startingWorld, threadList, trackedReplies, wealthRows, worldPrompt, worldValues,
 } from './world-model.js';
-import { changeHistory, itemTitle } from './inventory-log.js';
-import { addMinutes, clockValue, sceneTime, storyClock, CLOCK_GAP_CAP } from './world-clock.js';
+import { addMinutes, clockValue, sceneTime, storyClock } from './world-clock.js';
 import { findStatusBlock } from './card-status.js';
 import { storyPeople } from './story-people.js';
 // Planted Seeds is a sealed section of this page (seeds.js reads the story time from here).
 import { renderSeedsSection } from './seeds.js';
+import { bondsTracked } from './bonds-model.js';
+import { bondsView } from './bonds-panels.js';
+import { getCurrencies, renderCurrencies } from './world-currency.js';
+// The World State window's own panels: both pages draw them, with their edit buttons.
+import { renderLiveInventory, renderLiveWorld } from './live-panels.js';
 
 const icon = name => sharedIcon(({ edit: 'pen', x: 'close' })[name] || name);
 const btn = (label, action, extra = '', className = 'btn') => `<button type="button" class="${esc(className)}" data-action="${esc(action)}" ${extra}>${label}</button>`;
@@ -67,9 +71,11 @@ function cardReadings(state) {
 // The story clock moves only with the story, never with real time (an older chat's
 // world.clockRuns is ignored).
 const clockRuns = () => false;
+// Every update in the chat, those of a paused part too; null while the chat was not read.
+const chatReplies = state => { const replies = hostWorld(state)?.replies; return Array.isArray(replies) ? replies : null; };
 // The world as shown: stored values plus this chat's story changes, with the
 // story clock run on to now.
-export function worldView(state, replies = worldReplies(state), now = Date.now()) {
+export function worldView(state, replies = worldReplies(state), now = Date.now(), all = chatReplies(state)) {
   const user = userName(state), host = hostWorld(state);
   const listed = normalizeCard(get(state, 'world.card', []));
   // The status block only counts while tracking is on, as story replies do.
@@ -80,7 +86,8 @@ export function worldView(state, replies = worldReplies(state), now = Date.now()
   }).filter(Boolean) : [];
   const stamps = Array.isArray(host?.stamps) ? host.stamps.map(ms => Number.isFinite(ms) && ms > 0 ? ms : NaN) : [];
   const running = { runs: clockRuns(state), savedStamp: get(state, 'world.savedStamp', 0), savedAt: get(state, 'world.savedAt', -1), stamps };
-  const view = projectWorld(storedWorld(state.values), replies, { absorbed: get(state, 'world.absorbed', []), playerNames: user ? [user] : [], currencies: get(state, 'world.currencies', []),
+  const { stored, from } = startingWorld(state.values, all), aliases = Array.isArray(host?.aliases) ? host.aliases : [];
+  const view = projectWorld(stored, replies, { from, absorbed: get(state, 'world.absorbed', []), playerNames: [user, ...aliases].filter(Boolean), currencies: get(state, 'world.currencies', []),
     tail: { index: get(state, 'world.tailIndex', -1), keys: get(state, 'world.tailKeys', []) },
     latest: latestOf(state), off: get(state, 'world.off', []), card, savedAt: get(state, 'world.savedAt', -1), savedCard: get(state, 'world.savedCard', null), running });
   const clock = storyClock(view, { ...running, now });
@@ -128,39 +135,43 @@ function markSaved(api) {
 // world: for a change after which something no longer feeds it.
 function keepCurrent(api) {
   const view = absorbWorld(api);
-  Object.assign(api.state.values, worldValues(view));
-  markSaved(api);
+  store(api, view);
   return view;
+}
+// The last reply taken in can still be swiped or deleted: what the world was without it, as it was
+// before the author's change that is being made (`undo.full` is the world they saw).
+let undo = null;
+function store(api, view, change) {
+  const v = api.state.values;
+  Object.assign(v, worldValues(view));
+  v['world.before'] = undo && { index: undo.index, keys: undo.keys, values: worldValues(rebaseWorld(undo.before, undo.full, view, change)) };
+  undo = null;
+  markSaved(api);
 }
 // The author's own change takes everything the story has done so far into
 // the stored values. Those replies then count once, even after a swipe.
 function absorbWorld(api) {
-  const replies = worldReplies(api.state), view = worldView(api.state, replies), v = api.state.values;
+  const replies = worldReplies(api.state), view = worldView(api.state, replies), v = api.state.values, all = chatReplies(api.state) ?? [];
+  const newest = Math.max(-1, ...all.map(reply => reply.index)), earlier = reply => reply.index !== newest;
+  undo = newest < 0 ? null : { index: newest, keys: all.filter(reply => !earlier(reply)).map(reply => reply.key), full: structuredClone(view), before: worldView(api.state, replies.filter(earlier), Date.now(), all.filter(earlier)) };
   if (!replies.length) return view;
+  // A swiped version that is not in the saved world any more counts again when it comes back.
+  const { gone } = startingWorld(v, all);
   Object.assign(v, worldValues(view));
   markSaved(api);
-  v['world.absorbed'] = [...new Set([...get(api.state, 'world.absorbed', []), ...replies.map(reply => reply.key)])].slice(-WORLD_ABSORBED_MAX);
+  v['world.absorbed'] = [...new Set([...get(api.state, 'world.absorbed', []).filter(key => !gone.includes(key)), ...replies.map(reply => reply.key)])].slice(-WORLD_ABSORBED_MAX);
   // The latest reply taken in, and its Inventory blocks: a new version of them must not count items and money again.
   const last = Math.max(...replies.map(reply => reply.index));
   v['world.tailIndex'] = last;
   v['world.tailKeys'] = replies.filter(reply => reply.index === last && reply.part !== 'world').map(reply => reply.key).slice(-16);
   return view;
 }
-function save(api, view, message, focus) {
-  Object.assign(api.state.values, worldValues(view));
-  markSaved(api);
+function save(api, view, message, focus, change) {
+  store(api, view, change);
   api.closeModal();
   changed(api, message, focus);
 }
 
-const TRACKED_TEXT = {
-  world: 'Each reply receives the current scene in the original World State lines, then reports only what changed in a hidden block. The Inventory has its own switch.',
-  inventory: 'Each reply receives your belongings and money, then reports only what came in, went out or moved in a hidden block. The World State has its own switch.',
-};
-function trackingRow(state, part) {
-  const on = tracking(state, part);
-  return `<div class="setting-row"><div class="setting-copy"><span class="setting-label">Let the story keep track</span><p>${TRACKED_TEXT[part]}</p></div><button type="button" class="switch ${on ? 'on' : ''}" role="switch" aria-checked="${on}" aria-label="Let the story keep track" data-action="world:tracking" data-part="${part}"><span></span></button></div>`;
-}
 const EVENT_TEXT = {
   'cast-full': at => `Reply ${at} named someone new while ${WORLD_LIMITS.cast} people were already in the scene, so they were left out.`,
   'items-full': at => `Reply ${at} added an item while the inventory already held ${WORLD_LIMITS.items} kinds of items, so it was left out.`,
@@ -171,11 +182,8 @@ const EVENT_TEXT = {
 };
 const PART_EVENTS = { world: ['cast-full', 'threads-full'], inventory: ['items-full', 'wealth-full', 'item-unknown', 'replaced'] };
 function trackingStatus(state, view, part) {
-  const name = part === 'world' ? 'World State' : 'Inventory';
   if (!state.host) return note(`In a chat with the Radiance Within preset selected, each story reply receives ${part === 'world' ? 'the scene' : 'your belongings'} and reports what changed. This page shows the sample ${part === 'world' ? 'scene' : 'inventory'}.`);
-  if (!tracking(state, part)) return note('Tracking is paused for this chat. Story replies do not receive this, and only you change it.');
-  if (!order(state).includes(part)) return note(`The ${name} block is not in your block stack, so story replies do not receive or update it.`) + `<div class="s-card-actions">${btn(`${icon('plus')} Add the ${name} block`, 'story:block-add', `data-id="${part}"`, 'btn small')}</div>`;
-  if (state.host.releaseStatus?.state === 'not-selected') return note('Tracking is on, but the Radiance Within preset is not selected in SillyTavern, so story replies do not receive this yet.');
+  if (state.host.releaseStatus?.state === 'not-selected') return note('The Radiance Within preset is not selected in SillyTavern, so story replies do not receive this yet.');
   // After your own edit the replies are taken in, so the history still knows the last one.
   const lastChange = part === 'world' ? view.lastWorld : view.lastInventory ?? view.log.filter(entry => !entry.own).at(-1)?.at ?? null;
   const lines = [`Tracking this chat${lastChange != null ? `: last change in reply ${lastChange}` : ''}.`];
@@ -188,74 +196,52 @@ function trackingStatus(state, view, part) {
     : `${dropped} ${dropped === 1 ? 'line was' : 'lines were'} left out because ${dropped === 1 ? 'it' : 'they'} named someone else’s belongings or money, or a line this page does not keep.`);
   return note(esc(lines.join(' ')));
 }
-const promptButton = `<div class="s-card-actions">${btn(`${icon('eye')} See what the AI receives`, 'world:prompt', '', 'btn secondary')}</div>`;
+// What the story tracking does now, and what replies receive; `more`: another button beside it.
+const trackingCard = (state, view, part, more = '') => card('Story tracking', '', `${trackingStatus(state, view, part)}<div class="s-card-actions">${btn(`${icon('eye')} See what the AI receives`, 'world:prompt', '', 'btn secondary')}${more}</div>`, 'w-tracking');
 
 // ----------------------------------------------------------- World State --
-const fact = (label, value, empty = 'Not recorded') => `<div><dt>${esc(label)}</dt><dd class="${value ? '' : 'is-unset'}">${esc(value || empty)}</dd></div>`;
-const since = at => Number.isSafeInteger(at) ? `<span class="w-updated">${icon('spark')}Reply ${esc(at)}</span>` : '';
+const since = at => Number.isSafeInteger(at) ? `<span class="w-since">Reply ${esc(at)}</span>` : '';
 const nameAttr = name => `data-name="${esc(name)}"`;
-// Mood heads the card; agenda, hands and opinion come before position and outfit.
-const PERSON_ORDER = ['agenda', 'hands', 'opinion', 'position', 'outfit'].map(id => NPC_FIELDS.find(field => field.id === id));
-function personCard(person) {
-  const rows = PERSON_ORDER.filter(field => partOn(field.id)).map(field => fact(field.label, person[field.id], field.id === 'hands' ? 'Nothing noted' : 'Not recorded')).join('');
-  return `<article class="w-person"><header><span class="w-initial" aria-hidden="true">${esc(initialOf(person.name))}</span><div><h4>${esc(person.name)}</h4>${person.mood && partOn('mood') ? `<span class="w-mood">${esc(person.mood)}</span>` : ''}</div>${since(person.updatedAt)}</header>
-    ${rows ? `<dl class="w-facts">${rows}</dl>` : ''}
-    <div class="w-actions">${btn(`${icon('edit')} Edit`, 'world:person-edit', `${nameAttr(person.name)} ${focusAttr('person', person.name, 'edit')}`, 'btn small')}${partOn('offscreen') ? btn('Stepped away', 'world:person-away', `${nameAttr(person.name)} ${focusAttr('person', person.name, 'away')}`, 'btn small') : ''}${btn('Remove', 'world:person-remove', nameAttr(person.name), 'btn small text-danger')}</div></article>`;
+// The quiet buttons on a card: a word, or a small picture with its words on hover.
+const tool = (label, action, extra = '', tone = '') => btn(label, action, extra, `w-tool${tone ? ` ${tone}` : ''}`);
+const pen = (symbol, label, action, extra = '', tone = '') => btn(icon(symbol), action, `title="${esc(label)}" aria-label="${esc(label)}" ${extra}`, `w-pen${tone ? ` ${tone}` : ''}`);
+// Which folds are open, by id, so a change that redraws the page leaves them as they were.
+const folds = {};
+let foldsWatched = false;
+function watchFolds() {
+  if (foldsWatched || !globalThis.document?.addEventListener) return;
+  foldsWatched = true;
+  document.addEventListener('toggle', event => { const id = event.target?.dataset?.rpFold; if (id) folds[id] = event.target.open; }, true);
 }
-// Which parts are on, for the page being drawn. People's fields use the detail parts.
-let drawing = new Set();
-const PERSON_PART = { outfit: 'outfit', position: 'position', condition: 'condition', hands: 'hands', mood: 'feelings', agenda: 'agenda', opinion: 'opinion' };
-const partOn = id => !drawing.has(PERSON_PART[id] || id);
-const sceneOn = id => !drawing.has(SCENE_PART[id] || id);
-
-// ------------------------------------------------------------ story clock --
-// The page's clocks tick once a second while one is on screen. Each holds the
-// time up to the last message and when that was; the live gap counts up to
-// the same cap the story uses.
-let ticker = null;
-function tickClocks() {
-  const doc = globalThis.document;
-  const face = doc?.querySelector?.('[data-world-clock]');
-  if (!face) { clearInterval(ticker); ticker = null; return; }
-  const now = Date.now(), since = Number(face.dataset.since), runs = face.dataset.runs === '1';
-  let shown = { date: face.dataset.date || '', clock: face.dataset.base || '' };
-  if (runs && since > 0 && shown.clock) shown = addMinutes(shown, Math.floor(Math.min(Math.max(0, now - since), CLOCK_GAP_CAP) / 60000));
-  for (const node of doc.querySelectorAll('[data-clock-text]')) if (node.textContent !== (shown.clock || '--:--')) node.textContent = shown.clock || '--:--';
-  for (const node of doc.querySelectorAll('[data-clock-date]')) if (shown.date && node.textContent !== shown.date) node.textContent = shown.date;
-  const label = `Story time ${shown.clock || 'not set'}${shown.date ? `, ${shown.date}` : ''}`;
-  if (face.getAttribute('aria-label') !== label) face.setAttribute('aria-label', label);
-  face.classList.toggle('is-tick', runs && Math.floor(now / 1000) % 2 === 0);
-}
-function startTicker() {
-  if (ticker || typeof setInterval !== 'function' || !globalThis.document?.querySelector) return;
-  ticker = setInterval(tickClocks, 1000);
-  ticker?.unref?.();
+const presentOf = view => view.cast.filter(person => person.present);
+// The bonds that moved in the latest reply stand among its changes, as in the window.
+function bondsNow(state) {
+  try { return bondsTracked(state.values) ? { tracking: true, view: bondsView(state) } : null; } catch { return null; }
 }
 function clockSource(state, view) {
-  if (!view.clock.clock) return 'Not set yet. Set it here, or the next story reply sets it.';
+  if (!view.clock.clock) return '';
   const fed = view.fed.time ?? view.fed.clock;
   if (Number.isSafeInteger(fed) && fed === view.clockIndex) return `From the character’s status block in message ${fed + 1}.`;
   if (Number.isSafeInteger(view.clockIndex)) return `Set by the story in message ${view.clockIndex + 1}.`;
   return get(state, 'world.savedStamp', 0) > 0 ? 'Set on this page.' : 'From the saved scene.';
 }
-function clockCard(state, view) {
-  const runs = clockRuns(state), clockOn = sceneOn('clock'), dateOn = sceneOn('date');
-  const clock = clockOn ? view.clock : { ...view.clock, clock: '', running: false };
-  const running = clockOn && clock.running;
-  const status = !clockOn ? 'The clock is switched off below, under What the World State tracks.'
-    : !clock.clock ? clockSource(state, view)
-    : !runs ? 'Moves only with the story: it changes when a reply or you set it.'
-    : running ? 'Running in real time. Time away from the chat counts for at most 30 minutes.'
-    : 'It starts running once the story or you set it in this chat.';
-  const face = `<div class="w-clock-face ${running ? 'is-running' : ''}" role="timer" aria-label="Story time ${esc(clock.clock || 'not set')}${dateOn && clock.date ? `, ${esc(clock.date)}` : ''}" data-world-clock data-base="${esc(running ? clock.base : clock.clock)}" data-date="${esc(dateOn ? (running ? clock.baseDate : clock.date) : '')}" data-since="${esc(running ? clock.since : 0)}" data-runs="${running ? 1 : 0}">
-      <span class="w-clock-digits"><span data-clock-text>${esc(clock.clock || '--:--')}</span></span>
-      <span class="w-clock-24" aria-hidden="true"><span class="w-clock-led"></span>24H</span>
-      ${dateOn ? `<span class="w-clock-date" data-clock-date>${esc(clock.date || 'No date recorded')}</span>` : ''}</div>`;
-  const actions = clockOn ? `<div class="s-card-actions">${btn(`${icon('clock')} Set the time`, 'world:clock-set', focusAttr('clock-set'), 'btn small')}${btn('+15 min', 'world:clock-add', `data-minutes="15" ${focusAttr('clock-add', '15')}`, 'btn small')}${btn('+1 hour', 'world:clock-add', `data-minutes="60" ${focusAttr('clock-add', '60')}`, 'btn small')}</div>` : (dateOn ? `<div class="s-card-actions">${btn(`${icon('edit')} Set the date`, 'world:clock-set', focusAttr('clock-set'), 'btn small')}</div>` : '');
-  const runRow = clockOn && runs ? `<div class="setting-row"><div class="setting-copy"><span class="setting-label">Run in real time</span><p>Every real minute in play moves the story clock on a minute. The story still jumps it for travel, time skips or sleep.</p></div><button type="button" class="switch ${runs ? 'on' : ''}" role="switch" aria-checked="${runs}" aria-label="Run in real time" data-action="world:clock-runs" ${focusAttr('clock-runs')}><span></span></button></div>` : '';
-  return card('Story clock', 'The time of day on a 24-hour clock, kept apart from the calendar.',
-    `<div class="w-clock">${face}<div class="w-clock-side"><p class="w-clock-status">${esc(status)}</p>${clockOn && clock.clock ? `<p class="w-hint">${esc(clockSource(state, view))}</p>` : ''}${actions}</div></div>${runRow}`);
+// The edit buttons of the World State panel, by place (see renderLiveWorld).
+function worldTools(state, view, off) {
+  const says = clockSource(state, view), awayOn = !off.has('offscreen');
+  return {
+    scene: field => pen('edit', 'Edit scene', 'world:scene-edit', focusAttr('scene-edit', field)),
+    time: () => `<div class="w-tools">${tool('Set time', 'world:clock-set', focusAttr('clock-set'))}${view.scene.clock ? tool('+15 min', 'world:clock-add', `data-minutes="15" ${focusAttr('clock-add', '15')}`) + tool('+1 hour', 'world:clock-add', `data-minutes="60" ${focusAttr('clock-add', '60')}`) : ''}</div>${says ? `<small class="w-said">${esc(says)}</small>` : ''}`,
+    cast: () => off.has('cast') ? '' : tool(`${icon('plus')}Add a person`, 'world:person-new', focusAttr('person-new')),
+    you: () => `<div class="w-tools">${tool('Edit', 'world:player-edit', `aria-label="Edit you" ${focusAttr('player-edit')}`)}<button type="button" class="w-tool" data-nav="inventory">Open Inventory</button>${since(view.player.updatedAt)}</div>`,
+    person: person => `<div class="w-tools">${tool('Edit', 'world:person-edit', `${nameAttr(person.name)} aria-label="${esc(`Edit ${person.name}`)}" ${focusAttr('person', person.name, 'edit')}`)}${awayOn ? tool('Stepped away', 'world:person-away', `${nameAttr(person.name)} ${focusAttr('person', person.name, 'away')}`) : ''}${tool('Remove', 'world:person-remove', `${nameAttr(person.name)} aria-label="${esc(`Remove ${person.name}`)}"`, 'is-danger')}${since(person.updatedAt)}</div>`,
+    away: person => `${person.awayAt ? `<small class="w-said">Since message ${esc(person.awayAt)}</small>` : ''}<div class="w-tools">${tool('Bring back', 'world:person-back', `${nameAttr(person.name)} title="Bring into the scene" ${focusAttr('away', person.name, 'back')}`)}${tool('Edit', 'world:person-edit', `${nameAttr(person.name)} aria-label="${esc(`Edit ${person.name}`)}" ${focusAttr('away', person.name, 'edit')}`)}${tool('Remove', 'world:person-remove', `${nameAttr(person.name)} aria-label="${esc(`Remove ${person.name}`)}"`, 'is-danger')}</div>`,
+    awayNote: () => `<p class="w-hint">Anyone not back within ${OFFSCREEN_LAPSE} messages leaves this list.</p>`,
+    threads: () => `<div class="w-tools">${tool('Edit threads', 'world:scene-edit', focusAttr('scene-edit', 'threads'))}</div>`,
+    foot: () => btn(`${icon('edit')} Edit scene`, 'world:scene-edit', focusAttr('scene-edit'), 'btn btn-sm') + btn('Clear scene', 'world:reset', '', 'btn btn-sm text-danger'),
+  };
 }
+// The window's own panel, on the page.
+const livePanel = html => `<section class="panel w-live-panel"><div class="panel-body w-live">${html}</div></section>`;
 
 // ------------------------------------------------- what the page tracks --
 const GROUPS = [['scene', 'Scene'], ['people', 'People'], ['details', 'Details']];
@@ -314,61 +300,40 @@ export function phaseRow(view, off = new Set()) {
   return boxes.length ? `<div class="w-phases">${boxes.join('')}</div>` : '';
 }
 
+// The page's first card is the World State tab of the World State window with edit
+// buttons on it; below it stand the page's own cards.
 function renderWorldPage(state) {
-  drawing = new Set(normalizeOff(get(state, 'world.off', [])));
-  const view = worldView(state);
-  const present = view.cast.filter(person => person.present), away = view.cast.filter(person => !person.present);
-  const context = state.host ? 'Chat workspace' : 'Local preview';
-  const meta = [
-    sceneOn('date') && view.scene.date ? `<span>${icon('book')}<span data-clock-date>${esc(view.scene.date)}</span></span>` : '',
-    sceneOn('season') && view.scene.season ? `<span data-world-season>${icon('sun')}${esc(view.scene.season)}</span>` : '',
-    sceneOn('clock') && view.scene.clock ? `<span>${icon('clock')}<span data-clock-text>${esc(view.scene.clock)}</span></span>` : '',
-    sceneOn('weather') && view.scene.weather ? `<span>${icon('cloud')}${esc(view.scene.weather)}</span>` : '',
-  ].join('');
-  const player = view.player;
-  if (sceneOn('clock') || sceneOn('date')) setTimeout(startTicker, 0);
-  return `<div class="s-world-overview"><div class="s-world-top"><span class="eyebrow">WORLD STATE</span>${badge(context)}</div>
-    <h3>${esc(sceneOn('location') ? view.scene.location || 'No location recorded' : 'Location not tracked')}</h3>
-    <div class="s-world-meta">${meta}</div>
-    ${sceneOn('mood') && view.scene.mood ? `<p>${esc(view.scene.mood)}</p>` : ''}
-    ${phaseRow(view, drawing)}
-    ${partOn('threads') && view.threads.length ? `<div class="w-threads"><span>${icon('flag')}Open threads</span><ul>${view.threads.map(thread => `<li>${esc(thread)}</li>`).join('')}</ul></div>` : ''}
-    <div class="s-card-actions">${btn(`${icon('edit')} Edit scene`, 'world:scene-edit', focusAttr('scene-edit'), 'btn primary')}${btn('Clear scene', 'world:reset', '', 'btn text-danger')}</div></div>` +
-    (sceneOn('clock') || sceneOn('date') ? clockCard(state, view) : '') +
-    card('Story tracking', 'The scene, the people in it and what is in their hands. Nobody’s inventory is part of the World State.', trackingRow(state, 'world') + trackingStatus(state, view, 'world') + promptButton) +
-    (partOn('player') ? card('You', 'What your character wears, where they are, how they are, and only what is in their hands. Everything else you carry is on the Inventory page.',
-      `<div class="w-player">${since(player.updatedAt)}<dl class="w-facts">${PLAYER_FIELDS.filter(field => partOn(field.id)).map(field => fact(field.label, player[field.id], field.id === 'hands' ? 'Nothing noted' : 'Not recorded')).join('') || '<div><dd class="is-unset">Every detail about you is switched off.</dd></div>'}</dl></div>
-      <div class="s-card-actions">${btn(`${icon('edit')} Edit`, 'world:player-edit', focusAttr('player-edit'), 'btn small')}<button type="button" class="btn small" data-nav="inventory">${icon('archive')} Open Inventory</button></div>`) : '') +
-    (partOn('cast') ? card(`In the scene · ${present.length}`, 'Each person’s mood, agenda, what is in their hands, and their opinion of you. What they own stays unknown until the story shows it.',
-      (present.length ? `<div class="w-people">${present.map(personCard).join('')}</div>` : '<p class="w-empty">No one else is recorded in this scene.</p>') +
-      `<div class="s-card-actions">${btn(`${icon('plus')} Add a person`, 'world:person-new', focusAttr('person-new'), 'btn secondary')}</div>`) : '') +
-    (partOn('cast') && partOn('offscreen') && away.length ? card(`Stepped away · ${away.length}`, `People who stepped out and will be back soon, at most ${OFFSCREEN_LIMIT}. Anyone not back within ${OFFSCREEN_LAPSE} messages leaves this list, and someone who leaves for a long time is not listed at all.`,
-      `<ul class="w-away">${away.map(person => `<li><div><strong>${esc(person.name)}</strong><span>${esc(person.note || 'Stepped away')}</span>${person.awayAt ? `<span class="w-away-since">since message ${esc(person.awayAt)}</span>` : ''}${person.opinion && partOn('opinion') ? `<span class="w-away-opinion">Opinion of you: ${esc(person.opinion)}</span>` : ''}</div>${since(person.updatedAt)}<div class="w-actions">${btn('Bring into the scene', 'world:person-back', `${nameAttr(person.name)} ${focusAttr('away', person.name, 'back')}`, 'btn small')}${btn(`${icon('edit')} Edit`, 'world:person-edit', `${nameAttr(person.name)} ${focusAttr('away', person.name, 'edit')}`, 'btn small')}${btn('Remove', 'world:person-remove', nameAttr(person.name), 'btn small text-danger')}</div></li>`).join('')}</ul>`) : '') +
-    renderSeedsSection(state) + statusCard(state) + partsCard(state);
+  watchFolds();
+  const view = worldView(state), off = offList(state);
+  const live = { off, folds, user: userName(state), changes: state.host?.worldChanges ?? null, bonds: bondsNow(state), tools: worldTools(state, view, off) };
+  return livePanel(renderLiveWorld(state, { world: view, people: off.has('cast') ? [] : presentOf(view) }, live)) +
+    renderSeedsSection(state) + trackingCard(state, view, 'world') + statusCard(state) + partsCard(state);
 }
 
 // -------------------------------------------------------------- Inventory --
+// The edit buttons of the Inventory panel, by place (see renderLiveInventory).
+function inventoryTools(state, view, rows) {
+  const wealthKey = row => row === undefined || row.currency === rows[0]?.currency ? focusAttr('wealth') : focusAttr('wealth', row.currency);
+  const full = view.items.length >= WORLD_LIMITS.items;
+  return {
+    coin: row => pen('edit', 'Edit wealth', 'world:wealth-edit', wealthKey(row)),
+    money: () => `<div class="w-no-money"><p class="rp-drawer-empty">No money is recorded yet.</p>${tool('Edit wealth', 'world:wealth-edit', wealthKey())}</div>`,
+    currencies: () => currencyFold(state),
+    items: () => tool(`${icon('plus')}Add an item`, 'world:item-new', `${focusAttr('item-new')}${full ? ` title="${esc(`At most ${WORLD_LIMITS.items} kinds of items`)}"` : ''}`),
+    item: item => `<div class="w-item-tools">${pen('minus', `One ${item.name} less`, 'world:item-less', `${nameAttr(item.name)} ${focusAttr('item', item.name, 'less')}`)}${pen('plus', `One more ${item.name}`, 'world:item-more', `${nameAttr(item.name)} ${focusAttr('item', item.name, 'more')}${item.qty >= WORLD_LIMITS.qty ? ' disabled' : ''}`)}${pen('edit', `Edit ${item.name}`, 'world:item-edit', `${nameAttr(item.name)} ${focusAttr('item', item.name, 'edit')}`)}${pen('x', `Remove ${item.name}`, 'world:item-remove', nameAttr(item.name), 'is-danger')}</div>`,
+  };
+}
+// The names of this story's money, right under the money itself.
+function currencyFold(state) {
+  const names = getCurrencies(state);
+  return `<details class="rp-drawer w-currency-fold" data-rp-fold="currencies"${folds.currencies ? ' open' : ''}><summary data-focus-key="fold:currencies">${icon('gem')}<span class="rp-drawer-title">Story currencies</span>${names.length ? `<span class="rp-drawer-count">${names.length}</span><span class="rp-drawer-preview">${esc(names.join(', '))}</span>` : ''}${icon('down')}</summary><div class="rp-drawer-body">${renderCurrencies(state)}</div></details>`;
+}
 function renderInventoryPage(state) {
-  const view = worldView(state);
-  const rows = wealthRows(view, get(state, 'world.currencies', []));
-  const carried = rows.filter(row => row.amount > 0);
-  const count = view.items.reduce((sum, item) => sum + item.qty, 0);
-  const places = new Set(view.items.map(item => placeOf(item.note).toLowerCase()).filter(Boolean)).size;
-  return `<div class="s-world-overview w-inventory-top"><div class="s-world-top"><span class="eyebrow">INVENTORY</span>${badge(state.host ? 'Chat workspace' : 'Local preview')}</div>
-    <h3>Everything your character carries</h3>
-    <div class="s-world-meta"><span>${icon('archive')}${view.items.length} ${view.items.length === 1 ? 'kind of item' : 'kinds of items'} · ${count} in all${places ? ` · ${places} ${places === 1 ? 'place' : 'places'}` : ''}</span><span>${icon('gem')}${carried.length ? esc(carried.map(row => `${formatAmount(row.amount)} ${row.currency}`).join(' · ')) : 'No money carried'}</span></div>
-    <p>Only yours. Other characters’ belongings are never tracked; you find them out in the story.</p></div>` +
-    card('Wealth', 'Only the money your character carries right now. Money in a bank, a house or a chest is not counted.',
-      (rows.length ? `<div class="w-wealth">${rows.map(row => `<div class="w-coin ${row.amount > 0 ? '' : 'is-empty'}"><span>${esc(row.currency)}</span><strong>${esc(formatAmount(row.amount))}</strong></div>`).join('')}</div>`
-        : '<p class="w-empty">No currencies yet. Add one here, or set your story currencies in Settings.</p>') +
-      `<div class="s-card-actions">${btn(`${icon('edit')} Edit wealth`, 'world:wealth-edit', focusAttr('wealth'), 'btn small')}<button type="button" class="btn small" data-nav="settings">${icon('settings')} Story currencies</button></div>`) +
-    card(`Items · ${view.items.length} of ${WORLD_LIMITS.items}`, 'Every item your character has on them or left somewhere safe, with where it is kept and how they got it. What is in their hands right now is on the World State page.',
-      (view.items.length ? `<ul class="w-items">${view.items.map(item => `<li><div><strong>${esc(itemTitle(item.name))}</strong>${item.qty > 1 ? `<span class="w-qty">×${esc(item.qty)}</span>` : ''}${item.note ? `<span class="w-where">${esc([placeLabel(item.note), conditionOf(item.note)].filter(Boolean).join(' · ') || item.note)}</span>` : ''}${item.why ? `<span class="w-why">${esc(itemTitle(item.why))}</span>` : ''}</div>${since(item.addedAt)}<div class="w-actions"><span class="w-step">${btn(icon('minus'), 'world:item-less', `${nameAttr(item.name)} ${focusAttr('item', item.name, 'less')} aria-label="${esc(`One ${item.name} less`)}" title="One less"`, 'btn small')}${btn(icon('plus'), 'world:item-more', `${nameAttr(item.name)} ${focusAttr('item', item.name, 'more')} aria-label="${esc(`One more ${item.name}`)}" title="One more"${item.qty >= WORLD_LIMITS.qty ? ' disabled' : ''}`, 'btn small')}</span>${btn(`${icon('edit')} Edit`, 'world:item-edit', `${nameAttr(item.name)} ${focusAttr('item', item.name, 'edit')}`, 'btn small')}${btn('Remove', 'world:item-remove', nameAttr(item.name), 'btn small text-danger')}</div></li>`).join('')}</ul>`
-        : '<p class="w-empty">Nothing is recorded yet.</p>') +
-      `<div class="s-card-actions">${btn(`${icon('plus')} Add an item`, 'world:item-new', focusAttr('item-new'), 'btn secondary')}</div>`) +
-    card('What happened', 'What came in, went out or moved, newest first. Your own changes are marked.', changeHistory(view.log, { shown: 10, empty: 'Nothing yet. What the story adds, uses up or moves is listed here with the reason.' })) +
-    card('Story tracking', 'Each reply receives your inventory and money, and reports only what was gained, lost or spent.', trackingRow(state, 'inventory') + trackingStatus(state, view, 'inventory') +
-      `<div class="s-card-actions">${btn(`${icon('eye')} See what the AI receives`, 'world:prompt', '', 'btn secondary')}${view.items.length || view.wealth.length || view.log.length ? btn('Start over', 'world:inventory-reset', focusAttr('inventory-reset'), 'btn text-danger') : ''}</div>`);
+  watchFolds();
+  const view = worldView(state), currencies = get(state, 'world.currencies', []), rows = wealthRows(view, currencies);
+  const live = { off: offList(state), folds, currencies, changes: state.host?.worldChanges ?? null, worldPaused: !worldParts(state).world, tools: inventoryTools(state, view, rows) };
+  return livePanel(renderLiveInventory(state, { world: view }, live)) +
+    trackingCard(state, view, 'inventory', view.items.length || view.wealth.length || view.log.length ? btn('Start over', 'world:inventory-reset', focusAttr('inventory-reset'), 'btn text-danger') : '');
 }
 
 export function renderWorldPanels(page, state) {
@@ -441,21 +406,18 @@ export function handleWorldAction(action, el, api) {
     // Turning tracking off keeps what the story and the status block have done so far.
     if (on) keepCurrent(api);
     else {
-      // What replies wrote while this was paused stays left out.
+      // What replies wrote while this was off stays left out.
       const missed = (api.state.host?.worldState?.replies ?? []).filter(reply => (reply?.part === 'inventory') === (part === 'inventory') && typeof reply?.key === 'string').map(reply => reply.key);
       v['world.absorbed'] = [...new Set([...get(api.state, 'world.absorbed', []), ...missed])].slice(-WORLD_ABSORBED_MAX);
     }
     v[`${part}.tracking`] = !on;
     v[`${other}.tracking`] = otherOn;
-    changed(api, part === 'inventory' ? on ? 'Inventory tracking is paused for this chat. Everything in it is kept.' : 'The story keeps track of your belongings again.'
-      : on ? 'World State tracking is paused for this chat. The story’s changes so far are kept.' : 'The story keeps track of the scene again.');
+    changed(api, part === 'inventory' ? on ? 'Inventory is off for this chat. Everything in it is kept.' : 'Inventory is on.'
+      : on ? 'World State is off for this chat. Everything recorded so far is kept.' : 'World State is on.');
   } else if (a === 'prompt') {
     const view = worldView(api.state), preview = !api.state.host;
-    // While paused, this is what replies would receive once tracking is on again.
-    const shown = { world: order(api.state).includes('world'), inventory: order(api.state).includes('inventory') };
-    const pausedParts = [['world', 'World State'], ['inventory', 'Inventory']].filter(([part]) => shown[part] && !tracking(api.state, part)).map(([, name]) => name);
-    const text = worldPrompt(view, { user: userName(api.state), ...shown, off: get(api.state, 'world.off', []), card: get(api.state, 'world.card', []), cardTitle: get(api.state, 'world.cardTitle', ''), clockRunning: view.clock.running, clockRuns: clockRuns(api.state), known: storyPeople(api.state, userName(api.state)) });
-    api.modal({ title: 'What the AI receives', size: 'wide', body: `${preview ? note('In a chat, each story reply receives this text. {{user}} becomes your persona’s name.') : pausedParts.length ? note(`${pausedParts.join(' and ')} tracking is paused, so replies do not receive ${pausedParts.length > 1 ? 'this' : 'that part'} now. This is what they would receive.`) : ''}${text ? `<pre class="s-notebook-prompt">${esc(text)}</pre>` : note('Neither the World State nor the Inventory block is in your block stack, so replies receive nothing.')}`, footer: btn('Close', 'close-modal', '', 'btn secondary') });
+    const text = worldPrompt(view, { user: userName(api.state), ...worldParts(api.state), off: get(api.state, 'world.off', []), card: get(api.state, 'world.card', []), cardTitle: get(api.state, 'world.cardTitle', ''), clockRunning: view.clock.running, clockRuns: clockRuns(api.state), known: storyPeople(api.state, userName(api.state)) });
+    api.modal({ title: 'What the AI receives', size: 'wide', body: `${preview ? note('In a chat, each story reply receives this text. {{user}} becomes your persona’s name.') : ''}${text ? `<pre class="s-notebook-prompt">${esc(text)}</pre>` : note('World State and Inventory are off, so replies receive nothing about them.')}`, footer: btn('Close', 'close-modal', '', 'btn secondary') });
   } else if (a === 'scene-edit') {
     const view = worldView(api.state);
     api.modal({ title: 'Edit the scene', body: `<div class="s-modal-form" data-guard-changes>${SCENE_FIELDS.map(field => sceneField(field, view.scene[field.id] || '')).join('')}${modalField('scene-threads', 'Open threads', view.threads.join('\n'), 'textarea', 'One goal per line')}</div>`, footer: footer('Save scene', 'world:scene-save') });
@@ -480,10 +442,10 @@ export function handleWorldAction(action, el, api) {
   } else if (a === 'clock-add') {
     const minutes = Number(el.dataset.minutes);
     if (!Number.isSafeInteger(minutes) || minutes <= 0) return true;
+    if (!worldView(api.state).scene.clock) { api.toast('Set the story time first.', { error: true }); return true; }
     const view = absorbWorld(api);
-    if (!view.scene.clock) { api.toast('Set the story time first.', { error: true }); return true; }
     Object.assign(view.scene, addMinutes(view.scene, minutes));
-    save(api, view, `The story time is ${view.scene.clock}${view.scene.date ? `, ${view.scene.date}` : ''}.`, [['clock-add', String(minutes)]]);
+    save(api, view, `The story time is ${view.scene.clock}${view.scene.date ? `, ${view.scene.date}` : ''}.`, [['clock-add', String(minutes)]], { minutes });
   } else if (a === 'part') {
     const part = WORLD_PARTS.find(item => item.id === el.dataset.part);
     if (!part) return true;
@@ -716,7 +678,7 @@ export function handleWorldAction(action, el, api) {
       if (same) { api.toast(`${same.currency} is already listed. Change its amount above.`, { error: true }); return true; }
       next.push({ currency: extra, amount: value, edited: true });
     }
-    // Story currencies stay listed from Settings at 0; any other currency at 0 is dropped.
+    // The story currencies stay listed at 0; any other currency at 0 is dropped.
     const amountIn = (wealth, currency) => wealth.find(entry => sameCurrency(entry.currency, currency))?.amount ?? 0;
     // Money the story spent or found while the editor was open stays as the story left it.
     const after = wealth => [...next.map(row => ({ currency: row.currency, amount: row.edited ? row.amount : amountIn(wealth, row.currency) })), ...wealth.filter(entry => !next.some(row => sameCurrency(row.currency, entry.currency)))].filter(row => row.amount > 0).map(({ currency, amount }) => ({ currency, amount }));

@@ -5,8 +5,7 @@
 import { icon, esc, card, toggle, choice, get, badge } from './ui.js';
 import { WRITING_KINDS, WRITING_LIMITS, WRITING_SAMPLE, WRITING_WINDOWS, scanWriting, writingNote, writingWindow } from './writing-check-model.js';
 
-const on = state => get(state, 'writing.enabled', true) !== false;
-const noteOn = state => on(state) && get(state, 'writing.note', true) !== false;
+const noteOn = state => get(state, 'writing.note', true) !== false;
 const ignored = state => { const list = get(state, 'writing.ignore', []); return Array.isArray(list) ? list.filter(item => typeof item === 'string') : []; };
 const replyText = list => list.length === 1 ? `Reply ${list[0] + 1}` : `Replies ${list.slice(0, -1).map(index => index + 1).join(', ')} and ${list.at(-1) + 1}`;
 const labelOf = key => { const [kind, ...rest] = String(key).split(':'); const text = rest.join(':'); return `${WRITING_KINDS[kind]?.title ?? 'Finding'}${text && text !== 'all' && !/^\d+$/.test(text) ? `: “${text}”` : ''}`; };
@@ -37,11 +36,8 @@ function finding(item, state) {
 
 export function renderWritingCheck(state) {
   const settings = card('Writing check', 'Reads this chat’s recent story replies in the background for the habits the Radiance Within Writing Style already names. It runs here in the workspace’s own code: no model is called, nothing is sent anywhere and no reply is ever changed.',
-    toggle('writing.enabled', 'Check recent replies', 'Looks again whenever a story reply starts and whenever this page opens.', state, true) +
-    `<div class="${on(state) ? '' : 's-dimmed'}">` +
     toggle('writing.note', 'Quiet reminder for the next reply', 'When a habit keeps coming back, the next roleplay reply receives a short note that points to the preset’s own rule. It is never shown in the chat, and an OOC reply ignores it.', state, true) +
-    `<div class="setting-row"><div class="setting-copy"><span class="setting-label">Replies checked</span><p>How far back the check reads. Most habits count only when they return across these replies.</p></div>${choice('writing.window', WRITING_WINDOWS.map(value => ({ value: String(value), label: `Last ${value}` })), state, '10')}</div></div>`);
-  if (!on(state)) return `<div class="wk-page">${settings}<div class="s-note">${icon('info')}<span>The writing check is off for this chat. Nothing is read and no reminder is sent.</span></div>${scope()}</div>`;
+    `<div class="setting-row"><div class="setting-copy"><span class="setting-label">Replies checked</span><p>How far back the check reads. Most habits count only when they return across these replies.</p></div>${choice('writing.window', WRITING_WINDOWS.map(value => ({ value: String(value), label: `Last ${value}` })), state, '10')}</div>`);
   if (state.host?.hasChat === false) return `<div class="wk-page">${settings}<div class="s-note">${icon('info')}<span>Open a chat to see what the check finds in its replies.</span></div></div>`;
   const found = result(state);
   const list = found.findings ?? [];

@@ -1,0 +1,79 @@
+// Switching a story system on or off, the same way from its page, the Settings page and the block
+// stack. Off, what the story did with it so far is taken into its records first. Back on, it goes
+// on from there: what replies say about it while it is off in this chat never counts.
+import { systemOf, systemOn } from './systems.js';
+import { handleWorldAction } from './world-panels.js';
+import { absorbBonds } from './bonds-panels.js';
+import { absorb as absorbAbilities } from './abilities.js';
+import { takeInQuests } from './quest-state.js';
+import { switchBodyTracking } from './body-state.js';
+import { familyTakeIn } from './family-tracking.js';
+import { takenIn as fameTakenIn } from './reputation.js';
+import { takenIn as rivalsTakenIn } from './rivals.js';
+import { relationsTakeIn } from './relations-tracking.js';
+import { peopleMet } from './npc-relationships.js';
+import { absorbNotebook } from './story-panels.js';
+import { absorb as absorbSeeds } from './seeds.js';
+
+// The World State and the Inventory share one record, and its page's own action takes it in.
+const quiet = state => ({ state, changed() {}, render() {}, toast() {} });
+const takeInWorld = part => state => { handleWorldAction('world:tracking', { dataset: { part } }, quiet(state)); };
+// read: where the host lists the replies that report on it. name: how its values begin. takeIn: writes
+// what those replies did so far into the records.
+const RECORDS = {
+  world: { read: 'worldState', name: 'world', takeIn: takeInWorld('world') },
+  inventory: { read: 'worldState', name: 'world', takeIn: takeInWorld('inventory') },
+  bonds: { read: 'bonds', name: 'bonds', takeIn: state => absorbBonds({ state }) },
+  abilities: { read: 'abilities', name: 'abilities', takeIn: state => absorbAbilities({ state }) },
+  quests: { read: 'quests', name: 'questState', takeIn: takeInQuests },
+  // Its own option for what the story may change stays as it was.
+  body: { read: 'body', name: 'bodyState', takeIn(state) { const on = state.values['bodyState.tracking']; switchBodyTracking(state, false); state.values['bodyState.tracking'] = on; } },
+  family: { read: 'family', name: 'familyTree', takeIn: state => Object.assign(state.values, familyTakeIn(state)) },
+  reputation: { read: 'reputation', name: 'reputation', takeIn: state => Object.assign(state.values, fameTakenIn(state)) },
+  rivals: { read: 'rivals', name: 'rivalState', takeIn: state => Object.assign(state.values, rivalsTakenIn(state)) },
+  relationships: { read: 'relations', name: 'npcRelations', takeIn: state => Object.assign(state.values, relationsTakeIn(state, peopleMet(state))) },
+  notebook: { read: 'notebook', name: 'notebook', takeIn: state => absorbNotebook({ state }) },
+  seeds: { read: 'seeds', name: 'seeds', takeIn: state => absorbSeeds({ state }) },
+};
+const KEYS_MAX = 20000;
+
+// The stack with a block added. Each goes next to what it belongs with.
+export function withBlock(stack, id) {
+  const list = [...stack], at = other => list.indexOf(other);
+  if (list.includes(id)) return list;
+  if (id === 'world' && list.includes('inventory')) list.splice(at('inventory'), 0, id);
+  else if (id === 'inventory' && list.includes('world')) list.splice(at('world') + 1, 0, id);
+  else if (id === 'quests' && list.includes('world')) list.splice(at(list.includes('inventory') ? 'inventory' : 'world') + 1, 0, id);
+  else list.push(id);
+  return list;
+}
+const left = state => Array.isArray(state.values['systems.left']) ? state.values['systems.left'] : [];
+
+// Before a system goes off in this chat: its records are brought up to now. Without a chat there are none.
+export function leaveSystem(state, id) {
+  if (!systemOn(state.values, id) || state.nativeMode && state.host?.hasChat === false) return;
+  RECORDS[id]?.takeIn(state);
+  state.values['systems.left'] = [...new Set([...left(state), id])];
+}
+// Replies written while it was off here are left out. Where it was switched off from another chat,
+// its records were not brought up to then, so every reply still counts.
+function leaveOut(state, id) {
+  const record = RECORDS[id];
+  if (!record || !left(state).includes(id)) return;
+  let replies = [];
+  try { replies = state.host?.[record.read]?.replies ?? []; } catch { /* the replies cannot be read now */ }
+  const missed = replies.filter(reply => typeof reply?.key === 'string' && (record.read !== 'worldState' || (reply.part === 'inventory') === (id === 'inventory'))).map(reply => reply.key);
+  const key = `${record.name}.absorbed`, taken = Array.isArray(state.values[key]) ? state.values[key] : [];
+  if (missed.length) state.values[key] = [...new Set([...taken, ...missed])].slice(-KEYS_MAX);
+}
+export function switchSystem(state, id, on) {
+  const system = systemOf(id), v = state.values;
+  if (!system || systemOn(v, id) === on) return;
+  if (!on) leaveSystem(state, id);
+  v[system.key] = on;
+  if (!on) return;
+  // One that lives in a reply block needs that block, so it is put back.
+  if (system.block) v['blockStack.order'] = withBlock(Array.isArray(v['blockStack.order']) ? v['blockStack.order'] : [], system.block);
+  leaveOut(state, id);
+  v['systems.left'] = left(state).filter(item => item !== id);
+}

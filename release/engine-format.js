@@ -95,7 +95,7 @@ const unique = list => [...new Set(list)];
 // Accept a Megumin engine export: one engine object, or a wrapper holding exactly one.
 export function parseEngineFile(raw) {
   if (typeof raw !== 'string') throw new Error('The engine file could not be read as text.');
-  if (raw.length > LIMITS.engineFile) throw new Error('The engine file is larger than 2 MB. Choose a Megumin engine export.');
+  if (raw.length > LIMITS.engineFile) throw new Error('The engine file is larger than 2 MB. Choose an exported engine.');
   let data;
   try { data = JSON.parse(raw.replace(/^\uFEFF/, '')); } catch { throw new Error('The engine file is not valid JSON.'); }
   if (Array.isArray(data) && data.length === 1) data = data[0];
@@ -104,9 +104,9 @@ export function parseEngineFile(raw) {
     const modes = Array.isArray(data.modes) ? data.modes : Array.isArray(data.customModes) ? data.customModes : null;
     if (nested) data = nested;
     else if (modes?.length === 1) data = modes[0];
-    else if (modes?.length > 1) throw new Error(`The file holds ${modes.length} engines. Export one engine from Megumin's Dev Mode and import that file.`);
+    else if (modes?.length > 1) throw new Error(`The file holds ${modes.length} engines. Export one engine on its own and import that file.`);
   }
-  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('The engine file does not hold a Megumin engine.');
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('The file does not hold an engine.');
   return data;
 }
 function hasEngineText(data) {
@@ -128,13 +128,13 @@ export function checkVersion({ engineText, engineFile = '', styleText = null, st
   }
   const ownBlock = key => BLOCK_FIELDS.includes(key) && typeof source[key] === 'string';
   for (const key of BLOCK_FIELDS) if (ownBlock(key) && source[key].trim()) engine[key] = source[key];
-  if (!hasEngineText(engine)) errors.push('None of p1 to p6 has any text. This does not look like a Megumin engine export.');
+  if (!hasEngineText(engine)) errors.push('None of p1 to p6 has any text. This does not look like an exported engine.');
   const missing = ENGINE_FIELDS.filter(key => !(key in source));
   if (missing.length && missing.length < ENGINE_FIELDS.length) notes.push(`Not in the file, so left empty: ${missing.join(', ')}.`);
   const ignored = Object.keys(source).filter(key => !ENGINE_FIELDS.includes(key) && !BOOKKEEPING.has(key) && !ownBlock(key));
-  if (ignored.length) warnings.push(`Not used by Radiance Within: ${ignored.join(', ')}. Megumin may fill these from its own settings.`);
+  if (ignored.length) warnings.push(`Not used by Radiance Within: ${ignored.join(', ')}.`);
   if (Array.isArray(source.customToggles) && source.customToggles.length) {
-    warnings.push(`${source.customToggles.length} custom toggle${source.customToggles.length === 1 ? '' : 's'} not used. Megumin adds toggle text only when you switch a toggle on in its panel.`);
+    warnings.push(`${source.customToggles.length} custom toggle${source.customToggles.length === 1 ? ' in the file is' : 's in the file are'} not used.`);
   }
 
   let style = '';
@@ -148,12 +148,12 @@ export function checkVersion({ engineText, engineFile = '', styleText = null, st
     warnings.push('No writing style. The Writing Style section will be left out.');
   }
 
-  if (engine.cot && engine.think && !engine.think.includes('{Thinking}')) notes.push('The think wrapper has no {Thinking} marker, so the CoT goes after it, as Megumin does.');
-  if (engine.cot && !engine.think.trim()) notes.push('The think wrapper is empty, so the CoT is wrapped in <think> tags, as Megumin does.');
+  if (engine.cot && engine.think && !engine.think.includes('{Thinking}')) notes.push('The think wrapper has no {Thinking} marker, so the CoT goes after it.');
+  if (engine.cot && !engine.think.trim()) notes.push('The think wrapper is empty, so the CoT is wrapped in <think> tags.');
   if (!engine.cot) notes.push('No CoT, so the Roleplay Planning section is left out.');
   if (engine.dialogueColor) notes.push('Dialogue Colors text is sent only while Dialogue Colors is switched on in Dialogue & Sounds.');
   if (engine.npc_inner_chatter) notes.push('The Character thoughts block asks for thoughts in the preset’s own Inner Chatter words.');
-  if (engine.prefill) warnings.push('This engine has a prefill. As in Megumin, it is only sent if you turn on the Assistant Prefill card in SillyTavern\'s Prompt Manager.');
+  if (engine.prefill) warnings.push('This engine has a prefill. It is only sent if you turn on the Assistant Prefill card in SillyTavern\'s Prompt Manager.');
 
   const version = { label: cleanLabel(label || source.label || source.name || engineFile || 'Imported engine'),
     engineFile: String(engineFile).slice(0, 200), styleFile: typeof styleText === 'string' ? String(styleFile).slice(0, 200) : (keptStyle !== null ? 'kept from the active version' : ''),
@@ -166,10 +166,10 @@ export function checkVersion({ engineText, engineFile = '', styleText = null, st
   const inParts = PARTS.map(key => engine[key]).join('\n');
   const isFilled = tag => (tag === STYLE_TAG || Object.hasOwn(WORD_COUNTS, tag)) && inParts.includes(tag);
   const known = found.filter(tag => MEGUMIN_TAGS.includes(tag) && !isFilled(tag));
-  if (styleInside(engine)) notes.push('The writing style goes inside the engine, where [[aiprompt]] stands, as in Megumin.');
-  if (Object.keys(WORD_COUNTS).some(isFilled)) notes.push('The word counts are Megumin’s defaults: 300 to 400 words for a lean reply, 700 to 1200 for a full one.');
+  if (styleInside(engine)) notes.push('The writing style goes inside the engine, where [[aiprompt]] stands.');
+  if (Object.keys(WORD_COUNTS).some(isFilled)) notes.push('The word counts are filled in: 300 to 400 words for a lean reply, 700 to 1200 for a full one.');
   const unknown = found.filter(tag => !MEGUMIN_TAGS.includes(tag));
-  if (known.length) warnings.push(`Megumin tags removed before sending: ${list(known)}. Megumin fills these from its own settings; Radiance Within has none, so it removes them as Megumin removes the ones it leaves empty.`);
+  if (known.length) warnings.push(`Removed before sending, because Radiance Within has nothing to put there: ${list(known)}.`);
   if (unknown.length) warnings.push(`Unknown [[tags]] sent exactly as written: ${list(unknown)}.`);
   const own = unique(all.match(new RegExp(`\\{\\{\\s*${MACRO_PREFIX}[\\w-]*\\s*\\}\\}`, 'gi')) ?? []);
   if (own.length) errors.push(`The text uses Radiance Within's own slot macros (${own.join(', ')}). Remove them; they would repeat whole sections.`);
@@ -202,67 +202,6 @@ export function outline(text) {
     if (caps.length >= 6 && caps.length <= 80 && /^[A-Z][A-Z0-9 &/,'()-]+:?$/.test(caps) && /[A-Z]{3}/.test(caps)) items.push({ level: 5, title: caps.replace(/:$/, ''), line: index + 1 });
   });
   return items;
-}
-
-// Line diff (LCS) between two texts. Returns counts and a list of changed hunks with context.
-export function diffLines(before, after, { context = 1, maxCells = 4_000_000 } = {}) {
-  before = lf(before); after = lf(after);
-  const lines = text => text === '' ? [] : text.split('\n');
-  const a = lines(before), b = lines(after);
-  if (before === after) return { same: true, added: 0, removed: 0, hunks: [] };
-  let start = 0;
-  while (start < a.length && start < b.length && a[start] === b[start]) start++;
-  let endA = a.length, endB = b.length;
-  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) { endA--; endB--; }
-  const midA = a.slice(start, endA), midB = b.slice(start, endB);
-  let ops;
-  if (midA.length * midB.length > maxCells) {
-    ops = [...midA.map(text => ({ type: '-', text })), ...midB.map(text => ({ type: '+', text }))];
-  } else {
-    const n = midA.length, m = midB.length;
-    const table = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
-    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) {
-      table[i][j] = midA[i] === midB[j] ? table[i + 1][j + 1] + 1 : Math.max(table[i + 1][j], table[i][j + 1]);
-    }
-    ops = [];
-    let i = 0, j = 0;
-    while (i < n && j < m) {
-      if (midA[i] === midB[j]) { ops.push({ type: '=', text: midA[i] }); i++; j++; }
-      else if (table[i + 1][j] >= table[i][j + 1]) ops.push({ type: '-', text: midA[i++] });
-      else ops.push({ type: '+', text: midB[j++] });
-    }
-    while (i < n) ops.push({ type: '-', text: midA[i++] });
-    while (j < m) ops.push({ type: '+', text: midB[j++] });
-  }
-  const full = [...a.slice(0, start).map(text => ({ type: '=', text })), ...ops, ...a.slice(endA).map(text => ({ type: '=', text }))];
-  let lineA = 0, lineB = 0;
-  full.forEach(op => { op.a = op.type === '+' ? null : ++lineA; op.b = op.type === '-' ? null : ++lineB; });
-  const changed = full.map((op, index) => op.type === '=' ? -1 : index).filter(index => index >= 0);
-  const hunks = [];
-  for (const index of changed) {
-    const from = Math.max(0, index - context), to = Math.min(full.length - 1, index + context);
-    const last = hunks.at(-1);
-    if (last && from <= last.to + 1) last.to = Math.max(last.to, to);
-    else hunks.push({ from, to });
-  }
-  return {
-    same: false,
-    added: full.filter(op => op.type === '+').length,
-    removed: full.filter(op => op.type === '-').length,
-    hunks: hunks.map(({ from, to }) => full.slice(from, to + 1)),
-  };
-}
-
-// Section-by-section comparison of two versions, for "What changed".
-export function compareVersions(base, next) {
-  const before = versionSections(base), after = versionSections(next);
-  return after.map((section, index) => {
-    const old = before[index].text;
-    const diff = diffLines(old, section.text);
-    const state = diff.same ? 'same' : !old.trim() ? 'added' : !section.text.trim() ? 'removed' : 'changed';
-    return { key: section.key, label: section.label, state, added: diff.added, removed: diff.removed, hunks: diff.hunks,
-      beforeChars: [...old].length, afterChars: [...section.text].length };
-  });
 }
 
 // Size groups used by the token popover (code points): engine core, planning, style & format.

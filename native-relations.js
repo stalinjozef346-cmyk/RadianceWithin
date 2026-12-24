@@ -12,6 +12,7 @@ import { createBondsReader } from './native-bonds.js';
 import { absorbedTail as worldTail, createWorldReader, trackedParts as worldParts } from './native-world.js';
 import { isPlayerName, projectWorld, storedWorld } from './ui/world-model.js';
 import { projectBonds, storedBonds } from './ui/bonds-model.js';
+import { systemOn } from './ui/systems.js';
 import { isRivalPartner, rivalNameWords, rivalPlayerPartners } from './ui/rival-model.js';
 import { createStoryTime } from './native-story-time.js';
 import { hiddenMark, isStoryReply } from './ui/reply-blocks.js';
@@ -91,11 +92,11 @@ export function attachRelations({ getContext, currentScope, storage, isReleaseSe
     owner = null;
     if (slot) { slot = false; getContext().setExtensionPrompt(SLOT, '', -1, 0, false, 0); }
   }
-  // Everyone the World State and Bonds of this chat know, without the player's partners.
+  // Everyone the World State and Bonds of this chat know, without the player's partners. One that is off names nobody.
   function people(v, chat, skip, user, partners) {
     const names = new Set();
-    try { for (const person of projectWorld(storedWorld(v), worldParts(v).world ? readWorld(chat, { skip }) : [], { absorbed: v['world.absorbed'], playerNames: [user], currencies: v['world.currencies'], tail: worldTail(v) }).cast) names.add(person.name); } catch { /* no World State */ }
-    try { for (const person of projectBonds(storedBonds(v), readBonds(chat, { skip }), { fields: v['blockFields.bonds'], absorbed: v['bonds.absorbed'], playerNames: [user] }).people) names.add(person.name); } catch { /* no Bonds */ }
+    if (worldParts(v).world) try { for (const person of projectWorld(storedWorld(v), readWorld(chat, { skip }), { absorbed: v['world.absorbed'], playerNames: [user], currencies: v['world.currencies'], tail: worldTail(v) }).cast) names.add(person.name); } catch { /* no World State */ }
+    if (systemOn(v, 'bonds')) try { for (const person of projectBonds(storedBonds(v), readBonds(chat, { skip }), { fields: v['blockFields.bonds'], absorbed: v['bonds.absorbed'], playerNames: [user] }).people) names.add(person.name); } catch { /* no Bonds */ }
     // "The old woman in green" has no name yet.
     return [...names].filter(name => typeof name === 'string' && name.trim() && !/^(?:[Tt]he|[Aa]n?|[Ss]ome)\s+\p{Ll}/u.test(name.trim()) && !isPlayerName(name, [user]) && !(partners.length && isRivalPartner(name, new Set(partners))));
   }

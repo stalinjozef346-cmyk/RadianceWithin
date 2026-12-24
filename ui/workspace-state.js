@@ -2,6 +2,8 @@ import { storyDefaults, startNumber } from './story-panels.js';
 import { fittingBlockTag } from './reply-blocks.js';
 import { normalizeStoryApprovals } from '../story-runtime-approvals.js';
 import { settingsDefaults } from './settings-panel.js';
+import { SYSTEMS, systemDefaults, systemOn } from './systems.js';
+import { LANGUAGE_KEY, PRONOUNS_KEY, storyLanguage, storyPronouns } from '../story-language.js';
 import { currencyDefaults, normalizeCurrencies } from './world-currency.js';
 import { BODY_KEY, bodyDefaults, normalizeBodyValue, unassessedBodyRecords } from './body-state-model.js';
 import { familyDefaults, normalizeFamilyBots } from './family-model.js';
@@ -15,7 +17,7 @@ import { questDefaults, normalizeQuests } from './quest-model.js';
 import { QUESTS_KEY } from './quest-tracking.js';
 import { rivalDefaults, normalizeRivalData } from './rival-model.js';
 import { relationshipDefaults, normalizeRelationshipData } from './npc-relationship-model.js';
-import { WORLD_KEY, castFromPeople, normalizeCard, normalizeCast, normalizeInventoryLog, normalizeItems, normalizeOff, normalizePlayer, normalizeWealth } from './world-model.js';
+import { WORLD_KEY, castFromPeople, normalizeBefore, normalizeCard, normalizeCast, normalizeInventoryLog, normalizeItems, normalizeOff, normalizePlayer, normalizeWealth } from './world-model.js';
 import { clockValue, splitTime } from './world-clock.js';
 import { BONDS_KEY, PACES, normalizeBondPeople } from './bonds-model.js';
 import { ABILITIES_KEY, abilitiesDefaults, normalizeAbilities } from './abilities-model.js';
@@ -27,7 +29,7 @@ export const STORAGE_KEY = 'radiance-within:workspace:v3';
 export const LEGACY_STORAGE_KEYS = ['radiance-within:workspace:v2', 'megumin-ui-studio:v1'];
 export const EXPORT_FORMAT = 'radiance-within-preview';
 export const TAB_IDS = Object.freeze(['preset', 'addons', 'writing', 'devmode', 'blocks', 'world', 'inventory', 'bonds', 'abilities', 'quests', 'body', 'family', 'layout', 'reputation', 'rivals', 'relationships', 'notebook', 'settings']);
-export const defaultValues = { ...storyDefaults, ...settingsDefaults, ...bodyDefaults, ...familyDefaults, ...structuredClone(familyTrackingDefaults), ...buildingDefaults, ...reputationDefaults, ...structuredClone(fameDefaults), ...currencyDefaults, ...questDefaults, ...rivalDefaults, ...structuredClone(rivalTrackingDefaults), ...relationshipDefaults, ...structuredClone(relationsTrackingDefaults), ...abilitiesDefaults, ...seedsDefaults, ...writingDefaults };
+export const defaultValues = { ...storyDefaults, ...settingsDefaults, ...structuredClone(systemDefaults), ...bodyDefaults, ...familyDefaults, ...structuredClone(familyTrackingDefaults), ...buildingDefaults, ...reputationDefaults, ...structuredClone(fameDefaults), ...currencyDefaults, ...questDefaults, ...rivalDefaults, ...structuredClone(rivalTrackingDefaults), ...relationshipDefaults, ...structuredClone(relationsTrackingDefaults), ...abilitiesDefaults, ...seedsDefaults, ...writingDefaults };
 
 // The Character Sheet block was removed: a stack that still lists it drops it.
 // Choices was removed: a saved stack that still lists it simply drops it.
@@ -386,6 +388,8 @@ export function validateValues(values, { strict = true, nativeMode = false } = {
     if (!own(values, key) || ['world.player', 'buildingLayout.scene', 'reputation.records', 'rivalState.data', 'npcRelations.data'].includes(key)) continue;
     clean[key] = Array.isArray(fallback) ? normalizeArray(values[key], key, strict, nativeMode) : scalar(values[key], fallback, key, strict);
   }
+  clean[LANGUAGE_KEY] = storyLanguage(clean[LANGUAGE_KEY]);
+  clean[PRONOUNS_KEY] = storyPronouns(clean[PRONOUNS_KEY]);
   if (!/^(?:|[A-Za-z0-9_-]{1,80})$/.test(clean['questState.tracked'])) {
     invalid('questState.tracked', 'a quest ID or nothing', strict);
     clean['questState.tracked'] = '';
@@ -496,6 +500,8 @@ export function validateValues(values, { strict = true, nativeMode = false } = {
     invalid('world.tailIndex', 'a whole number of at least -1', strict);
     clean['world.tailIndex'] = -1;
   }
+  // The world without the last reply taken in, for when that reply is swiped or deleted.
+  clean['world.before'] = normalizeBefore(clean['world.before'], { strict });
   // When the author last saved the World State: the message count then, and the time, which the story clock runs on from.
   if (!Number.isSafeInteger(clean['world.savedAt']) || clean['world.savedAt'] < -1) {
     invalid('world.savedAt', 'a whole number of at least -1', strict);
@@ -541,6 +547,8 @@ export function validateValues(values, { strict = true, nativeMode = false } = {
   const truthIds = new Set(clean['demo.notebook'].map(truth => truth.id));
   // A truth the story keeps is opened by its mark (its id and wording), one of your record also by its id.
   clean['demo.notebookOpened'] = clean['demo.notebookOpened'].filter(id => truthIds.has(id) || TRUTH_MARK.test(id)).slice(-300);
+  // A system that is on again counts what its replies say.
+  clean['systems.left'] = SYSTEMS.map(system => system.id).filter(id => clean['systems.left'].includes(id) && !systemOn(clean, id));
   return clean;
 }
 
@@ -609,6 +617,7 @@ export function freshChatState() {
   v['world.player'] = { outfit: '', position: '', condition: '', hands: '' };
   for (const key of ['world.cast', 'world.absorbed', 'world.tailKeys', 'inventory.items', 'inventory.wealth', 'inventory.log', 'bonds.people', 'bonds.absorbed', 'bonds.tailKeys', 'abilities.items', 'abilities.absorbed', 'abilities.tailKeys', 'seeds.items', 'seeds.absorbed', 'seeds.tailKeys', 'bodyState.absorbed', 'bodyState.tailKeys', 'questState.absorbed', 'questState.tailKeys', 'reputation.absorbed', 'reputation.tailKeys', 'rivalState.absorbed', 'rivalState.tailKeys', 'familyTree.absorbed', 'npcRelations.absorbed']) v[key] = [];
   v['world.tailIndex'] = -1;
+  v['world.before'] = null;
   v['bodyState.tailIndex'] = -1;
   v['questState.tailIndex'] = -1;
   v['world.off'] = [];

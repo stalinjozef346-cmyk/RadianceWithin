@@ -59,7 +59,6 @@
 .rp-no-blocks{display:flex;align-items:center;gap:15px;padding:20px;border:1px dashed #dce6ef30;border-radius:9px;background:#dce6ef04}
 .rp-no-blocks>.icon{width:25px;height:25px;color:#c1bda9}
 .rp-no-blocks>div{flex:1;min-width:0}
-.rp-no-blocks h3{font-size:.9375rem;margin-bottom:7px}
 .rp-no-blocks p{font-size:.8125rem;color:#aec1cf;line-height:1.75}
 .rp-no-blocks>.btn{font-size:.75rem;flex-shrink:0}
 @media(min-width:1500px){.rp-character-grid{grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr))}}

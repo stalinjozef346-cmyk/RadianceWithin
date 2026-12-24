@@ -1,0 +1,119 @@
+/* The World State and Inventory panels, the same in the World State window (#radiance-hud-window)
+   and on the extension's two pages (.w-live). */
+:is(#radiance-hud-window, .w-live) .rp-character h3, :is(#radiance-hud-window, .w-live) .rp-bond h3, :is(#radiance-hud-window, .w-live) .rp-you h3 { font-size: .9rem; }
+:is(#radiance-hud-window, .w-live) :is(.rp-character, .rp-you) dd, :is(#radiance-hud-window, .w-live) .rp-facts dd { font-size: .875rem; }
+/* People in the scene: three to a row, each detail cut to three lines until More opens the card. */
+:is(#radiance-hud-window, .w-live) .rp-character-grid.is-compact { grid-template-columns: repeat(auto-fill, minmax(max(250px, calc((100% - 24px) / 3)), 1fr)); gap: 12px; }
+:is(#radiance-hud-window, .w-live) .rp-character.is-compact > header { flex-wrap: nowrap; min-height: 0; padding: 10px 10px 9px 12px; gap: 10px; }
+:is(#radiance-hud-window, .w-live) .rp-character.is-compact .rp-character-who { display: grid; gap: 2px; flex: 1; min-width: 0; }
+:is(#radiance-hud-window, .w-live) .rp-character.is-compact h3 { min-width: 0; line-height: 1.35; }
+:is(#radiance-hud-window, .w-live) .rp-character-mood { overflow: hidden; color: #b9c9d6; font-size: .78rem; line-height: 1.35; white-space: nowrap; text-overflow: ellipsis; }
+:is(#radiance-hud-window, .w-live) .rp-character-more { display: grid; place-items: center; flex-shrink: 0; width: 28px; height: 28px; border: 1px solid #dce6ef1f; border-radius: 6px; color: #b5c7d5; }
+:is(#radiance-hud-window, .w-live) .rp-character-more[hidden] { display: none; }
+:is(#radiance-hud-window, .w-live) .rp-character-more:hover { color: #f4d391; background: #e4ecf10b; }
+:is(#radiance-hud-window, .w-live) .rp-character-more .icon { width: 14px; height: 14px; transition: transform .15s; }
+:is(#radiance-hud-window, .w-live) .rp-character.is-open .rp-character-more .icon { transform: rotate(180deg); }
+:is(#radiance-hud-window, .w-live) .rp-character.is-compact dl { gap: 7px; padding: 10px 12px 12px; }
+:is(#radiance-hud-window, .w-live) .rp-character.is-compact dl > div { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; line-height: 1.55; }
+:is(#radiance-hud-window, .w-live) .rp-character.is-compact.is-open .rp-character-mood { white-space: normal; }
+:is(#radiance-hud-window, .w-live) .rp-character.is-compact.is-open dl > div { display: block; -webkit-line-clamp: unset; line-clamp: none; overflow: visible; }
+:is(#radiance-hud-window, .w-live) .rp-character.is-compact dt { display: inline; margin-right: 6px; padding: 0; font-size: .6875rem; line-height: inherit; }
+:is(#radiance-hud-window, .w-live) .rp-character.is-compact dd { display: inline; font-size: .8125rem; line-height: inherit; }
+/* The World State tab: folds, the row of scene boxes, and the phases along the bottom. */
+:is(#radiance-hud-window, .w-live) .rp-drawer { margin: 0 0 10px; border: 1px solid #dce6ef1c; border-radius: 9px; background: #c5d6e305; }
+:is(#radiance-hud-window, .w-live) .rp-drawer.is-changes { margin-bottom: 16px; border-left: 3px solid #e7c47a; }
+:is(#radiance-hud-window, .w-live) .rp-drawer > summary { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 9px 14px; list-style: none; border-radius: 8px; color: #d5dfe4; font-size: .875rem; }
+:is(#radiance-hud-window, .w-live) .rp-drawer > summary::-webkit-details-marker { display: none; }
+:is(#radiance-hud-window, .w-live) .rp-drawer > summary:hover { background: #e4ecf108; }
+:is(#radiance-hud-window, .w-live) .rp-drawer > summary > .icon { width: 16px; height: 16px; color: #d9c79f; }
+:is(#radiance-hud-window, .w-live) .rp-drawer > summary > .icon:last-child { margin-left: auto; width: 14px; height: 14px; color: #b5c7d5; transition: transform .15s; }
+:is(#radiance-hud-window, .w-live) .rp-drawer[open] > summary > .icon:last-child { transform: rotate(180deg); }
+:is(#radiance-hud-window, .w-live) .rp-drawer-title { font-weight: 650; white-space: nowrap; }
+:is(#radiance-hud-window, .w-live) .rp-drawer-count { flex-shrink: 0; padding: 2px 8px; border-radius: 6px; background: #bfd6e510; color: #b9c9d6; font-size: .75rem; line-height: 1.6; white-space: nowrap; }
+:is(#radiance-hud-window, .w-live) .rp-drawer-count.is-accent { background: #e7bf6820; color: #efcc85; }
+:is(#radiance-hud-window, .w-live) .rp-drawer-preview { min-width: 0; overflow: hidden; color: #9fb3c2; font-size: .8125rem; white-space: nowrap; text-overflow: ellipsis; }
+:is(#radiance-hud-window, .w-live) .rp-drawer[open] .rp-drawer-preview { display: none; }
+:is(#radiance-hud-window, .w-live) .rp-drawer-body { padding: 2px 14px 14px; }
+:is(#radiance-hud-window, .w-live) .rp-drawer-empty { color: #a8bdce; font-size: .8125rem; line-height: 1.7; }
+:is(#radiance-hud-window, .w-live) .rp-drawers { margin-top: 16px; }
+:is(#radiance-hud-window, .w-live) .rp-reply-changes { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(260px, calc((100% - 20px) / 2)), 1fr)); gap: 6px 20px; }
+:is(#radiance-hud-window, .w-live) .rp-reply-changes > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 8px; min-width: 0; padding: 5px 0 5px 10px; border-left: 2px solid #dce6ef26; font-size: .8125rem; line-height: 1.55; overflow-wrap: anywhere; }
+:is(#radiance-hud-window, .w-live) .rp-reply-changes > li.is-up { border-left-color: #a3dac58c; }
+:is(#radiance-hud-window, .w-live) .rp-reply-changes > li.is-down { border-left-color: #e7a59a8c; }
+:is(#radiance-hud-window, .w-live) .rp-reply-changes b { color: #f0d79e; font-weight: 650; }
+:is(#radiance-hud-window, .w-live) .rp-reply-changes span { color: #e0e7eb; }
+:is(#radiance-hud-window, .w-live) .rp-reply-changes .rp-was { color: #8fa8bb; font-size: .75rem; }
+:is(#radiance-hud-window, .w-live) .rp-reply-changes small { flex-basis: 100%; color: #9fb3c2; font-size: .75rem; }
+:is(#radiance-hud-window, .w-live) .rp-scene-boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 14px; }
+:is(#radiance-hud-window, .w-live) .rp-scene-box { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 11px 14px 12px; border: 1px solid #dce6ef1c; border-radius: 9px; background: linear-gradient(150deg, #dce9ef06, transparent), #0c1a26; }
+:is(#radiance-hud-window, .w-live) .rp-scene-label { display: flex; align-items: center; gap: 6px; color: #9fb3c2; font-size: .6875rem; font-weight: 600; text-transform: uppercase; letter-spacing: .07em; }
+:is(#radiance-hud-window, .w-live) .rp-scene-label .icon { width: 14px; height: 14px; color: #c5d5dd; }
+:is(#radiance-hud-window, .w-live) .rp-scene-label .rp-live-dot { margin-left: auto; }
+:is(#radiance-hud-window, .w-live) .rp-scene-box strong { color: #eef1ee; font-size: .9375rem; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+:is(#radiance-hud-window, .w-live) .rp-scene-box strong.is-unset { color: #8fa8bb; font-size: .8125rem; font-weight: 500; font-style: italic; }
+:is(#radiance-hud-window, .w-live) .rp-scene-box small { display: flex; align-items: center; gap: 5px; color: #b9c9d6; font-size: .8125rem; }
+:is(#radiance-hud-window, .w-live) .rp-scene-box small .icon { width: 13px; height: 13px; }
+:is(#radiance-hud-window, .w-live) .rp-scene-box.is-time strong:not(.is-unset) { color: #f5e6c9; font-size: 1.75rem; line-height: 1.15; font-variant-numeric: tabular-nums; }
+:is(#radiance-hud-window, .w-live) .rp-scene-box.is-time.is-live { border-color: #e9c77e45; background: linear-gradient(150deg, #f1d39012, transparent), #0c1a26; }
+:is(#radiance-hud-window, .w-live) .rp-scene-box.is-time.is-live strong { color: #ffd98f; }
+/* Day, Month and Year side by side; when the box is too narrow the Year moves under them rather than a word breaking. */
+:is(#radiance-hud-window, .w-live) .rp-date-parts { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 14px; }
+:is(#radiance-hud-window, .w-live) .rp-date-parts > div { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 1px; flex: 0 1 auto; min-width: 0; max-width: 100%; }
+:is(#radiance-hud-window, .w-live) .rp-date-parts > div:nth-child(2) { flex-grow: 1; }
+:is(#radiance-hud-window, .w-live) .rp-date-parts strong { overflow-wrap: break-word; }
+:is(#radiance-hud-window, .w-live) .rp-date-parts small { color: #8fa8bb; font-size: .6875rem; text-transform: uppercase; letter-spacing: .06em; }
+:is(#radiance-hud-window, .w-live) .rp-date-parts strong { font-size: 1rem; }
+:is(#radiance-hud-window, .w-live) .rp-date-parts strong.is-unset { color: #8fa8bb; font-style: normal; }
+:is(#radiance-hud-window, .w-live) .rp-scene-mood { display: flex; align-items: baseline; gap: 12px; margin: -2px 0 16px; padding: 9px 14px; border: 1px solid #dce6ef14; border-radius: 9px; background: #c5d6e304; }
+:is(#radiance-hud-window, .w-live) .rp-scene-mood .rp-scene-label { flex-shrink: 0; }
+:is(#radiance-hud-window, .w-live) .rp-scene-mood p { color: #d3dde3; font-size: .875rem; line-height: 1.55; overflow-wrap: anywhere; }
+:is(#radiance-hud-window, .w-live) .rp-alone { margin: 10px 0 0; }
+:is(#radiance-hud-window, .w-live) .rp-away { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(220px, calc((100% - 24px) / 3)), 1fr)); gap: 8px 12px; }
+:is(#radiance-hud-window, .w-live) .rp-away > li { display: grid; gap: 2px; min-width: 0; padding: 8px 10px; border: 1px solid #dce6ef14; border-radius: 7px; font-size: .8125rem; line-height: 1.55; overflow-wrap: anywhere; }
+:is(#radiance-hud-window, .w-live) .rp-away strong { color: #e2e5df; }
+:is(#radiance-hud-window, .w-live) .rp-away span { color: #c3d0da; }
+:is(#radiance-hud-window, .w-live) .rp-away small { color: #9fb3c2; font-size: .75rem; }
+:is(#radiance-hud-window, .w-live) .rp-threads { display: grid; gap: 6px; padding-left: 18px; list-style: disc; color: #d3dde3; font-size: .875rem; line-height: 1.6; }
+:is(#radiance-hud-window, .w-live) .rp-phase-dock { position: sticky; bottom: 0; z-index: 2; margin: 14px -22px -22px; padding: 10px 22px 12px; border-top: 1px solid #dce6ef20; background: linear-gradient(120deg, #fff5da05, transparent), #071722; }
+:is(#radiance-hud-window, .w-live) .rp-phase-dock .w-phases { grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 8px 28px; margin: 0; }
+:is(#radiance-hud-window, .w-live) .rp-phase-dock .w-phase { grid-template-columns: auto minmax(0, 1fr) minmax(90px, 150px); align-items: center; gap: 10px; padding: 0; border: 0; background: none; }
+:is(#radiance-hud-window, .w-live) .rp-phase-dock .w-phase strong { overflow: hidden; font-size: .875rem; white-space: nowrap; text-overflow: ellipsis; }
+/* The Inventory tab in a chat: the latest reply's changes, your hands and money in boxes, belongings by where they are kept. */
+:is(#radiance-hud-window, .w-live) .rp-inv-changes { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 14px; padding: 10px 14px; border: 1px solid #dce6ef1c; border-left: 3px solid #e7c47a; border-radius: 9px; background: #c5d6e305; }
+:is(#radiance-hud-window, .w-live) .rp-inv-changes ul { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+:is(#radiance-hud-window, .w-live) .rp-inv-changes li { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; border: 1px solid #dce6ef22; color: #e0e7eb; font-size: .8125rem; }
+:is(#radiance-hud-window, .w-live) .rp-inv-changes li b, :is(#radiance-hud-window, .w-live) .rp-inv-group li em { font-style: normal; font-weight: 650; font-size: .75rem; font-variant-numeric: tabular-nums; }
+:is(#radiance-hud-window, .w-live) .rp-inv-changes li.is-gain b, :is(#radiance-hud-window, .w-live) .rp-inv-group li.is-gain em { color: #9fdcae; }
+:is(#radiance-hud-window, .w-live) .rp-inv-changes li.is-loss b, :is(#radiance-hud-window, .w-live) .rp-inv-group li.is-loss em { color: #f0a0a0; }
+:is(#radiance-hud-window, .w-live) .rp-inv-boxes { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+:is(#radiance-hud-window, .w-live) .rp-inv-boxes[style] { grid-template-columns: repeat(var(--rp-boxes), minmax(0, 1fr)); }
+:is(#radiance-hud-window, .w-live) .rp-inv-boxes .is-hands { grid-column: span 2; }
+/* A coin's amount stays on one line: its size follows the box, and a number too long for it ends in … with the whole amount on hover. */
+:is(#radiance-hud-window, .w-live) .rp-scene-box.is-coin { container-type: inline-size; }
+:is(#radiance-hud-window, .w-live) .rp-scene-box.is-coin strong { overflow: hidden; color: #f5e6c9; font-size: min(1.5rem, 16cqi); line-height: 1.15; white-space: nowrap; text-overflow: ellipsis; overflow-wrap: normal; font-variant-numeric: tabular-nums; }
+:is(#radiance-hud-window, .w-live) .rp-scene-box.is-coin .rp-scene-label .icon { color: #e7c47a; }
+:is(#radiance-hud-window, .w-live) .rp-scene-box.is-coin.is-empty strong { color: #7f97a8; }
+:is(#radiance-hud-window, .w-live) .rp-inv-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(240px, calc((100% - 24px) / 3)), 1fr)); align-items: start; gap: 12px; }
+:is(#radiance-hud-window, .w-live) .rp-inv-group { display: flex; flex-direction: column; min-width: 0; border: 1px solid #dce6ef22; border-radius: 9px; background: linear-gradient(150deg, #dce9ef05, transparent), #0c1a26; }
+:is(#radiance-hud-window, .w-live) .rp-inv-group > header { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid #dce6ef13; }
+:is(#radiance-hud-window, .w-live) .rp-inv-group > header .icon { width: 15px; height: 15px; color: #d9c79f; flex: none; }
+:is(#radiance-hud-window, .w-live) .rp-inv-group > header h3 { flex: 1; min-width: 0; margin: 0; color: #f0e6cf; font-size: .875rem; font-weight: 650; overflow-wrap: anywhere; }
+:is(#radiance-hud-window, .w-live) .rp-inv-group > header span { color: #9fb3c2; font-size: .75rem; }
+:is(#radiance-hud-window, .w-live) .rp-inv-group ul { display: grid; margin: 0; padding: 6px 14px 10px; list-style: none; }
+:is(#radiance-hud-window, .w-live) .rp-inv-group li { display: flex; align-items: baseline; gap: 8px; padding: 6px 0; border-top: 1px solid #dce6ef0d; color: #e0e7eb; font-size: .875rem; line-height: 1.45; }
+:is(#radiance-hud-window, .w-live) .rp-inv-group li:first-child { border-top: 0; }
+:is(#radiance-hud-window, .w-live) .rp-inv-group li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+:is(#radiance-hud-window, .w-live) .rp-inv-group li small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; margin-top: 1px; color: #9fb3c2; font-size: .75rem; line-height: 1.45; }
+:is(#radiance-hud-window, .w-live) .rp-inv-group li > b { color: #f1cc83; font-size: .8125rem; font-variant-numeric: tabular-nums; }
+/* A narrower window: the scene boxes and coins two to a row, a lone last box across the row.
+   Kept after the Inventory rules so these win. */
+:is(#radiance-hud-window .rp-live > .rp-panel, .w-live) { container: rw-live-panel / inline-size; }
+@container rw-live-panel (max-width: 820px) {
+  :is(#radiance-hud-window, .w-live) .rp-scene-boxes, :is(#radiance-hud-window, .w-live) .rp-inv-boxes[style] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  :is(#radiance-hud-window, .w-live) .rp-scene-boxes:not(.rp-inv-boxes) > .rp-scene-box:last-child:nth-child(odd),
+  :is(#radiance-hud-window, .w-live) .rp-inv-boxes > .is-coin:last-child:nth-child(odd of .is-coin) { grid-column: 1 / -1; }
+}
+@container rw-live-panel (max-width: 440px) {
+  :is(#radiance-hud-window, .w-live) .rp-scene-boxes, :is(#radiance-hud-window, .w-live) .rp-inv-boxes[style] { grid-template-columns: minmax(0, 1fr); }
+  :is(#radiance-hud-window, .w-live) .rp-inv-boxes .is-hands { grid-column: auto; }
+}

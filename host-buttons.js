@@ -19,6 +19,7 @@ import { renderWorldCard, TAB_PAGES } from './host-world-card.js';
 import { handleBodyAction, resetBodySelection } from './ui/body-state.js';
 import { handleQuestAction } from './ui/quest-state.js';
 import { handleBuildingPanel, showCurrentRoom } from './ui/building-layout.js';
+import { systemOn } from './ui/systems.js';
 import { tickLiveClocks } from './ui/live-panels.js';
 
 // Megumin draws an empty card it keeps hidden when a reply has no blocks.
@@ -37,7 +38,7 @@ export const LAUNCHER_HIDDEN_CLASS = 'radiance-hide-megumin-launcher';
 export const PANEL_SHEETS = Object.freeze([
   ['world-state', './ui/world-state.css'], ['bonds', './ui/bonds.css'], ['quest-state', './ui/quest-state.css'],
   ['body-map', './ui/body-diagram.css'], ['body-state', './ui/body-state.css'], ['building-diagram', './ui/building-diagram.css'], ['building-layout', './ui/building-layout.css'],
-  ['live-panels', './ui/live-panels.css'],
+  ['live-panels', './ui/live-panels.css'], ['world-live', './ui/world-live.css'],
 ]);
 // The window opens this size until you resize it; the size you leave it at is kept.
 const DEFAULT_SIZE = Object.freeze({width: 1120, height: 820});
@@ -49,17 +50,17 @@ const clockless = html => String(html).replace(/(<strong data-rp-clock[^>]*>)[^<
 // & Tasks, Body State, Bonds, Character thoughts) are tabs of the World State
 // pop-up; the Notebook, which no tab shows, is here.
 export const QUICK_PAGES = Object.freeze([
-  {id: 'abilities', title: 'Abilities', icon: 'fa-wand-sparkles', on: values => values['abilities.enabled'] !== false},
-  {id: 'family', title: 'Family Tree', icon: 'fa-sitemap', on: values => values['familyTree.enabled'] !== false},
+  {id: 'abilities', title: 'Abilities', icon: 'fa-wand-sparkles'},
+  {id: 'family', title: 'Family Tree', icon: 'fa-sitemap'},
   {id: 'layout', title: 'Building Layout', icon: 'fa-house'},
-  {id: 'reputation', title: 'Fame & Infamy', icon: 'fa-bullhorn', on: values => values['reputation.enabled'] !== false},
-  {id: 'rivals', title: 'Rivals', icon: 'fa-chess-knight', on: values => values['rivalState.enabled'] !== false},
-  {id: 'relationships', title: 'NPC Relationships', icon: 'fa-people-arrows', on: values => values['npcRelations.enabled'] !== false},
+  {id: 'reputation', title: 'Fame & Infamy', icon: 'fa-bullhorn'},
+  {id: 'rivals', title: 'Rivals', icon: 'fa-chess-knight'},
+  {id: 'relationships', title: 'NPC Relationships', icon: 'fa-people-arrows'},
   {id: 'notebook', title: 'The Notebook', icon: 'fa-book'},
 ]);
 export function quickPages(values) {
   const v = values && typeof values === 'object' ? values : {};
-  return QUICK_PAGES.filter(page => !page.on || page.on(v));
+  return QUICK_PAGES.filter(page => systemOn(v, page.id));
 }
 
 // What each answer of useRelease means, for the toast Quick access shows.
@@ -405,7 +406,7 @@ export function attachHostButtons({document, hostWindow, local, readValues = () 
     for (const projection of [readBody, readQuests]) try { const projected = projection(); if (projected && values) values = {...values, ...projected}; } catch { /* The stored values stand. */ }
     try { active = releaseActive() !== false; } catch { active = true; }
     try { name = presetName(); } catch { name = undefined; }
-    const html = renderWorldCard(data ? {...data, active, presetName: name} : null, {bonds, tab: hud.tab, scene, values, megumin: meguminPresent(), folds: folds(), bondsAll: saved().bondsAll === true, layout: hud.tab === 'layout' ? readLayout() : null, abilities});
+    const html = renderWorldCard(data ? {...data, active, presetName: name} : null, {bonds, tab: hud.tab, scene, values, megumin: meguminPresent(), folds: folds(), bondsAll: saved().bondsAll === true, layout: hud.tab === 'layout' && systemOn(values, 'layout') ? readLayout() : null, abilities});
     hud.bodyValues = values;
     // The running clock's minutes move on their own (tickLiveClocks), so they alone are no reason to redraw.
     const same = clockless(html);

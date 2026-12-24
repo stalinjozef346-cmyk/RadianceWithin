@@ -179,9 +179,9 @@ test('outdoors, elsewhere and untracked chats say why there is no plan; other bu
   assert.match(text(renderBuildingLayout(f.state)), /Location is switched off/);
   f.state.values['world.off'] = [];
   f.state.values['blockStack.order'] = ['inventory'];
-  assert.match(text(renderBuildingLayout(f.state)), /isn’t in your block stack/);
-  f.state.values['world.tracking'] = false;
-  assert.match(text(renderBuildingLayout(f.state)), /tracking is off/);
+  assert.match(text(renderBuildingLayout(f.state)), /World State is off, so the Building Layout can’t see where the story is/);
+  f.state.values['blockStack.order'] = ['world']; f.state.values['world.tracking'] = false;
+  assert.match(text(renderBuildingLayout(f.state)), /World State is off[^]*Open World State/);
   assert.equal(f.writes, 0);
 });
 

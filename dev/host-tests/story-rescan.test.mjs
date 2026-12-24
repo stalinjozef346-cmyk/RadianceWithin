@@ -93,7 +93,7 @@ test('Impersonate and quiet generations keep a queued update for the next story 
     const ctx = makeContext([{ is_user: true, mes: 'hi', send_date: '2026-03-01T09:00:00.000Z' }, { is_user: false, mes: 'Hello.', send_date: '2026-03-01T09:00:05.000Z' }]);
     const slots = [];
     ctx.setExtensionPrompt = (key, text) => slots.push(text);
-    const requests = createStoryRequests({ getContext: () => ctx, currentScope: () => 'S', storage: { getItem: () => JSON.stringify({ values: {} }), setItem() {} }, isReleaseSelected: async () => true });
+    const requests = createStoryRequests({ getContext: () => ctx, currentScope: () => 'S', storage: { getItem: () => null, setItem() {} }, isReleaseSelected: async () => true });
     assert.equal(await requests.queue('quest'), true);
     await ctx.eventSource.emit(ctx.eventTypes.GENERATION_STARTED, between[0], between[1], false);
     await ctx.eventSource.emit(ctx.eventTypes.GENERATION_ENDED, 2);
@@ -160,7 +160,7 @@ test('a quiet generation ending during a reply that is not streamed does not cut
   const ctx = makeContext([{ is_user: false, mes: 'Hello.', send_date: '2026-03-01T09:00:05.000Z' }, { is_user: true, mes: 'I pick up the stone.', send_date: '2026-03-01T09:01:00.000Z' }]);
   const slot = { value: '' }; ctx.setExtensionPrompt = (key, text) => { slot.value = text; };
   const writes = [];
-  const requests = createStoryRequests({ getContext: () => ctx, currentScope: () => 'S', storage: { getItem: () => JSON.stringify({ values: {} }), setItem: key => writes.push(key) }, isReleaseSelected: async () => true });
+  const requests = createStoryRequests({ getContext: () => ctx, currentScope: () => 'S', storage: { getItem: () => null, setItem: key => writes.push(key) }, isReleaseSelected: async () => true });
   const E = (name, ...args) => ctx.eventSource.emit(ctx.eventTypes[name], ...args);
   await requests.queue('quest');
   await E('GENERATION_STARTED', 'normal', {}, false); await tick(5);
@@ -178,7 +178,7 @@ test('a send that never became a generation keeps its HUD request out of Imperso
   for (const between of [['impersonate', {}], ['quiet', { quiet_prompt: 'Classify the emotion of the last message' }]]) {
     const ctx = makeContext([{ is_user: true, mes: 'hi', send_date: '2026-03-01T09:00:00.000Z' }, { is_user: false, mes: 'Hello.', send_date: '2026-03-01T09:00:05.000Z', gen_started: '2026-03-01T09:00:01.000Z', gen_finished: '2026-03-01T09:00:05.000Z', swipe_id: 0, swipes: ['Hello.'], swipe_info: [{}] }]);
     const slot = { value: '' }; ctx.setExtensionPrompt = (key, text) => { slot.value = text; };
-    const requests = createStoryRequests({ getContext: () => ctx, currentScope: () => 'S', storage: { getItem: () => JSON.stringify({ values: {} }), setItem() {} }, isReleaseSelected: async () => true });
+    const requests = createStoryRequests({ getContext: () => ctx, currentScope: () => 'S', storage: { getItem: () => null, setItem() {} }, isReleaseSelected: async () => true });
     const E = (name, ...args) => ctx.eventSource.emit(ctx.eventTypes[name], ...args);
     await requests.queue('quest');
     await E('GENERATION_STARTED', 'normal', {}, false); await tick(5);   // a slash command: no generation follows
@@ -217,7 +217,7 @@ test('a quiet generation inside or just before a send leaves the reply panels an
     const state = freshState(); state.values['blockStack.order'] = [...state.values['blockStack.order'], 'chatter'];
     const storage = { getItem: () => JSON.stringify(state), setItem() {} };
     const scene = attachScene({ getContext: () => ctx, currentScope: () => 'S', storage, isReleaseSelected: async () => true });
-    const requests = createStoryRequests({ getContext: () => ctx, currentScope: () => 'S', storage: { getItem: () => JSON.stringify({ values: {} }), setItem() {} }, isReleaseSelected: async () => true });
+    const requests = createStoryRequests({ getContext: () => ctx, currentScope: () => 'S', storage: { getItem: () => null, setItem() {} }, isReleaseSelected: async () => true });
     const E = (name, ...args) => ctx.eventSource.emit(ctx.eventTypes[name], ...args);
     await requests.queue('quest');
     if (mode.startsWith('quiet')) { await E('GENERATION_STARTED', 'quiet', { quiet_prompt: 'Summarize' }, false); await tick(5); }
@@ -245,7 +245,7 @@ test('a quiet generation\'s end never takes the panels or HUD request out of a s
     const slots = new Map(); ctx.setExtensionPrompt = (key, value) => { slots.set(key, value); };
     const state = freshState(); state.values['blockStack.order'] = [...state.values['blockStack.order'], 'chatter'];
     const scene = attachScene({ getContext: () => ctx, currentScope: () => 'S', storage: { getItem: () => JSON.stringify(state), setItem() {} }, isReleaseSelected: async () => true });
-    const requests = createStoryRequests({ getContext: () => ctx, currentScope: () => 'S', storage: { getItem: () => JSON.stringify({ values: {} }), setItem() {} }, isReleaseSelected: async () => true });
+    const requests = createStoryRequests({ getContext: () => ctx, currentScope: () => 'S', storage: { getItem: () => null, setItem() {} }, isReleaseSelected: async () => true });
     const E = async (name, ...args) => { await ctx.eventSource.emit(ctx.eventTypes[name], ...args); await tick(5); };
     const hud = () => [...slots.values()].some(v => /Quest_Log/.test(v));
     await requests.queue('quest');

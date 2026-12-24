@@ -142,7 +142,7 @@ test('Story currencies are normalized, deduplicated by singular/plural and limit
   const fresh = normalizeWorkspaceState({ values: {} });
   assert.deepEqual(fresh.values['world.currencies'], ['silver', 'gold']);
   assert.throws(() => normalizeWorkspaceState({ values: { 'world.currencies': [42] } }, { strict: true }), /must be text/);
-  assert.equal(currencyHint({ values: { 'world.currencies': [] } }), 'Set this story’s currencies in Settings to see them here.');
+  assert.equal(currencyHint({ values: { 'world.currencies': [] } }), 'Set this story’s currencies on the Inventory page to see them here.');
 });
 
 test('Lorebook suggestions find currency names, skip known ones and never save by themselves', () => {

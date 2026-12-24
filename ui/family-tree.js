@@ -1,4 +1,4 @@
-import { badge, card, esc, field, get, icon, toggle, touched } from './ui.js';
+import { badge, card, esc, field, icon, touched } from './ui.js';
 import { familySourceChoices, DEFAULT_FAMILY_TEMPLATE, FAMILY_LIMITS, RELATION_TYPES, GROWTH_TYPES, normalizeFamilyBots, relationshipToUser, relationsFor, createFamilyBot, applyFamilyGrowth, updateFamilyGrowth, removeFamilyGrowth, familyLinkConflicts, checkNewFamilyLinks } from './family-model.js';
 import { renderFamilyDiagram } from './family-diagram.js';
 import { FAMILY_ABSORBED_MAX, familyHost, familyProjection, familyPrompt, familyTakeIn, familyTracking, relativeTie, removedPerson, removedTie, saysName, withRemoved, withoutRemoved } from './family-tracking.js';
@@ -55,7 +55,6 @@ function avatar(member, cls = '') {
   return `<span class="ft-avatar ${esc(cls)} ${member.kind === 'pet' ? 'is-pet' : ''}" aria-hidden="true">${portraitSafe(member.portrait) ? `<img src="${esc(member.portrait)}" alt="">` : member.kind === 'pet' ? icon('cat') : esc(initials(member.name))}</span>`;
 }
 function requireBot(api, id = '') {
-  if (!get(api.state, 'familyTree.enabled', true)) return null;
   const bot = getActiveFamily(api.state);
   if (!bot || id && bot.id !== id) { api.toast('That family is no longer open. Open it again to edit.', { error: true }); return null; }
   return bot;
@@ -154,12 +153,9 @@ function renderDetails(bot, member) {
   </section>`;
 }
 export function renderFamilyTree(state) {
-  const enabled = get(state, 'familyTree.enabled', true);
-  if (state.nativeMode) return renderStoryPage(state, enabled);
-  const preference = `<div class="ft-preferences">${toggle('familyTree.enabled', 'Enable Family Tree', '', state, true)}</div>`;
+  if (state.nativeMode) return renderStoryPage(state);
   const note = `<p class="ft-preview-note">${icon('info')}<span>Local preview. In a chat, the story adds relatives, births, birthdays and losses by itself.</span></p>`;
-  const footer = `<footer class="ft-workspace-footer">${note}${preference}</footer>`;
-  if (!enabled) return `<div class="ft-workspace"><section class="ft-disabled">${icon('tree')}<h2>Family Tree is turned off</h2><p>Your families and pictures are kept here, ready whenever you want to return.</p></section>${footer}</div>`;
+  const footer = `<footer class="ft-workspace-footer">${note}</footer>`;
   const bot = getActiveFamily(state);
   if (!bot) return `<div class="ft-workspace"><section class="ft-disabled">${icon('tree')}<h2>A place for your family</h2><p>Create a family to begin.</p>${btn('Create a family', 'bot-new', '', 'btn btn-primary')}</section>${footer}</div>`;
   return renderWorkbench(state, bot, '', footer);
@@ -179,7 +175,7 @@ function renderWorkbench(state, bot, hint, footer) {
     ${footer}
   </div>`;
 }
-// In a chat: what the story does with the family, and the switches for it.
+// In a chat: what the story does with the family, and the switch for it.
 const status = text => `<p class="ft-status">${icon('info')}<span>${text}</span></p>`;
 const SKIPPED = { unclear: name => `it was not clear who ${name} is`, unknown: name => `${name} is not in this family`, outside: name => `${name} belongs to nobody in this family`, conflict: name => `${name} already have another family link`, full: name => `the tree is full, so ${name} could not be added` };
 function storyStatus(state, view) {
@@ -191,13 +187,10 @@ function storyStatus(state, view) {
   if (last && SKIPPED[last.what] && last.at > (view.lastUpdate ?? 0)) lines.push(`One line of reply ${last.at} was left out: ${SKIPPED[last.what](last.name)}.`);
   return status(esc(lines.join(' ')));
 }
-function renderStoryPage(state, enabled) {
+function renderStoryPage(state) {
   const view = familyProjection(state), bot = view.active, told = state.values['familyTree.tracking'] !== false;
   const tracked = `<div class="setting-row"><div class="setting-copy"><span class="setting-label">Let the story keep your family</span><p>Relatives, marriages, births, adoptions, pets, birthdays and losses are added when a reply establishes them. A secret stays in the notebook until it comes out.</p></div><button type="button" class="switch ${told ? 'on' : ''}" role="switch" aria-checked="${told}" aria-label="Let the story keep your family" data-action="family:tracking"><span></span></button></div>`;
-  const settings = card('Family in this chat', 'Switch it off to stop sending your family to the AI. It is kept.',
-    toggle('familyTree.enabled', 'Use the Family Tree', 'Each story reply receives who is who to you, and the details of people and pets made up in this story.', state, true) +
-    (enabled ? tracked + storyStatus(state, view) + `<div class="s-card-actions">${btn(`${icon('eye')} See what the AI receives`, 'prompt', '', 'btn secondary')}</div>` : status('Family Tree is off for this chat. Story replies receive nothing about your family, and the story cannot change it.')), 'ft-story-card');
-  if (!enabled) return `<div class="ft-workspace"><section class="ft-disabled">${icon('tree')}<h2>Family Tree is turned off</h2><p>Your families and pictures are kept here, ready whenever you want to return.</p></section>${settings}</div>`;
+  const settings = card('Story tracking', '', tracked + storyStatus(state, view) + `<div class="s-card-actions">${btn(`${icon('eye')} See what the AI receives`, 'prompt', '', 'btn secondary')}</div>`, 'ft-story-card');
   const hint = bot.members.length > 1 ? '' : `<p class="ft-limit-note ft-start-hint">${icon('spark')}<span>${told ? 'Relatives, a partner and pets join the tree when the story names them. You can also add someone yourself.' : 'Only you are here so far. Add someone, or let the story keep your family below.'}</span></p>`;
   return renderWorkbench(state, bot, hint, settings);
 }
@@ -376,7 +369,6 @@ function choosePortrait(api, bot, member) {
 
 export async function handleFamilyAction(name, el, api) {
   if (!name.startsWith('family:')) return false;
-  if (!get(api.state, 'familyTree.enabled', true)) return true;
   const action = name.slice(7);
   try {
     if (action === 'bot-picker') { openBotPicker(api); return true; }

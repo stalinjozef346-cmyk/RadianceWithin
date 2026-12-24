@@ -1,42 +1,40 @@
 /* World State and Inventory pages, and their reply panels. */
-.w-threads{margin-top:16px;padding-top:14px;border-top:1px solid var(--border)}
-.w-threads>span{display:flex;align-items:center;gap:8px;font-size:.8125rem;color:var(--text);margin-bottom:8px}
-.w-threads .icon{width:15px;height:15px;color:var(--accent)}
-.w-threads ul{margin:0;padding-left:22px;font-size:.875rem;line-height:1.7;color:var(--muted)}
-.w-threads li{overflow-wrap:anywhere}
-.w-facts{display:grid;gap:10px;margin:0}
-.w-facts>div{display:grid;grid-template-columns:120px minmax(0,1fr);gap:12px;align-items:baseline}
-.w-facts dt{font-size:.75rem;text-transform:uppercase;letter-spacing:.05em;color:var(--subtle)}
-.w-facts dd{margin:0;font-size:.875rem;line-height:1.6;color:var(--text);overflow-wrap:anywhere}
-.w-facts dd.is-unset{color:var(--subtle);font-style:italic}
-.w-player{position:relative;display:grid;gap:10px}
-.w-player>.w-updated{justify-self:start}
-.w-people{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(330px,100%),1fr));gap:14px}
-.w-person{display:flex;flex-direction:column;gap:14px;border:1px solid var(--border);border-radius:10px;background:var(--surface2);padding:16px 18px;min-width:0}
-.w-person>header{display:flex;align-items:center;gap:11px;min-width:0}
-.w-person>header>div{flex:1;min-width:0}
-.w-person h4{font-size:.9375rem;color:var(--text);overflow-wrap:anywhere;margin:0}
+/* The first card of both pages is the window's own panel (live-panels.js, world-live.css) with
+   quiet edit buttons on it. These rules never touch the window itself. */
+.w-live-panel>.w-live{padding:20px 22px 22px}
+.w-tools{display:flex;flex-wrap:wrap;align-items:center;gap:2px 4px;margin-left:-7px}
+.w-tool{display:inline-flex;align-items:center;gap:5px;min-height:26px;padding:2px 7px;border-radius:5px;color:var(--subtle);font-size:.78rem;line-height:1.4;white-space:nowrap}
+.w-tool .icon{width:13px;height:13px}
+.w-pen{display:inline-grid;place-items:center;flex-shrink:0;width:24px;height:24px;border-radius:5px;color:var(--subtle)}
+#page-content .w-live button.w-pen .icon,#page-content .w-live .rp-scene-label button.w-pen>.icon{width:13px;height:13px;color:inherit}
+.w-tool:hover,.w-pen:hover{background:#e4ecf114;color:var(--accent)}
+.w-tool.is-danger:hover,.w-pen.is-danger:hover{color:#f0a0a0}
+.w-pen:disabled{opacity:.35;pointer-events:none}
+.w-since{margin-left:auto;color:var(--subtle);font-size:.72rem;white-space:nowrap}
+.rp-scene-label .w-pen{margin:-4px -7px -4px auto}
+.rp-scene-mood .w-pen{align-self:center;margin:-3px -7px -3px auto}
+.rp-scene-box .w-tools{margin-top:auto}
+.w-live .rp-character{display:flex;flex-direction:column}
+.rp-character>.w-tools{margin:auto 0 0;padding:5px 12px 6px 5px;border-top:1px solid #dce6ef0d}
+.w-live .rp-section-label>span:nth-child(2){margin-left:auto;color:#8fa8bb;font-size:.75rem}
+.w-live .rp-section-label>.w-tool{margin:-4px -7px -4px 0;color:var(--accent)}
+.rp-away .w-tools{margin-top:2px}
+.rp-drawer-body>.w-tools,.rp-drawer-body>.w-hint{margin-top:8px}
+#page-content .w-live .w-currency-fold{margin-bottom:16px}
+.w-item-tools{display:inline-flex;align-self:flex-start;flex-shrink:0;margin-right:-7px}
+#page-content .rp-scene-box small.w-said{color:var(--subtle);font-size:.75rem}
+.w-live ul{margin:0;padding:0;list-style:none}
+.w-live li{margin-top:0}
+.w-live .rp-you{margin-bottom:0}
+#page-content .rp-phase-dock{position:static}
+.w-tracking .s-note{margin-top:0}
+.w-no-money{display:flex;align-items:center;gap:8px;margin-bottom:12px}
 .w-initial{display:grid;place-items:center;flex-shrink:0;width:34px;height:34px;border-radius:50%;background:var(--accent-soft);color:var(--accent);font-family:var(--heading);font-weight:750;font-size:.8125rem}
-.w-mood{display:inline-block;margin-top:3px;font-size:.75rem;color:var(--accent);background:var(--accent-soft);border:1px solid #f4d29133;border-radius:20px;padding:2px 9px;overflow-wrap:anywhere}
 .w-updated{display:inline-flex;align-items:center;gap:5px;flex-shrink:0;font-size:.75rem;color:var(--green);white-space:nowrap}
 .w-updated .icon{width:13px;height:13px}
-.w-person .w-facts>div{grid-template-columns:104px minmax(0,1fr)}
 .w-actions{display:flex;flex-wrap:wrap;gap:6px}
-.w-person>.w-actions{margin-top:auto}
-.w-away,.w-items{list-style:none;margin:0;padding:0;display:grid;gap:8px}
-.w-away>li,.w-items>li{display:flex;align-items:center;flex-wrap:wrap;gap:10px 14px;border:1px solid var(--border-subtle);border-radius:8px;background:var(--surface2);padding:11px 14px}
-.w-away>li>div:first-child,.w-items>li>div:first-child{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;flex:1;min-width:min(220px,100%)}
-.w-away strong,.w-items strong{font-size:.875rem;color:var(--text);overflow-wrap:anywhere}
-.w-away span{font-size:.8125rem;color:var(--muted);overflow-wrap:anywhere}
-.w-away .w-away-opinion{flex-basis:100%;color:var(--text)}
-.w-qty{font-size:.8125rem;font-weight:700;color:var(--accent)}
-.w-where{font-size:.75rem;color:var(--subtle);overflow-wrap:anywhere}
 .w-empty{font-size:.875rem;color:var(--subtle);margin:0}
 .w-hint{font-size:.8125rem;color:var(--subtle);line-height:1.6;margin:4px 0 0}
-.w-why{flex-basis:100%;font-size:.75rem;color:var(--subtle);overflow-wrap:anywhere}
-.w-step{display:inline-flex;gap:4px}
-.w-step .btn{padding-inline:8px}
-.w-step .btn .icon{width:14px;height:14px}
 /* What came in, went out or moved: on the Inventory page and in the pop-up. */
 .w-log{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(max(260px,calc((100% - 20px)/2)),1fr));gap:8px 20px}
 .w-log>li{display:flex;flex-wrap:wrap;align-items:baseline;align-content:flex-start;gap:1px 8px;min-width:0;margin:0;padding:4px 0 4px 11px;border-left:2px solid #dce6ef26;font-size:.8125rem;line-height:1.55;overflow-wrap:anywhere}
@@ -50,12 +48,6 @@
 .w-log-older>summary{cursor:pointer;font-size:.8125rem;color:#b9c9d6;padding:6px 12px}
 .w-log-older[open]>summary{margin-bottom:2px}
 .w-log-older .w-log{margin-top:8px}
-.w-wealth{display:flex;flex-wrap:wrap;gap:10px}
-.w-coin{display:flex;flex-direction:column;gap:2px;min-width:120px;border:1px solid #f4d29130;border-radius:9px;background:var(--accent-soft);padding:11px 15px}
-.w-coin span{font-size:.75rem;text-transform:capitalize;color:var(--muted)}
-.w-coin strong{font-family:var(--heading);font-size:1.25rem;color:var(--accent-bright)}
-.w-coin.is-empty{border-color:var(--border);background:transparent}
-.w-coin.is-empty strong{color:var(--subtle)}
 .w-new-coin{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:10px;padding-top:12px;border-top:1px solid var(--border-subtle)}
 /* Arc phase and scene phase */
 .w-phases{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:12px;margin-top:16px}
@@ -66,22 +58,6 @@
 .w-phase-bar>span{height:4px;border-radius:3px;background:#2a3a4b}
 .w-phase-bar>span.is-past{background:#b8862f8c}
 .w-phase-bar>span.is-now{background:#f5b53d;box-shadow:0 0 8px #f5b53d80}
-/* Story clock: a 24-hour bedside clock face. */
-.w-clock{display:grid;grid-template-columns:minmax(240px,300px) minmax(0,1fr);gap:18px 22px;align-items:center;margin-bottom:6px}
-.w-clock-face{position:relative;display:flex;flex-direction:column;align-items:center;gap:6px;border:1px solid #f4d29133;border-radius:18px;background:radial-gradient(120% 90% at 50% 0%,#1b2b3d 0%,#08121d 70%);box-shadow:inset 0 2px 14px #000a,0 8px 24px #0006;padding:22px 18px 16px}
-.w-clock-digits{font-family:ui-monospace,'SFMono-Regular','Cascadia Mono',Menlo,Consolas,monospace;font-variant-numeric:tabular-nums;font-size:3.6rem;font-weight:600;line-height:1;letter-spacing:.06em;color:#ffd98f;text-shadow:0 0 14px #f4c46a66,0 0 2px #ffe7b8}
-.w-clock-face:not(.is-running) .w-clock-digits{color:#d9c49a;text-shadow:none}
-.w-clock-24{position:absolute;top:9px;right:13px;display:inline-flex;align-items:center;gap:6px;font-size:.6875rem;font-weight:700;letter-spacing:.12em;color:#9fb4c7}
-.w-clock-led{width:7px;height:7px;border-radius:50%;background:#3b4b5c}
-.w-clock-face.is-running .w-clock-led{background:#7fd3ad;box-shadow:0 0 6px #7fd3ad99;opacity:.45;transition:opacity .25s}
-.w-clock-face.is-running.is-tick .w-clock-led{opacity:1}
-.w-clock-date{font-size:.875rem;color:#c9d6e2;text-align:center;overflow-wrap:anywhere}
-.w-clock-side{display:grid;gap:8px;min-width:0}
-.w-clock-status{margin:0;font-size:.875rem;line-height:1.6;color:var(--text)}
-.w-clock-side .w-hint{margin:0}
-.w-clock-side .s-card-actions{margin-top:4px}
-@media (max-width:720px){.w-clock{grid-template-columns:1fr}}
-@media (prefers-reduced-motion:reduce){.w-clock-face.is-running .w-clock-led{opacity:1;transition:none}}
 /* What the World State tracks */
 .w-parts{display:grid;gap:14px}
 .w-part-group{display:grid;grid-template-columns:90px minmax(0,1fr);gap:10px;align-items:start}
@@ -117,7 +93,6 @@
 .w-found span>span{font-size:.8125rem;color:var(--muted);overflow-wrap:anywhere}
 .w-found small{display:inline-flex;align-items:center;gap:4px;font-size:.75rem;color:var(--green)}
 .w-found small .icon{width:12px;height:12px}
-.w-away .w-away-since{font-size:.75rem;color:var(--subtle)}
 /* Reply panels */
 .rp-atmosphere{font-size:.8125rem;line-height:1.7;color:#b8c8d5;margin:-9px 0 18px}
 .rp-you{border:1px solid #dce6ef19;border-radius:9px;background:#c5d6e305;margin-bottom:20px}
@@ -149,9 +124,9 @@
 .rp-items>li{display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 8px;border:1px solid #dce6ef17;border-radius:8px;background:#0c1a26;padding:10px 12px;font-size:.8125rem;color:#dfe6ea;overflow-wrap:anywhere;min-width:0}
 .rp-items b{color:#f1cc83}
 .rp-items small{flex-basis:100%;font-size:.75rem;color:#93a9ba}
-@media(max-width:900px){.w-facts>div,.w-person .w-facts>div{grid-template-columns:96px minmax(0,1fr)}.w-new-coin{grid-template-columns:1fr}}
+@media(max-width:900px){.w-new-coin{grid-template-columns:1fr}}
 /* Lists here space their own rows; no extra gap above each one. */
-.rp-items>li,.w-items>li,.w-away>li,.rp-elsewhere li{margin-top:0}
+.rp-items>li,.rp-elsewhere li{margin-top:0}
 /* A long mood wraps inside the card header instead of pushing past it. */
 .rp-character-tag{white-space:normal;overflow-wrap:anywhere;text-align:left}
 /* Narrower desktop windows: the reply tabs tighten so more of the row fits. */

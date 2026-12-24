@@ -8,6 +8,7 @@ import { ALL_HIDDEN_TAGS, BLOCK_PLACEMENT, fittingBlockTag, isStoryReply, ownTag
 import { latestReply } from './world-changes.js';
 import { isPlayerName } from './world-model.js';
 import { compareNames } from './family-names.js';
+import { systemOf, systemOn } from './systems.js';
 
 export const PANEL_TAGS = Object.freeze({ chatter: 'NPC_Inner_Chatter' });
 export const BUILTIN_BLOCKS = Object.freeze(['world', 'inventory', 'quests', 'body', 'chatter', 'bonds']);
@@ -45,7 +46,8 @@ export function keptBlocks(values) {
     if (typeof id !== 'string' || result.some(item => item.id === id)) continue;
     const own = custom.find(item => item.id === id);
     if (!BUILTIN.has(id) && !own) continue;
-    if (id === 'body' && values['bodyState.enabled'] === false) continue;
+    // Switched off, a system keeps its place in the stack and nothing else.
+    if (!own && systemOf(id) && !systemOn(values, id)) continue;
     const hidden = (values[`blockStack.overrides.${id}.visibility`] ?? own?.visibility ?? 'open') === 'hidden';
     if (own) { const tag = tags.get(own); if (tagOk(tag)) result.push({ id, tag, label: squash(own.label) || tag, kind: own.kind === 'text' ? 'text' : 'fields', content: String(own.content ?? ''), desc: squash(own.desc), custom: true, hidden }); continue; }
     result.push({ id, tag: PANEL_TAGS[id] ?? null, custom: false, hidden });
@@ -58,13 +60,13 @@ export const inStack = (values, id) => isRecord(values) && Array.isArray(values[
 // could read hidden thoughts, so those are not written.
 export const panelBlocks = values => keptBlocks(values).filter(block => block.custom || (Object.hasOwn(PANEL_TAGS, block.id) && !block.hidden));
 
-// The tabs of the World State window for the shown blocks, by id. The floor plan needs
-// no block of its own: it follows the World State, after the character thoughts when
-// those are shown. Abilities has its own switch: what your body can do, after how it is.
-export function windowTabs(ids, { abilities = false } = {}) {
+// The tabs of the World State window for the shown blocks, by id. Building Layout and
+// Abilities are no blocks, each has its own switch: the floor plan follows the World State,
+// after the character thoughts when those are shown, and what your body can do comes after how it is.
+export function windowTabs(ids, { abilities = false, layout = true } = {}) {
   const tabs = [...ids];
-  if (tabs.includes('world')) tabs.splice(tabs.indexOf(tabs.includes('chatter') ? 'chatter' : 'world') + 1, 0, 'layout');
-  if (tabs.length && abilities) tabs.splice((['body', 'inventory', 'world'].map(id => tabs.indexOf(id)).find(at => at >= 0) ?? tabs.length - 1) + 1, 0, 'abilities');
+  if (layout && tabs.includes('world')) tabs.splice(tabs.indexOf(tabs.includes('chatter') ? 'chatter' : 'world') + 1, 0, 'layout');
+  if (abilities) tabs.splice((['body', 'inventory', 'world'].map(id => tabs.indexOf(id)).find(at => at >= 0) ?? tabs.length - 1) + 1, 0, 'abilities');
   return tabs;
 }
 

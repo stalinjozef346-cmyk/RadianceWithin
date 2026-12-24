@@ -93,7 +93,7 @@ export function suggestCurrencies(loreData, existing = []) {
 // Shown beside fields that take an amount, such as bounty notices and quest rewards.
 export function currencyHint(state) {
   const currencies = getCurrencies(state);
-  return currencies.length ? `Currencies in this story: ${currencies.join(', ')}.` : 'Set this story’s currencies in Settings to see them here.';
+  return currencies.length ? `Currencies in this story: ${currencies.join(', ')}.` : 'Set this story’s currencies on the Inventory page to see them here.';
 }
 export function currencyList(state, id) {
   return `<datalist id="${esc(id)}">${getCurrencies(state).map(name => `<option value="${esc(name)}"></option>`).join('')}</datalist>`;
@@ -104,7 +104,8 @@ export function currencyList(state, id) {
 let suggestions = null, suggestedFrom = '';
 const loreStamp = data => JSON.stringify([data.excluded.length, data.books.map(book => [book.id, book.mode, book.entries.length, book.entries.reduce((sum, entry) => sum + (entry.enabled === false ? 0 : 1) + (entry.content || '').length, 0)])]);
 export function invalidateCurrencySuggestions() { suggestions = null; suggestedFrom = ''; }
-export function renderCurrencyCard(state) {
+// The list itself, for the fold under the money on the Inventory page.
+export function renderCurrencies(state) {
   const currencies = getCurrencies(state);
   if (suggestions !== null && suggestedFrom !== loreStamp(storyLore(state))) invalidateCurrencySuggestions();
   const chips = currencies.length ? currencies.map(name => `<span class="wc-chip">${esc(name)}<button type="button" class="wc-remove" data-action="currency:remove" data-name="${esc(name)}" aria-label="Remove ${esc(name)}">${icon('close')}</button></span>`).join('') : '<p class="wc-empty">No currencies yet. Bounty notices and quest rewards accept any text until you add some.</p>';
@@ -112,8 +113,10 @@ export function renderCurrencyCard(state) {
     ? `<div class="wc-suggestions"><p>Found in your lorebooks. Add the ones this story uses:</p>${suggestions.map(item => `<div class="wc-suggestion"><div><strong>${esc(item.name)}</strong><small>${esc(`${item.count} mention${item.count === 1 ? '' : 's'}${item.sources.length ? ` · ${item.sources.join(', ')}` : ''}`)}</small></div><button type="button" class="btn btn-sm" data-action="currency:accept" data-name="${esc(item.name)}">${icon('plus')}Add</button></div>`).join('')}</div>`
     : storyLore(state).books.length ? '<p class="wc-empty">No new currency names found in your lorebooks. Add them by hand above.</p>'
       : '<p class="wc-empty">No lorebook entries apply to this chat yet. They come from SillyTavern’s active lorebooks once the story names something in them. You can also add currencies by hand above.</p>';
-  return card('Story currencies', 'The money people use in this story. Bounty notices and quest rewards offer these names.', `<div class="wc-currencies"><div class="wc-chips">${chips}</div><div class="wc-add"><input class="input" name="currencyName" data-keep-draft maxlength="${CURRENCY_LIMITS.name}" placeholder="e.g. gold crowns" aria-label="Currency name"><button type="button" class="btn" data-action="currency:add">${icon('plus')}Add currency</button><button type="button" class="btn btn-subtle" data-action="currency:suggest">${icon('book')}Suggest from lorebooks</button></div>${found}<p class="wc-note">Suggestions come from a text search of SillyTavern’s lorebook entries that apply to this chat. Nothing is added until you choose it, and amounts in different currencies are never added together.</p></div>`);
+  return `<div class="wc-currencies"><div class="wc-chips">${chips}</div><div class="wc-add"><input class="input" name="currencyName" data-keep-draft maxlength="${CURRENCY_LIMITS.name}" placeholder="e.g. gold crowns" aria-label="Currency name"><button type="button" class="btn" data-action="currency:add">${icon('plus')}Add currency</button><button type="button" class="btn btn-subtle" data-action="currency:suggest">${icon('book')}Suggest from lorebooks</button></div>${found}<p class="wc-note">Suggestions come from a text search of SillyTavern’s lorebook entries that apply to this chat. Nothing is added until you choose it, and amounts in different currencies are never added together.</p></div>`;
 }
+// As a card of its own, where the Inventory page has no money to show: without a chat, or switched off.
+export const renderCurrencyCard = state => card('Story currencies', 'The money people use in this story. Bounty notices and quest rewards offer these names.', renderCurrencies(state));
 
 function save(api, next, message) {
   api.state.values[CURRENCY_KEY] = normalizeCurrencies(next, { strict: true });

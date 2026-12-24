@@ -118,7 +118,7 @@ test('a seed’s time coming starts its event without promising how it turns out
   assert.match(text, /How it turns out still follows its causes and what Kai does: it may fail, and Kai keeps a real chance to act/);
 });
 
-test('the one-turn report names the preset’s rules, and is not offered while World State tracking already reports the scene', async () => {
+test('the one-turn report names the preset’s rules, and is offered only for a Body State that you alone change', async () => {
   assert.match(buildStoryRequest('world', 'c'.repeat(32)), /Follow the preset's OOC and knowledge rules\./);
   assert.doesNotMatch(buildStoryRequest('quest', 'c'.repeat(32)), /release's/);
   const map = new Map(), events = new Map();
@@ -126,22 +126,26 @@ test('the one-turn report names the preset’s rules, and is not offered while W
   const ctx = { chat: [], scope: 'A', eventTypes: Object.fromEntries(types.map(key => [key, key])), setExtensionPrompt() {},
     eventSource: { on: (key, fn) => events.set(key, [...(events.get(key) || []), fn]), off() {} } };
   const requests = createStoryRequests({ getContext: () => ctx, currentScope: () => ctx.scope, storage: { getItem: key => map.get(key) ?? null, setItem: (key, value) => map.set(key, value) }, isReleaseSelected: async () => true });
-  map.set('A', JSON.stringify({ values: { 'blockStack.order': ['world', 'inventory'] } }));
-  assert.equal(await requests.queue('world'), false);
-  assert.equal(await requests.queue('quest'), true);
+  const saved = values => map.set('A', JSON.stringify({ values }));
+  const order = ['world', 'inventory', 'quests', 'body'], asks = async () => { const out = []; for (const kind of ['world', 'quest', 'body']) out.push(await requests.queue(kind)); return out; };
+  // On, each of them reports in every reply already; off, nothing is asked about it.
+  saved({ 'blockStack.order': order });
+  assert.deepEqual(await asks(), [false, false, false]);
+  saved({ 'blockStack.order': order, 'world.tracking': false, 'questState.tracking': false, 'bodyState.enabled': false, 'bodyState.tracking': false });
+  assert.deepEqual(await asks(), [false, false, false]);
+  saved({ 'blockStack.order': order, 'bodyState.tracking': false });
+  assert.deepEqual(await asks(), [false, false, true]);
   requests.dispose();
-  const paused = createStoryRequests({ getContext: () => ctx, currentScope: () => ctx.scope, storage: { getItem: key => map.get(key) ?? null, setItem() {} }, isReleaseSelected: async () => true });
-  map.set('A', JSON.stringify({ values: { 'blockStack.order': ['world', 'inventory'], 'world.tracking': false } }));
-  assert.equal(await paused.queue('world'), true);
-  paused.dispose();
-  // The page says why, and shows no request button, while tracking is on.
+  // The page has the request button only there.
   const base = { nativeMode: true, host: { storyUpdates: { world: [], reports: [] } } };
-  const on = renderStoryReports('world', { ...base, values: { 'blockStack.order': ['world'], 'storyReports.approvals': [] } });
-  assert.match(on, /World State tracking already reports scene changes in every story reply/);
-  assert.doesNotMatch(on, /story:request-report/);
-  const off = renderStoryReports('world', { ...base, values: { 'blockStack.order': ['world'], 'world.tracking': false, 'storyReports.approvals': [] } });
-  assert.match(off, /story:request-report/);
-  assert.match(renderStoryReports('quests', { ...base, values: { 'blockStack.order': ['world'], 'storyReports.approvals': [] } }), /story:request-report/);
+  const shown = (page, values = {}) => renderStoryReports(page, { ...base, values: { 'blockStack.order': order, 'storyReports.approvals': [], ...values } });
+  assert.deepEqual(['world', 'quests', 'body'].map(page => shown(page)), ['', '', '']);
+  const row = { kind: 'world', field: 'Weather', value: 'Rain', index: 1, swipe: 0, sourceId: 'a', revision: 'b' };
+  const older = renderStoryReports('world', { ...base, host: { storyUpdates: { world: [row], reports: [] } }, values: { 'blockStack.order': order, 'storyReports.approvals': [] } });
+  assert.match(older, /<dt>Weather<\/dt>/);
+  assert.doesNotMatch(older, /story:request-report/);
+  assert.match(shown('body', { 'bodyState.tracking': false }), /story:request-report/);
+  assert.equal(shown('body', { 'bodyState.tracking': false, 'bodyState.enabled': false }), '');
 });
 
 test('the follow-ups: preset authority over seeds, available answers, older frames, and the built-in export', async () => {
@@ -180,7 +184,7 @@ test('the follow-ups: preset authority over seeds, available answers, older fram
   const store = createVersionStore({ read: () => saved, write: value => { saved = value; }, loadBuiltin: () => loadBuiltinSources(dir, fetcher) });
   assert.equal(await store.ensureLoaded(), true);
   const files = store.exportFiles('builtin-holo-alpha-1');
-  assert.equal(files.engineName, 'Radiance Within Holo Alpha 1 - Megumin Core Engine and CoT.json');
+  assert.equal(files.engineName, 'Radiance Within Holo Alpha 1 - Core Engine and CoT.json');
   assert.equal(files.engineText, await readFile(new URL(files.engineName, dir), 'utf8'));
   assert.equal(files.styleName, 'Radiance Within Holo Alpha 1 - Writing Style.txt');
   assert.equal(files.styleText, await readFile(new URL(files.styleName, dir), 'utf8'));

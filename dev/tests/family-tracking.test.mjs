@@ -356,8 +356,6 @@ test('Passing away, a grandmother, and the switches work from the page', async (
   assert.doesNotMatch(renderFamilyTree(p.state), /Mako/);
   await p.act('prompt');
   assert.match(p.modals.at(-1).body, /Current_Family[\s\S]*Naoko: mother of Subaru/);
-  p.state.values['familyTree.enabled'] = false;
-  assert.match(renderFamilyTree(p.state), /Family Tree is turned off[\s\S]*Family Tree is off for this chat/);
 });
 
 test('A second family starts empty, and the story writes in the open one', async () => {

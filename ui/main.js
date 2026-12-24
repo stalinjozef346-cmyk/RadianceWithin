@@ -1,13 +1,15 @@
-import {icon,esc,switchRow} from './ui.js';
+import {icon,esc} from './ui.js';
+import {SYSTEMS,systemOf,systemOff,systemOn,systemSwitch} from './systems.js';
+import {switchSystem} from './system-switch.js';
 import { withApprovedReports } from '../story-runtime-approvals.js';
 import {renderStory,handleStoryAction,handleStoryChange,renderStoryReports} from './story-panels.js';
-import {renderSettings} from './settings-panel.js';
+import {renderSettings,handleLanguageInput} from './settings-panel.js';
 import {handleDialogueColorAction} from './dialogue-colors.js';
 import {renderBodyState,handleBodyAction,handleBodyKeydown,switchBodyTracking} from './body-state.js';
 import {renderFamilyTree,handleFamilyAction,handleFamilyKeydown,invalidateFamilyTransientState,mountFamilyTree} from './family-tree.js';
 import {renderBuildingLayout,handleBuildingAction,handleBuildingKeydown,invalidateBuildingTransientState,installBuildingInteractions,showCurrentRoom} from './building-layout.js';
 import {renderReputation,handleReputationAction,handleReputationKeydown,handleReputationChange,invalidateReputationTransientState} from './reputation.js';
-import {handleCurrencyAction,invalidateCurrencySuggestions} from './world-currency.js';
+import {handleCurrencyAction,invalidateCurrencySuggestions,renderCurrencyCard} from './world-currency.js';
 import {renderQuests,handleQuestAction,invalidateQuestTransientState,installQuestInteractions,measureQuestFolds,releaseQuestOrder} from './quest-state.js';
 import {renderRivals,handleRivalAction,handleRivalInput,rivalDiscardCheck,invalidateRivalTransientState,invalidateRivalDialogState} from './rivals.js';
 import {renderNPCRelationships,handleNPCRelationshipAction,handleRelationshipChange,handleRelationshipInput,handleRelationshipKeydown,installRelationshipInteractions,invalidateNPCRelationshipTransientState,invalidateNPCRelationshipDialogState} from './npc-relationships.js';
@@ -17,7 +19,7 @@ import {createTokenPopover} from './token-popover.js';
 import {handleWorldAction} from './world-panels.js';
 import {handleBondsAction} from './bonds-panels.js';
 import {renderAbilities,handleAbilitiesAction} from './abilities.js';
-import {handleSeedsAction} from './seeds.js';
+import {handleSeedsAction,renderSeedsSection} from './seeds.js';
 import {renderWritingCheck,handleWritingAction} from './writing-check.js';
 import {STORAGE_KEY,LEGACY_STORAGE_KEYS,EXPORT_FORMAT,defaultValues,freshState,normalizeState,freshChatState} from './workspace-state.js';
 
@@ -45,7 +47,7 @@ const tabs=[
  {id:'rivals',title:'Rivals',icon:'users',group:'extension',description:'Who measures themselves against you, why, and what has happened between you.'},
  {id:'relationships',title:'NPC Relationships',icon:'heart',group:'extension',description:'Love interests, couples and breakups among the people around you, on stage and off.'},
  {id:'notebook',title:'The Notebook',icon:'book',group:'extension',description:'Hidden truths, carefully placed clues, and reveals worth waiting for.'},
- {id:'settings',title:'Settings',icon:'settings',group:'settings',description:'Your preferences, saved settings, and workspace information.'}
+ {id:'settings',title:'Settings',icon:'settings',group:'settings',description:'Your story language and pronouns, saved settings, and workspace information.'}
 ];
 const nativeMode = new URLSearchParams(window.location.search).get('host') === '1';
 const initialState = () => nativeMode ? freshChatState() : freshState();
@@ -87,6 +89,7 @@ function forgetOtherChat() {
     const here = new Set(replyKeys(part));
     if (Array.isArray(taken) && taken.some(key => here.has(key))) continue;
     state.values[`${name}.tailIndex`] = -1; state.values[`${name}.tailKeys`] = [];
+    if (state.values[`${name}.before`]) state.values[`${name}.before`] = null;
   }
 }
 function bindHost() {
@@ -102,6 +105,7 @@ function bindHost() {
       get storyUpdates() { return bridge?.readStoryUpdates?.((state.values['storyReports.approvals'] ?? []).map(item=>item.sourceId)) ?? null; },
       get notebook() { return bridge?.readNotebook?.() ?? null; },
       get worldState() { return bridge?.readWorldState?.() ?? null; },
+      get worldChanges() { return bridge?.readWorldChanges?.() ?? null; },
       get bonds() { return bridge?.readBonds?.() ?? null; },
       get abilities() { return bridge?.readAbilities?.() ?? null; },
       get reputation() { return bridge?.readReputation?.() ?? null; },
@@ -133,7 +137,6 @@ function bindHost() {
         exportFiles: id => bridge.devExport(id),
         frameStatus: () => bridge.devFrameStatus(),
         installFrame: options => bridge.devInstallFrame(options),
-        setFollow: on => bridge.devSetFollow(on),
       } : null,
     };
   }
@@ -212,10 +215,18 @@ let releaseEdited=false;
 // Without a chat the workspace shows the settings every new chat starts with. A page that
 // keeps a story's records has none to show then, only its switch.
 function noChat(){try{return nativeMode&&!!state.host&&state.host.hasChat===false;}catch{return false;}}
-const STORY_SWITCH={world:'world.tracking',inventory:'inventory.tracking',bonds:'bonds.tracking',abilities:'abilities.enabled',quests:'questState.tracking',body:'bodyState.enabled',family:'familyTree.enabled',layout:null,reputation:'reputation.enabled',rivals:'rivalState.enabled',relationships:'npcRelations.enabled',notebook:'notebook.tracking'};
+// The pages of the story systems. Each begins with its system's own switch, in the same place.
+const SYSTEM_PAGES=new Set(['world','inventory','bonds','abilities','quests','body','family','layout','reputation','rivals','relationships','notebook','writing']);
 function renderNoChat(tab){
- const key=STORY_SWITCH[tab.id],on=key&&state.values[key]!==false;
- return `<section class="panel"><div class="panel-body"><div class="s-empty">${icon(tab.icon)}<h3>Open a chat to see this page</h3><p>Every chat keeps its own ${esc(tab.title)}. It fills in as you play.</p></div>${key?switchRow({label:`${tab.title} in ${state.host.sharing?'every chat':'new chats'}`,desc:state.host.sharing?'':'Chats you have already used keep their own choice.',on,action:'home:switch',data:` data-page="${tab.id}"`}):''}</div></section>`;
+ const here=state.host.sharing?'':' The switch above is for new chats. Chats you have already used keep their own choice.';
+ return `<section class="panel"><div class="panel-body"><div class="s-empty">${icon(tab.icon)}<h3>Open a chat to see this page</h3><p>Every chat keeps its own ${esc(tab.title)}. It fills in as you play.${here}</p></div></div></section>`;
+}
+function toggleSystem(id){
+ const system=systemOf(id);if(!system)return;
+ const on=!systemOn(state.values,id);
+ switchSystem(state,id,on);
+ if(id==='family'&&!on)invalidateFamilyTransientState();
+ changed();render();toast(`${system.title} is ${on?'on':'off'}.`);
 }
 function renderReleaseBanner(){
  if(!nativeMode||!state.host)return '';
@@ -263,8 +274,13 @@ function render(){
  const drafts=[...(app.querySelectorAll?.('[data-keep-draft]')??[])].filter(el=>el.value!==el.defaultValue).map(el=>({name:el.name,was:el.defaultValue,value:el.value}));
  const displayState=['quests','body'].includes(tab.id)?withApprovedReports(state):state;
  const away=noChat();
- const body=away&&Object.hasOwn(STORY_SWITCH,tab.id)?renderNoChat(tab):tab.id==='settings'?renderSettings(state):tab.id==='quests'?renderQuests(displayState):tab.id==='body'?renderBodyState(displayState):tab.id==='family'?renderFamilyTree(state):tab.id==='layout'?renderBuildingLayout(state):tab.id==='reputation'?renderReputation(state):tab.id==='rivals'?renderRivals(state):tab.id==='relationships'?renderNPCRelationships(state):tab.id==='abilities'?renderAbilities(state):tab.id==='writing'?renderWritingCheck(state):tab.id==='devmode'?renderDevMode(state,api):renderStory(tab.id,state);
- app.innerHTML=`<div class="app-shell">${renderSidebar()}<div class="main-shell" ${sidebarOpen?'inert':''}>${renderToolbar()}<main class="content-wrap" id="page-content" tabindex="-1">${renderPageHeader(tab)}${renderReleaseBanner()}${body}${away?'':renderStoryReports(tab.id,state)}<footer class="content-footer"><span class="save-state ${dirty?'dirty':'saved'}">${icon(dirty?'clock':'check')}<span id="save-caption">${saveCaption()}</span></span><span>Built on Megumin Suite v11.5 · <a href="${UPSTREAM}" target="_blank" rel="noreferrer">Source & credits</a></span></footer></main></div></div>`;
+ const system=SYSTEM_PAGES.has(tab.id),on=!system||systemOn(state.values,tab.id);
+ const page=()=>tab.id==='settings'?renderSettings(state):tab.id==='quests'?renderQuests(displayState):tab.id==='body'?renderBodyState(displayState):tab.id==='family'?renderFamilyTree(state):tab.id==='layout'?renderBuildingLayout(state):tab.id==='reputation'?renderReputation(state):tab.id==='rivals'?renderRivals(state):tab.id==='relationships'?renderNPCRelationships(state):tab.id==='abilities'?renderAbilities(state):tab.id==='writing'?renderWritingCheck(state):tab.id==='devmode'?renderDevMode(state,api):renderStory(tab.id,state);
+ // Planted Seeds is a system of its own on the World State page, so it stays there when that is off.
+ // The story currencies are a setting on the Inventory page: quests and bounties use them too.
+ const beside=tab.id==='inventory'?renderCurrencyCard(state):'';
+ const body=(system?systemSwitch(state,tab.id):'')+(away&&system&&tab.id!=='writing'?renderNoChat(tab)+beside:on?page():systemOff(state,tab.id)+(tab.id==='world'?renderSeedsSection(state):beside));
+ app.innerHTML=`<div class="app-shell">${renderSidebar()}<div class="main-shell" ${sidebarOpen?'inert':''}>${renderToolbar()}<main class="content-wrap" id="page-content" tabindex="-1">${renderPageHeader(tab)}${renderReleaseBanner()}${body}${away||!on?'':renderStoryReports(tab.id,state)}<footer class="content-footer"><span class="save-state ${dirty?'dirty':'saved'}">${icon(dirty?'clock':'check')}<span id="save-caption">${saveCaption()}</span></span><span>Built on Megumin Suite v11.5 · <a href="${UPSTREAM}" target="_blank" rel="noreferrer">Source & credits</a></span></footer></main></div></div>`;
  document.title=`${tab.title} · Radiance Within`;
  const nav=document.querySelector('.nav-scroll');if(nav)nav.scrollTop=navScroll;
  for(const draft of drafts){const el=app.querySelector(`[data-keep-draft][name="${draft.name}"]`);if(el&&el.defaultValue===draft.was)el.value=draft.value;}
@@ -368,7 +384,7 @@ const SETTINGS_FILE_BYTES=256*1024*1024,SETTINGS_FILE_LABEL='256 MB';
 function exportPreview(){const {payload,repaired}=exportPayload();
   const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'});
   const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='radiance-within-settings.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast((repaired?'Exported. Some entries exceeded workspace limits; the file keeps a trimmed importable copy plus your original text.':'Your workspace settings have been exported.'));}
-const SEARCH_TERMS={preset:'preset release core host portable companion',addons:'dialogue colors palette character assignment tracking cinematic sounds',blocks:'tracker stats bonds character thoughts inner chatter status reorder custom fields',world:'world state scene location time clock calendar date day season seasons time of year spring summer autumn fall winter weather atmosphere arc phase scene phase pace cast people npc mood agenda opinion hands holding carrying threads update manual offscreen off-screen stepped away status block card world state lorebook planted seeds seed future events coming threat assassin attack ambush promise visit appointment canon timeline incident hidden secret off screen days deadline foreshadowing',inventory:'inventory items belongings carry carried backpack bag pockets gear loot equipment wealth money coins purse cash gold silver',bonds:'bonds affection trust desire tension feelings opinion relationship romance pace pacing slow steady quick meter',abilities:'abilities ability spells spell skills skill techniques magic powers talents cost mana pros cons drawbacks limits cooldown secret revealed known picture image lorebook',quests:'quest quests task tasks objective objectives guild npc reward rewards mission progress assignment journal goblins',body:'body health injury injuries organs bones skeleton blood mana stamina armor armour protection fracture infection bleeding healing treatment damage trackers',family:'family tree relatives relationship mother father parents sister brother siblings children kids daughter son partner spouse guardians pets portrait photos growth age appearance personality template bot',layout:'building layout floor plan map indoor inside rooms doors windows furniture people occupants locations saved import export geometry',reputation:'fame infamy reputation renown recognition deeds feats bounty bounties wanted rumors rumours gossip news sources witnesses evidence public occupation connections family audience faction knowledge',rivals:'rival rivals rivalry competition competitor candidate proposal accept decline customize edit remove declined story tracking approach role condition injured missing dead duel contest character friendly friendship envy envious hostile antagonist villain growth lore grounding known history',relationships:'npc relationships recurring cast offscreen off-screen background bonds friendship partners dating marriage married spouse couple separation breakup conflict argument likes dislikes journal discovery connections',devmode:'dev mode developer preset version versions update import export engine megumin json writing style txt reader read sections headings compare diff what changed install frame live core prompt cot think prefill',notebook:'secrets truths hidden clues reveal mystery notebook journal',writing:'writing check ai slop gptisms cliche cliches clichés purple prose repetition repeated phrases repetitive tells smirk shiver anaphora negated contrast not but if openings wait hold on handoff what do you do stock lines echo unrealistic unnatural dialogue prose quality reminder',settings:'import export backup restore reset clear start over workspace saved settings storage chat story character preferences about radiance within source license currency currencies coins gold silver world economy'};
+const SEARCH_TERMS={preset:'preset release core host portable companion',addons:'dialogue colors palette character assignment tracking cinematic sounds',blocks:'tracker stats bonds character thoughts inner chatter status reorder custom fields',world:'world state scene location time clock calendar date day season seasons time of year spring summer autumn fall winter weather atmosphere arc phase scene phase pace cast people npc mood agenda opinion hands holding carrying threads update manual offscreen off-screen stepped away status block card world state lorebook planted seeds seed future events coming threat assassin attack ambush promise visit appointment canon timeline incident hidden secret off screen days deadline foreshadowing',inventory:'inventory items belongings carry carried backpack bag pockets gear loot equipment wealth money coins purse cash gold silver story currency currencies economy',bonds:'bonds affection trust desire tension feelings opinion relationship romance pace pacing slow steady quick meter',abilities:'abilities ability spells spell skills skill techniques magic powers talents cost mana pros cons drawbacks limits cooldown secret revealed known picture image lorebook',quests:'quest quests task tasks objective objectives guild npc reward rewards mission progress assignment journal goblins',body:'body health injury injuries organs bones skeleton blood mana stamina armor armour protection fracture infection bleeding healing treatment damage trackers',family:'family tree relatives relationship mother father parents sister brother siblings children kids daughter son partner spouse guardians pets portrait photos growth age appearance personality template bot',layout:'building layout floor plan map indoor inside rooms doors windows furniture people occupants locations saved import export geometry',reputation:'fame infamy reputation renown recognition deeds feats bounty bounties wanted rumors rumours gossip news sources witnesses evidence public occupation connections family audience faction knowledge',rivals:'rival rivals rivalry competition competitor candidate proposal accept decline customize edit remove declined story tracking approach role condition injured missing dead duel contest character friendly friendship envy envious hostile antagonist villain growth lore grounding known history',relationships:'npc relationships recurring cast offscreen off-screen background bonds friendship partners dating marriage married spouse couple separation breakup conflict argument likes dislikes journal discovery connections',devmode:'dev mode developer preset version versions update import export engine json writing style txt reader read sections headings install frame live core prompt cot think prefill',notebook:'secrets truths hidden clues reveal mystery notebook journal',writing:'writing check ai slop gptisms cliche cliches clichés purple prose repetition repeated phrases repetitive tells smirk shiver anaphora negated contrast not but if openings wait hold on handoff what do you do stock lines echo unrealistic unnatural dialogue prose quality reminder',settings:'systems system toggle switch turn on off import export backup restore reset clear start over workspace saved settings storage chat story character preferences about radiance within source license'};
 function searchResults(query=''){
  const words=query.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
  // A page named so comes first, and saving or moving the whole workspace is in Settings.
@@ -378,7 +394,7 @@ function searchResults(query=''){
 // The card shown when a chat's save cannot be read has no pages behind it.
 const recoveryOpen=()=>nativeMode&&restoreBlocked;
 function openSearch(){modal({title:'Find a setting',body:`<div class="search-field">${icon('search')}<input id="setting-search" type="search" placeholder="Search your workspace…" aria-label="Search settings" autocomplete="off"></div><div class="search-results" id="search-results">${searchResults()}</div>`});document.getElementById('setting-search')?.focus();}
-function openConfiguration(){const items=[['Dialogue colors',state.values['addons.color']?'On':'Off'],['Cinematic sounds',state.values['onomatopoeia.enabled']?'On':'Off'],['Body State',state.values['bodyState.enabled']?'Shown':'Disabled'],['Family Tree',state.values['familyTree.enabled']?'Shown':'Disabled'],['Fame & Infamy',state.values['reputation.enabled']?'On':'Off'],['Rivals',state.values['rivalState.enabled']!==false?'On':'Off'],['NPC Relationships',state.values['npcRelations.enabled']!==false?'On':'Off'],['Abilities',state.values['abilities.enabled']!==false?'On':'Off'],['Planted Seeds',state.values['seeds.enabled']!==false?'On':'Off'],['Writing check',state.values['writing.enabled']===false?'Off':state.values['writing.note']===false?'On, no reminder':'On'],['Active blocks',String(state.values['blockStack.order'].length)]];modal({title:'Your configuration',body:`<p>Your current preferences, all in one place.</p><table class="diff-table"><tbody>${items.map(([label,value])=>`<tr><th scope="row">${esc(label)}</th><td>${esc(value)}</td></tr>`).join('')}</tbody></table>`,footer:'<button class="btn" data-action="export">Export settings</button><button class="btn btn-primary" data-action="close-modal">Done</button>'});}
+function openConfiguration(){const items=[...SYSTEMS.map(item=>[item.title,systemOn(state.values,item.id)?'On':'Off']),['Active blocks',String(state.values['blockStack.order'].length)]];modal({title:'Your configuration',body:`<p>Your current preferences, all in one place.</p><table class="diff-table"><tbody>${items.map(([label,value])=>`<tr><th scope="row">${esc(label)}</th><td>${esc(value)}</td></tr>`).join('')}</tbody></table>`,footer:'<button class="btn" data-action="export">Export settings</button><button class="btn btn-primary" data-action="close-modal">Done</button>'});}
 function openWorkspaceActions(){const item=(name,symbol,title,description,cls='')=>`<button class="workspace-action ${cls}" data-action="${name}">${icon(symbol)}<span><strong>${title}</strong><small>${description}</small></span></button>`;modal({title:'Workspace actions',body:`<div class="action-list">${item('save-close','save','Save & Close','Keep your settings and leave the workspace.')}${item('configuration','sliders','Your configuration','Review the setup you’re working with.')}${noChat()?'':item('export','download','Export settings','Download a copy of your workspace.')}<div class="action-divider"></div>${item('prompt-budget','chip','Token breakdown','Check prompt measurement availability.')}${item('getting-started','help','Getting started','A quick guide to finding your way around.')}${noChat()?'':`<div class="action-divider"></div>${item('reset','reset','Reset workspace',nativeMode?'Clear this chat’s workspace and start again. Your carried settings stay.':'Restore the initial settings and sample story.','danger')}`}</div>`});}
 function openGettingStarted(){modal({title:'Welcome to Radiance Within',body:`<p>Three spaces, one story. Use the buttons on the far left to move between categories.</p><div class="welcome-guide"><button class="guide-link" data-nav="preset">${icon('sliders')}<span><strong>Preset &amp; Writing</strong><small>Your preset and its versions, dialogue colors and sounds, and the Writing Check.</small></span></button><button class="guide-link" data-nav="blocks">${icon('panel')}<span><strong>Extension Configuration</strong><small>Start with Blocks, then look into World State, Inventory, Bonds, Abilities, Quests &amp; Tasks, Body State, Family Tree, Building Layout, Fame &amp; Infamy, Rivals, NPC Relationships, and the Notebook.</small></span></button><button class="guide-link" data-nav="settings">${icon('settings')}<span><strong>Settings</strong><small>Choose workspace preferences, manage your saved setup, and import or export a copy.</small></span></button></div><p class="rail-note" style="margin-top:20px">Changes save automatically in this browser. Ctrl / ⌘ K searches every category. The ••• menu contains Export, Reset, and Save & Close.</p>`,footer:'<button class="btn btn-primary" data-action="close-modal">Make yourself at home</button>'});}
 function invalidateEditors() {
@@ -419,7 +435,7 @@ async function action(name,el={dataset:{}}){
    if(!done){toast('This could not be changed. Your browser’s storage may be full.',{error:true});return;}
    render();toast(on?'Every bot and chat now uses these settings.':'Each chat keeps its own settings again.');return;
   }
-  case'home:switch':{const key=STORY_SWITCH[el.dataset.page];if(!noChat()||!key)return;state.values[key]=state.values[key]===false;changed();render();return;}
+  case'system:toggle':toggleSystem(el.dataset.system);return;
   case'getting-started':openGettingStarted();return;
   case'search':openSearch();return;
   case'search-go':closeModal();navigate(el.dataset.page);return;
@@ -499,20 +515,20 @@ async function action(name,el={dataset:{}}){
  if(handleStoryAction(name,el,api))return;
  toast('This action is not available in the workspace.');
 }
-const FEATURE_SWITCHES=new Set(['addons.color','onomatopoeia.enabled','bodyState.enabled','bodyState.tracking','familyTree.enabled','npcRelations.enabled','abilities.enabled','reputation.enabled','rivalState.enabled','seeds.enabled','writing.enabled','writing.note']);
+const FEATURE_SWITCHES=new Set(['bodyState.tracking','writing.note']);
 function isSetting(key){if(Object.hasOwn(defaultValues,key))return true;const match=/^blockStack\.overrides\.(.+)\.visibility$/.exec(key);return !!match&&['cyoa','world','inventory','quests','body','chatter','bonds','sheet',...state.values['blockStack.custom'].map(block=>block.id)].includes(match[1]);}
 document.addEventListener('click',async event=>{
  const target=event.target.closest('button,a,[data-action]');if(!target)return;
  if(target.dataset.nav){event.preventDefault();if(dialog.open)closeModal();navigate(target.dataset.nav,target.dataset.navSubtab);return;}
- if(target.dataset.toggle){const key=target.dataset.toggle;if(!FEATURE_SWITCHES.has(key))return;const on=target.getAttribute('aria-checked')!=='true';if(key==='bodyState.tracking')switchBodyTracking(state,on);else state.values[key]=on;if(key==='familyTree.enabled'&&!state.values[key])invalidateFamilyTransientState();changed();render();return;}
+ if(target.dataset.toggle){const key=target.dataset.toggle;if(!FEATURE_SWITCHES.has(key))return;const on=target.getAttribute('aria-checked')!=='true';if(key==='bodyState.tracking')switchBodyTracking(state,on);else state.values[key]=on;changed();render();return;}
  if(target.dataset.choice){const key=target.dataset.choice;if(!isSetting(key))return;state.values[key]=target.dataset.value;changed();render();return;}
  if(target.dataset.subtab){if(target.dataset.subtab!=='notebook'||!['active','past'].includes(target.dataset.value))return;state.subtabs[target.dataset.subtab]=target.dataset.value;changed();render();return;}
  if(target.dataset.action){event.preventDefault();try{await action(target.dataset.action,target);}catch(error){console.error('Workspace action failed',error);toast('That action could not complete. Your other settings are still here.');}}
 });
 // A number field keeps its value inside its own min and max while typing.
 const fieldNumber=el=>{let n=Number(el.value);if(el.min!==''&&n<Number(el.min))n=Number(el.min);if(el.max!==''&&n>Number(el.max))n=Number(el.max);return n;};
-document.addEventListener('change',event=>{const el=event.target;if(handleRivalInput(event))return;if(handleStoryChange(event,api))return;if(handleReputationChange(event))return;if(handleRelationshipChange(event,api))return;if(el.matches?.('[data-dev-select]')){void handleDevChange(event,api);return;}if(el.matches('[data-setting]')&&isSetting(el.dataset.setting)){state.values[el.dataset.setting]=el.type==='checkbox'?el.checked:(el.type==='number'||el.type==='range')?fieldNumber(el):el.value;changed();if(el.tagName==='SELECT'||el.type==='checkbox'||el.type==='range')render();}});
-document.addEventListener('input',event=>{const el=event.target;if(handleRivalInput(event))return;if(handleRelationshipInput(event,api))return;if(el.id==='setting-search'){document.getElementById('search-results').innerHTML=searchResults(el.value);return;}if(el.matches('input[data-setting]:not([type=checkbox]),textarea[data-setting]')&&isSetting(el.dataset.setting)){if(el.type==='range'){const labels=el.previousElementSibling;if(labels?.classList.contains('s-range-labels')){const nums=labels.querySelectorAll('b');if(nums.length===2){nums[0].textContent=(100-Number(el.value))+'%';nums[1].textContent=el.value+'%';}}}state.values[el.dataset.setting]=(el.type==='number'||el.type==='range')?fieldNumber(el):el.value;changed();}});
+document.addEventListener('change',event=>{const el=event.target;if(handleRivalInput(event))return;if(handleLanguageInput(event,api))return;if(handleStoryChange(event,api))return;if(handleReputationChange(event))return;if(handleRelationshipChange(event,api))return;if(el.matches?.('[data-dev-select]')){void handleDevChange(event,api);return;}if(el.matches('[data-setting]')&&isSetting(el.dataset.setting)){state.values[el.dataset.setting]=el.type==='checkbox'?el.checked:(el.type==='number'||el.type==='range')?fieldNumber(el):el.value;changed();if(el.tagName==='SELECT'||el.type==='checkbox'||el.type==='range')render();}});
+document.addEventListener('input',event=>{const el=event.target;if(handleRivalInput(event))return;if(handleLanguageInput(event,api))return;if(handleRelationshipInput(event,api))return;if(el.id==='setting-search'){document.getElementById('search-results').innerHTML=searchResults(el.value);return;}if(el.matches('input[data-setting]:not([type=checkbox]),textarea[data-setting]')&&isSetting(el.dataset.setting)){if(el.type==='range'){const labels=el.previousElementSibling;if(labels?.classList.contains('s-range-labels')){const nums=labels.querySelectorAll('b');if(nums.length===2){nums[0].textContent=(100-Number(el.value))+'%';nums[1].textContent=el.value+'%';}}}state.values[el.dataset.setting]=(el.type==='number'||el.type==='range')?fieldNumber(el):el.value;changed();}});
 document.addEventListener('keydown',event=>{
  if(tokenPopover.handleKeydown(event))return;
  if(handleRelationshipKeydown(event))return;

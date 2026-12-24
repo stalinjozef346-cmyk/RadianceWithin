@@ -18,9 +18,16 @@ export function createStoryTime() {
   return function storyTime(v, chat, skip, user) {
     const updates = readWorld(chat, { skip });
     const fallback = storyTimeline(updates);
-    if (!trackedParts(v).world || !Array.isArray(chat)) return { now: '', timeAt: fallback, placeAt: () => '' };
+    if (!trackedParts(v).world || !Array.isArray(chat)) {
+      // While the World State is off nobody keeps the time: only what it said until then still stands.
+      // Switched off in this chat, its records hold those replies.
+      const taken = v?.['systems.left']?.includes?.('world') ? new Set(v['world.absorbed'] ?? []) : null;
+      const kept = taken ? updates.filter(update => taken.has(update.key)) : updates;
+      const last = kept.reduce((at, update) => Math.max(at, update.index), -1), timeAt = storyTimeline(kept);
+      return { now: '', timeAt: index => index <= last ? timeAt(index) : '', placeAt: () => '' };
+    }
     const savedAt = Number.isSafeInteger(v?.['world.savedAt']) ? v['world.savedAt'] : -1;
-    const story = { ...v, 'world.absorbed': [], 'world.tailIndex': -1, 'world.tailKeys': [], 'world.savedAt': -1, 'world.savedCard': null, 'world.savedStamp': 0, 'demo.world.date': '', 'demo.world.clock': '' };
+    const story = { ...v, 'world.absorbed': [], 'world.before': null, 'world.tailIndex': -1, 'world.tailKeys': [], 'world.savedAt': -1, 'world.savedCard': null, 'world.savedStamp': 0, 'demo.world.date': '', 'demo.world.clock': '' };
     const project = (values, upto, now) => {
       const { scene, cast } = worldProjection(values, upto, { skip, user, readWorld: () => updates.filter(update => update.index < upto.length), readCard, now });
       const time = sceneTime(scene);

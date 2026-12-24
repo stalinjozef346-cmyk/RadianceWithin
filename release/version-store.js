@@ -101,10 +101,7 @@ export function createVersionStore({ read, write, loadBuiltin, now = () => new D
     },
     check(input) {
       const active = store.active();
-      // keptStyle: the style of the version really in use, when that is not the store's own
-      // (Radiance Within following Megumin Suite).
-      const kept = typeof input.keptStyle === 'string' ? input.keptStyle : active?.style ?? null;
-      return checkVersion({ ...input, keptStyle: input.styleText == null ? kept : null });
+      return checkVersion({ ...input, keptStyle: input.styleText == null ? active?.style ?? null : null });
     },
     add(input, { activate = false } = {}) {
       const result = store.check(input);

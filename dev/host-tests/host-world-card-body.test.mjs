@@ -168,7 +168,7 @@ test('The pop-up World State tab is the workspace reply panel, with the place, a
   tickLiveClocks(root, since + 9 * 60000 + 30000);
   assert.equal(nodes.clock.textContent, '14:09');
   // Paused tracking says so instead of showing an old scene.
-  assert.match(renderWorldCard({ ...data, tracking: false }, { tab: 'world', values: {} }), /World State tracking is paused/);
+  assert.match(renderWorldCard({ ...data, tracking: false }, { tab: 'world', values: {} }), /World State is off/);
 });
 
 test('The pop-up keeps bonds honest about who is here, and waits quietly for an empty scene', async () => {

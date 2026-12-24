@@ -1,6 +1,6 @@
 // The preset versions bundled with the extension: one engine and chain of thought with two writing
 // styles. The first is the default; the second has the shorter style and is offered as an option.
-const holoEngine = 'Radiance Within Holo Alpha 1 - Megumin Core Engine and CoT.json';
+const holoEngine = 'Radiance Within Holo Alpha 1 - Core Engine and CoT.json';
 export const RELEASES = Object.freeze([
   Object.freeze({ id: 'builtin-holo-alpha-1', name: 'Radiance Within Holo Alpha 1', engineName: holoEngine,
     styleName: 'Radiance Within Holo Alpha 1 - Writing Style.txt', note: 'The full writing style' }),
@@ -14,9 +14,9 @@ export const releaseNames = Object.freeze(RELEASES.map(release => release.name))
 // Fixed presets of earlier Radiance Within versions. A chat that still has one selected keeps its trackers.
 export const olderReleaseNames = Object.freeze(['Radiance Within v3.2.1']);
 export const sourceHashes = Object.freeze({
-  [engineName]: '75f0dbb362e48599355cb00236e0dae88bdb1a8803c1ee203e08e39da831c9ab',
-  [styleName]: '0dc983300e6e0a7919072c2a03d3b34a3e74d043e8d3de575b5fff16d157ab6c',
-  [RELEASES[1].styleName]: '5e41353c41272670d3b10b9c96a1f523175772f933e1bddab53707399ba702df',
+  [engineName]: '7600e5233023e2f1cb922732bc17609f2a1f4637d2691605797177f0572273a1',
+  [styleName]: 'c03d8986ec01b24304b2c5c1707367932b13a2acf95607d48cb4e65ecc4ed6b1',
+  [RELEASES[1].styleName]: '8debc60ee55b98213c689ec4cd3fd1ad7df873e45ac94124172a57d73510ba92',
 });
 export const storyTypes = Object.freeze(['normal', 'continue', 'swipe', 'regenerate']);
 const prefix = 'radiance-within-holo-';
