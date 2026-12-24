@@ -14,7 +14,7 @@ export function dockSettings(saved) {
 
 // What the page says when the window cannot be seen as asked for, in one line each.
 const ROOM_TEXT = Object.freeze({
-  tab: 'There is too little room beside your chat now, so a small tab at the edge of the screen opens the window. A narrower chat in SillyTavern’s settings makes room.',
+  tab: 'There is too little room beside your chat now, so a small tab at the edge of the screen opens the window. A smaller size here or a narrower chat in SillyTavern’s settings makes room.',
   none: 'There is no room beside your chat now, so only the World State button at the message box opens the window. A narrower chat in SillyTavern’s settings makes room.',
   covered: 'SillyTavern’s side panel is open on this side and covers it.',
 });

@@ -225,7 +225,7 @@ test('More messages above get their bars, closed, and the others stay as they ar
   st.host.dispose();
 });
 
-test('Closing the newest keeps the next ones closed, opening it opens them, and a bar set by hand stays so', async () => {
+test('Closing the newest keeps the next ones closed, opening it opens them, and an older bar set by hand stays so', async () => {
   const { st, page, says } = await open();
   await click(page.head(3));
   assert.equal(page.bars(), '-c-c');
@@ -235,9 +235,9 @@ test('Closing the newest keeps the next ones closed, opening it opens them, and 
   assert.equal(JSON.parse(st.store.get(PLACE_KEY)).stateOpen, false);
   await click(page.head(5));
   await says(next(2));
-  assert.equal(page.bars(), '-c-c-O-O', 'one opened by hand does not close with the next reply');
+  assert.equal(page.bars(), '-c-c-c-O', 'only the newest is open, also when it was opened by hand');
   await click(page.head(1)); await says(next(3));
-  assert.equal(page.bars(), '-O-c-O-c-O');
+  assert.equal(page.bars(), '-O-c-c-c-O', 'an older one opened by hand stays open');
   assert.equal(JSON.parse(st.store.get(PLACE_KEY)).stateOpen, true);
   st.host.dispose();
 });

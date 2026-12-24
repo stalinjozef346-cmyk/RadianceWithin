@@ -86,7 +86,11 @@ export function attachCharacterState({ document, hostWindow, local, getContext, 
     const { on, at, version } = read(context, chat), last = chat.findLastIndex(isReply), changes = [];
     let opened = null;
     // A reply taken away to be written again does not open the one before it meanwhile.
-    if (!(last < newestAt && document.body.dataset?.generating === 'true' && !chat.includes(newest))) { newest = chat[last] ?? null; newestAt = last; }
+    if (!(last < newestAt && document.body.dataset?.generating === 'true' && !chat.includes(newest))) {
+      // What the player did with the newest is how the newest is shown, so with the next reply it closes.
+      if (newest && newest !== chat[last]) byHand.delete(newest);
+      newest = chat[last] ?? null; newestAt = last;
+    }
     for (const row of rows) {
       const index = Number(row.getAttribute('mesid')), message = chat[index], bar = barOf(row), reply = on && isReply(message), now = reply && writing(context, chat, index);
       if (reply && !now) finished.add(message);

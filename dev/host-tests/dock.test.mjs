@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { miniPage } from './mini-dom.mjs';
 import { Sim, makeContext, tick } from './st-sim.mjs';
 import { mountHost } from '../extension/index.js';
-import { DOCK_ROOM, dockSpot, heldReads } from '../extension/host-dock.js';
+import { dockRoom, dockSpot, heldReads, watchDock } from '../extension/host-dock.js';
 import { DOCK_SIZE, dockSettings, renderDock } from '../extension/ui/world-dock.js';
 
 const hidden = text => `Mira looks up. "There you are," she says.\n<!--\n${text.trim()}\n-->`;
@@ -273,14 +273,35 @@ test('The free space is measured, not guessed', () => {
   const chat = { left: 480, right: 1440, top: 35, width: 1920, height: 1080 };
   assert.deepEqual(dockSpot(chat, 'right'), { room: 'panel', left: 1443, top: 38, width: 474, height: 1039 });
   assert.deepEqual(dockSpot(chat, 'left'), { room: 'panel', left: 3, top: 38, width: 474, height: 1039 });
-  assert.equal(dockSpot({ ...chat, right: 1920 - DOCK_ROOM }, 'right').room, 'panel');
-  assert.equal(dockSpot({ ...chat, right: 1921 - DOCK_ROOM }, 'right').room, 'tab');
+  assert.equal(dockSpot({ ...chat, right: 1920 - dockRoom(100) }, 'right').room, 'panel');
+  assert.equal(dockSpot({ ...chat, right: 1921 - dockRoom(100) }, 'right').room, 'tab');
   assert.equal(dockSpot({ ...chat, right: 1920 }, 'right').room, 'none');
   assert.equal(dockSpot({ ...chat, left: -40 }, 'left').room, 'none');
   // A very wide screen: a readable width, still next to the chat.
   const wide = dockSpot({ left: 1200, right: 2400, top: 35, width: 5120, height: 1440 }, 'right');
   assert.deepEqual([wide.left, wide.width], [2403, 900]);
   assert.equal(dockSpot({ left: 1200, right: 2400, top: 35, width: 5120, height: 1440 }, 'left').left + 900, 1197);
+  // Shown larger, the panels need more room; smaller, less, down to what is still readable.
+  assert.equal(dockSpot({ ...chat, right: 1640 }, 'right', 100).room, 'panel');
+  assert.equal(dockSpot({ ...chat, right: 1640 }, 'right', 140).room, 'tab');
+  assert.equal(dockSpot({ ...chat, right: 1720 }, 'right', 80).room, 'panel');
+  assert.equal(dockSpot({ ...chat, right: 1760 }, 'right', 60).room, 'tab');
+});
+
+test('A theme that stretches the chat over the screen and makes the top bar a rail at the side still has its free space found', () => {
+  const box = (left, top, right, bottom) => ({ left, top, right, bottom });
+  const node = (rect, more = {}) => ({ isConnected: true, getBoundingClientRect: () => rect, ...more });
+  const look = (nodes, padding) => watchDock({ document: { documentElement: { clientWidth: 1920 }, getElementById: id => nodes[id] ?? null }, hostWindow: { innerHeight: 950, addEventListener() {}, removeEventListener() {}, getComputedStyle: () => ({ paddingLeft: padding, paddingRight: padding, borderLeftWidth: '0px', borderRightWidth: '0px' }) }, changed() {} });
+  const stretched = look({ sheld: node(box(60, 0, 1920, 950)), chat: node(box(60, 0, 1920, 893), { offsetWidth: 1860, clientWidth: 1852 }), form_sheld: node(box(481, 893, 1499, 940)), 'top-settings-holder': node(box(0, 0, 60, 950)) }, '421px');
+  // Beside the messages, clear of the chat's scroll bar and of the rail, above the stretched column.
+  assert.deepEqual(stretched.spot('right', 100), { room: 'panel', left: 1502, top: 3, width: 407, height: 944, over: true });
+  assert.deepEqual(stretched.spot('left', 100), { room: 'panel', left: 63, top: 3, width: 415, height: 944, over: true });
+  // The ordinary column is taken as it stands.
+  const usual = look({ sheld: node(box(480, 35, 1440, 950)), chat: node(box(480, 35, 1440, 900), { offsetWidth: 960, clientWidth: 950 }), form_sheld: node(box(480, 900, 1440, 950)), 'top-settings-holder': node(box(480, 0, 1440, 35)) }, '5px');
+  assert.deepEqual(usual.spot('right', 100), { room: 'panel', left: 1443, top: 38, width: 474, height: 909, over: false });
+  // Too narrow for the window: the tab stands beside the rail and the scroll bar, not on them.
+  const tight = look({ sheld: node(box(60, 0, 1920, 950)), chat: node(box(60, 0, 1920, 893), { offsetWidth: 1860, clientWidth: 1852 }), form_sheld: node(box(200, 893, 1780, 940)), 'top-settings-holder': node(box(0, 0, 60, 950)) }, '140px');
+  assert.deepEqual([tight.spot('right', 100), tight.spot('left', 100)].map(({ room, edge }) => [room, edge]), [['tab', 8], ['tab', 60]]);
 });
 
 test('It is locked in its place: no dragging, no Escape, no click away; one button makes it large and closing that puts it back as it was', async () => {

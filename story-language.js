@@ -41,7 +41,7 @@ export const storyPronouns = value => Object.hasOwn(PRONOUN_LINES, value) ? valu
 const readByCode = name => 'The hidden updates and trackers are the one exception, because a program reads them. In them, every tag, section name, field name, ' +
   'fixed word (such as none, nothing, only, yes or no) and word taken from a list you are given (kinds, levels, steps, tones, body parts, family ties) stays in English, exactly as given. ' +
   'Digits and the marks : | ( ) are the plain ASCII ones. Clock times are HH:MM. Ages are in digits, as age 24. Dates are day Month, Year, such as 1 May, Year 417, with English month names or the invented ones of the story’s own calendar. When and Due are in English too, such as within 3 days or tomorrow evening. ' +
-  'Loc ends with the kind of building and the room in English, such as La Paloma Inn, common room. ' +
+  'In Loc, the room, the floor and the kind of building are in English, such as common room, La Paloma Inn. ' +
   `Only the free text in their fields is in ${name}. A name, title or currency already in the records keeps exactly the spelling it has there, whatever the story writes; a new one is spelled as in the story, in its basic form.`;
 export function languageRule(value) {
   const name = storyLanguage(value), rule = `[LANGUAGE RULE]\nALL OUTPUT EXCEPT THINKING MUST BE IN ${name.toUpperCase()} ONLY.`;

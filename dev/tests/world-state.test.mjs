@@ -324,6 +324,7 @@ test('Hands, outfits and template lines follow the carrying rule after the revie
   // A block copied from the example, or left as [slots], changes nothing.
   assert.equal(parseWorldReply(hidden('Location: [new location]\nName.Mood: [mood]')), null);
   assert.equal(parseWorldReply(hidden('Location: the new place\nTime: the new time')), null);
+  assert.equal(parseWorldReply(hidden('Loc: the new place, from the room out, with what kind of building it is, such as kitchen, ground floor, Red Lion inn, Old Town')), null);
 });
 
 test('Item lists, bare items, money names, persona names and threads count the way the story means them', () => {

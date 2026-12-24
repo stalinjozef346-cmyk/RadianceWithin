@@ -22,6 +22,9 @@
 }
 #radiance-within-dialog iframe { border: 0; flex: 1; width: 100%; min-height: 0; background: #101e30; }
 #radiance-within-status { font-size: .9rem; }
+/* The theme colors SillyTavern's buttons; this one stands in the workspace's own frame. */
+#radiance-within-dialog > header .menu_button { width: auto; margin: 0; padding: 6px 14px; color: #f2e8ce; background: #213549; border: 1px solid #e4edf425; border-radius: 7px; font-size: .875rem; text-shadow: none; filter: none; }
+#radiance-within-dialog > header .menu_button:is(:hover, :focus-visible) { color: #fff1d5; background: #30465c; border-color: #e4edf445; }
 @media (max-width:700px) {
   #radiance-within-dialog { width: 100%; height: 100dvh; border-radius: 0; }
 }
@@ -71,6 +74,7 @@ body.meg-chomu-busy #leftSendForm > #radiance-within-hud-button::after {
 /* Beside the chat ("Open in the Background"): locked in the free space next to the chat column, under
    SillyTavern's bar, side drawers and menus. host-dock.js measures the place; host-dock.css lays it out. */
 #radiance-hud-window.is-docked, #radiance-dock-tab { z-index: 28; }
+:is(#radiance-hud-window.is-docked, #radiance-dock-tab)[data-over] { z-index: 31; }
 #radiance-hud-window.is-docked { min-width: 0; min-height: 0; max-width: none; max-height: none; resize: none; border-radius: 10px; box-shadow: none; }
 body:has(#right-nav-panel.openDrawer) :is(#radiance-hud-window.is-docked, #radiance-dock-tab)[data-side="right"],
 body:has(#left-nav-panel.openDrawer) :is(#radiance-hud-window.is-docked, #radiance-dock-tab)[data-side="left"] { visibility: hidden; }

@@ -60,8 +60,11 @@ const BLUEPRINTS = [
 ];
 const PLAIN = { 1: list('room room room room') };
 const UPPER = list('bedroom bedroom study bedroom'), LOWER = list('storage storage'), GENERIC = list('room room room room');
-export function blueprintFor(name) {
-  const text = fold(name), found = BLUEPRINTS.find(([test]) => test.test(text))?.[1] || PLAIN;
+// A name that does not say what the building is ("Copper Lantern") leaves it to its rooms.
+const TOLD_BY_ROOM = [[/\b(common room|tap ?room|bar ?room)\b/, 'inn'], [/\bthrone\b/, 'castle'], [/\bclass ?room\b/, 'school'], [/\bnave\b/, 'church']];
+export function blueprintFor(name, rooms = []) {
+  const kindOf = value => BLUEPRINTS.find(([test]) => test.test(value))?.[1], seen = fold(rooms.map(room => room.name).join(', '));
+  const found = kindOf(fold(name)) || kindOf(TOLD_BY_ROOM.find(([test]) => test.test(seen))?.[1] ?? '') || PLAIN;
   return new Map(Object.entries(found).map(([level, rooms]) => [Number(level), rooms]).sort((a, b) => a[0] - b[0]));
 }
 const ATTIC = /\b(attic|garret|loft|rooftop)\b/, CELLAR = /\b(cellars?|basement|undercroft|catacombs?|crypt|dungeons?|oubliette|wine)\b/;
@@ -70,7 +73,7 @@ export const moreRooms = (level, room = '') => level < 0 || ATTIC.test(fold(room
 // Gives every room a floor number. rooms: { name, floor?, level? } in the order
 // first visited; `floor` is what the story said (readFloor).
 export function assignFloors(buildingName, rooms) {
-  const plan = blueprintFor(buildingName);
+  const plan = blueprintFor(buildingName, rooms);
   const stated = rooms.map(room => Number.isInteger(room.level) && room.level ? room.level : Number.isInteger(room.floor) ? room.floor : null);
   const upperOf = type => [...plan].find(([level, types]) => level > 1 && types.includes(type))?.[0] ?? 2;
   const top = Math.max(1, ...plan.keys(), ...stated.filter(Number.isInteger));
@@ -85,7 +88,7 @@ export function assignFloors(buildingName, rooms) {
     if (level == null && CELLAR.test(name) && !CELLAR.test(fold(buildingName))) level = -1;
     // A hallway or the stairs are where the story already was.
     if (level == null && (type === 'hallway' || type === 'stairs')) level = last;
-    if (level == null) level = [...plan].filter(([, types]) => types.includes(type)).map(([at]) => at).sort((a, b) => (a < 0) - (b < 0) || a - b)[0] ?? 1;
+    if (level == null) level = [...plan].filter(([, types]) => types.includes(type)).map(([at]) => at).filter(at => at > 0 || type !== 'room').sort((a, b) => (a < 0) - (b < 0) || a - b)[0] ?? 1;
     last = level;
     return level;
   });

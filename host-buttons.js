@@ -607,7 +607,7 @@ export function attachHostButtons({document, hostWindow, local, readValues = () 
   // Puts it where there is room now: beside the chat, or a small tab at the edge that opens the large window.
   function placeDock() {
     if (!dock.on || hud.open) { if (hud.docked) undock(); showEdge(null); return; }
-    const spot = watch.spot(dock.side);
+    const spot = watch.spot(dock.side, dock.size);
     showEdge(spot.room === 'tab' ? spot : null);
     if (spot.room !== 'panel') { if (hud.docked) undock(); return; }
     const back = !hud.docked;
@@ -615,6 +615,7 @@ export function attachHostButtons({document, hostWindow, local, readValues = () 
     for (const key of ['left', 'top', 'width', 'height']) { const value = `${spot[key]}px`; if (hud.el.style[key] !== value) hud.el.style[key] = value; }
     hud.el.style.setProperty('--dock-size', String(dock.size / 100));
     hud.el.dataset.side = dock.side;
+    hud.el.toggleAttribute('data-over', spot.over);
     if (back) hud.content.scrollTop = dockScroll;
     markCut(hud.content);
   }
@@ -664,6 +665,9 @@ export function attachHostButtons({document, hostWindow, local, readValues = () 
       body.append(edge);
     }
     edge.dataset.side = dock.side;
+    edge.toggleAttribute('data-over', spot.over);
+    edge.style[dock.side] = `${spot.edge}px`;
+    edge.style[dock.side === 'left' ? 'right' : 'left'] = '';
   }
   // A click in the window beside the chat leaves you typing where you were.
   function keepTyping(el) {
@@ -804,7 +808,7 @@ export function attachHostButtons({document, hostWindow, local, readValues = () 
     // What it finds beside the chat: 'panel', 'tab', 'none', or 'covered' by SillyTavern's side panel.
     dockRoom() {
       if (!dock.on) return 'panel';
-      const room = watch.spot(dock.side).room;
+      const room = watch.spot(dock.side, dock.size).room;
       return room === 'panel' && document.querySelector(`#${dock.side}-nav-panel.openDrawer`) ? 'covered' : room;
     },
     // Another chat: the window and the menu close; the card stays with its reply.

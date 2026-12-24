@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.1 (2026-12-24)
+
+- The docked World State fits themes that stretch the chat across the screen or put the bar at the side. It stands beside the messages, not on the scroll bar, and its header and tabs fit narrow spaces.
+- The Close button of the extension has its own colors, so every theme shows it.
+- Character State: only the newest bar is open. One you opened while it was the newest closes with the next reply; an older one you open stays open.
+- Building Layout: buildings whose name does not say what they are ("Copper Lantern common room") and buildings in a named town or village ("Copper Lantern inn, Royal Capital") get their plan. A balcony or trophy room is no longer drawn in the basement.
+- The AI is asked to name the room, the floor and the kind of building in the location line.
+
+All tests passed on this version. Two story replies were tried in SillyTavern on the version just before it, not on this one. A re-check is half done and found more problems, which come in a later version: after you edit a page by hand and then swipe or delete the last reply, old injuries, abilities or bond changes can stay and new ones can be missed; some ways of writing bond changes, body values, abilities and quest goals are misread.
+
 ## 0.4.0 (2026-12-24)
 
 - Character State: a bar at the end of every reply shows what the people in it thought and, under that, their bonds with you. A click opens or closes it. The newest is open, older ones are closed. Bonds and Character thoughts left the World State window, so nothing is shown twice.

@@ -487,7 +487,7 @@ const PLACEHOLDERS = new Set(['the new time', 'the new place', 'the new weather'
 // Several slots with only separators between them ("[item] x[N] ([where])") are a template too.
 const SLOT = /\[[^\]]*\]|<[^>]*>|\{\{[^}]*\}\}/g;
 const onlySlots = value => /\[[^\]]*\]|<[^>]*>|\{\{[^}]*\}\}/.test(value) && !value.replace(SLOT, '').replace(/(?:^|\s|\])x(?=\s|\[|$)|[\s×·,;:()\-–—\/|.+]+/gi, '').trim();
-const placeholder = value => { if (onlySlots(squash(value))) return true; const v = squash(value).toLowerCase().replace(/[.!]+$/, ''); return PLACEHOLDERS.has(v) || /^(?:\[[^\]]*\]|<[^>]*>|\{\{[^}]*\}\})$/.test(squash(value)) || /^(?:the new total of a currency that changed\b.*|how much of each currency\b.*|what .{1,80} wears|the state .{1,80} is in|where .{1,80} is now|what .{1,80} holds now|how they see .{1,80} now, in a few words)$/.test(v); };
+const placeholder = value => { if (onlySlots(squash(value))) return true; const v = squash(value).toLowerCase().replace(/[.!]+$/, ''); return PLACEHOLDERS.has(v) || /^(?:\[[^\]]*\]|<[^>]*>|\{\{[^}]*\}\})$/.test(squash(value)) || /^(?:the new total of a currency that changed\b.*|how much of each currency\b.*|(?:where the scene is|the new place), from the room out\b.*|what .{1,80} wears|the state .{1,80} is in|where .{1,80} is now|what .{1,80} holds now|how they see .{1,80} now, in a few words)$/.test(v); };
 const SCENE_ALIAS = {
   date: 'date', calendar: 'date', day: 'date', 'current date': 'date', clock: 'clock', 'current time': 'clock',
   season: 'season', 'current season': 'season', 'time of year': 'season',
@@ -1425,7 +1425,7 @@ export function worldPrompt(view, { user = '', world = true, inventory = true, o
     if (ask('date')) block.push(`Date: the full date with day, month and year${fullDate ? ', only when a new day begins' : ''}`);
     if (ask('season')) block.push(empty && !view.scene.season ? 'Season: the season' : 'Season: the new season, only when it turns');
     if (ask('clock')) block.push(`Clock: the ${empty && !view.scene.clock ? '' : 'new '}time as HH:MM on a 24-hour clock`);
-    if (ask('location')) block.push(empty ? 'Loc: where the scene is' : 'Loc: the new place');
+    if (ask('location')) block.push(`Loc: ${empty ? 'where the scene is' : 'the new place'}, from the room out, with what kind of building it is, such as kitchen, ground floor, Red Lion inn, Old Town`);
     if (ask('weather')) block.push(`Wx: the ${empty ? '' : 'new '}weather`);
     if (ask('atmosphere')) block.push(`Atmosphere: the scene’s ${empty ? '' : 'new '}mood`);
     if (ask('pace')) block.push(`Scene phase: ${SCENE_PACES.slice(0, -1).join(', ')} or ${SCENE_PACES.at(-1)}`);

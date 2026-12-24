@@ -162,7 +162,7 @@ test('the trackers read a Polish reply that keeps to the rule, all of it', () =>
   const rule = languageRule('Polish');
   assert.match(rule, /When and Due are in English too/); assert.match(rule, /English month names or the invented ones/); assert.match(rule, /Only the free text in their fields is in Polish/);
   // What the readers depend on, and the names already written down.
-  assert.match(rule, /Loc ends with the kind of building and the room in English/); assert.match(rule, /Digits and the marks : \| \( \) are the plain ASCII ones/); assert.match(rule, /Ages are in digits, as age 24/); assert.match(rule, /already in the records keeps exactly the spelling it has there/);
+  assert.match(rule, /In Loc, the room, the floor and the kind of building are in English/); assert.match(rule, /Digits and the marks : \| \( \) are the plain ASCII ones/); assert.match(rule, /Ages are in digits, as age 24/); assert.match(rule, /already in the records keeps exactly the spelling it has there/);
   assert.ok(rule.length < 1500, `${rule.length} characters`);
   const ops = (parse, tag, lines, count) => {
     const read = parse(`Tekst.\n\n<!--\n<${tag}>\n${lines.join('\n')}\n</${tag}>\n-->`), found = read.blocks.flatMap(block => block.ops);

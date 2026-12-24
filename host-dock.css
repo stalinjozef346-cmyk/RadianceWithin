@@ -4,6 +4,18 @@
 #radiance-hud-window.is-docked .rw-ext { zoom: var(--dock-size, 1); }
 #radiance-hud-window.is-docked .radiance-hud-head { cursor: default; touch-action: auto; padding: .35rem .5rem; }
 #radiance-hud-window.is-docked :is(.radiance-hud-grip, .radiance-hud-close) { display: none; }
+/* The name and the buttons always fit; what is said between them gives way first. */
+#radiance-hud-window.is-docked { container: rw-dock / inline-size; }
+#radiance-hud-window.is-docked :is(#radiance-hud-title, .radiance-hud-tools) { flex: none; white-space: nowrap; }
+#radiance-hud-window.is-docked .radiance-hud-where { display: block; flex: 0 1 auto; min-width: 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#radiance-hud-window.is-docked .radiance-hud-where:not(:empty)::before { display: inline-block; margin-right: .35rem; }
+@container rw-dock (max-width: 330px) { #radiance-hud-window.is-docked .radiance-hud-page > span { display: none; } }
+@container rw-dock (max-width: 260px) {
+  #radiance-hud-window.is-docked .radiance-hud-icon { display: none; }
+  #radiance-hud-window.is-docked .radiance-hud-where { max-width: 8px; text-overflow: clip; }
+  #radiance-hud-window.is-docked #radiance-hud-title { font-size: .875rem; }
+  #radiance-hud-window.is-docked .radiance-hud-tools .menu_button { padding: 5px 8px; }
+}
 #radiance-hud-window.is-writing .radiance-hud-where { color: #f1cc83; }
 #radiance-hud-window.is-writing .radiance-hud-where::before { background: #f1cc83; box-shadow: 0 0 6px #f1cc8399; }
 
@@ -48,6 +60,8 @@
 @container rw-live-panel (max-width: 250px) {
   #radiance-hud-window.is-docked .rp-scene-boxes { grid-template-columns: minmax(0, 1fr); }
   #radiance-hud-window.is-docked .rp-drawer > summary > .icon:first-child { display: none; }
+  #radiance-hud-window.is-docked .rp-scene-mood { flex-wrap: wrap; }
+  #radiance-hud-window.is-docked .rp-scene-mood > p { flex: 1 1 100%; }
 }
 @container rw-live-panel (min-width: 540px) {
   #radiance-hud-window.is-docked :is(.rp-character-grid.is-compact, .rp-inv-groups, .rp-away) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -68,6 +82,9 @@
 #radiance-hud-window.is-docked .bs-live { gap: 10px; }
 #radiance-hud-window.is-docked .bs-live-col.is-gear { order: 1; }
 #radiance-hud-window.is-docked .bs-live-layers { flex-wrap: nowrap; }
+#radiance-hud-window.is-docked .bs-live-head { flex-wrap: wrap; }
+#radiance-hud-window.is-docked :is(.bs-live-zones, .bs-live-zone, .bs-history-reply, .bs-history-reply > ul) { grid-template-columns: minmax(0, 1fr); }
+#radiance-hud-window.is-docked :is(.bs-live-zone, .bs-history-reply) :is(li, button, p, span, strong) { overflow-wrap: break-word; }
 #radiance-hud-window.is-docked .bd-orientation { font-size: 24px; }
 #radiance-hud-window.is-docked .bs-live-layers button { padding: 4px 9px; }
 @container rw-live-panel (max-width: 250px) { #radiance-hud-window.is-docked .bs-live-layers button { padding: 4px 5px; } #radiance-hud-window.is-docked .bs-scale-labels > span:nth-child(5) { visibility: hidden; } }
@@ -76,6 +93,7 @@
 
 /* Abilities and the floor plan, one under the other. */
 #radiance-hud-window.is-docked .rp-abilities { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+@container rw-live-panel (max-width: 250px) { #radiance-hud-window.is-docked .rp-ability dl > div { grid-template-columns: minmax(0, 1fr); gap: 1px; } }
 #radiance-hud-window.is-docked .bl-panel { grid-template-columns: minmax(0, 1fr); gap: 10px; }
 /* A plan this small names no rooms on the map itself: the open one is named above it, the others in the list below. */
 @container rw-live-panel (max-width: 520px) { #radiance-hud-window.is-docked .bd-room-label { display: none; } }

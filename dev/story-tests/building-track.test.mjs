@@ -75,6 +75,37 @@ test('every common shape of a location line gives its building and room', () => 
   assert.equal(readPlace('Mathers estate grounds, Arlam', saved).status, 'outside');
 });
 
+test('a building whose name does not say what it is, and one in a town, are read as buildings', () => {
+  const cases = {
+    'Copper Lantern common room, Royal Capital, Lugunica': ['inside', 'Copper Lantern', 'Common room'],
+    'Copper Lantern second-floor guest room, Royal Capital, Lugunica': ['inside', 'Copper Lantern', 'Guest room'],
+    'Copper Lantern Second Floor Guest Room': ['inside', 'Copper Lantern', 'Guest Room'],
+    'Copper Lantern second floor, Royal Capital': ['inside', 'Copper Lantern', ''],
+    'Common room, The Copper Lantern, Bree': ['inside', 'Copper Lantern', 'Common room'],
+    'Roswaal Mansion second-floor guest room': ['inside', 'Roswaal Mansion', 'Guest room'],
+    'Roswaal Mansion second floor, Arlam Village': ['inside', 'Roswaal Mansion', ''],
+    'Copper Lantern inn, Royal Capital, Lugunica': ['inside', 'Copper Lantern inn', ''],
+    'Kitchen, ground floor, Red Lion inn, Old Town': ['inside', 'Red Lion inn', 'Kitchen'],
+    'Arlam Village, Roswaal Mansion': ['inside', 'Roswaal Mansion', ''],
+    'Red Lion inn, Market Street, Bree': ['inside', 'Red Lion inn', ''],
+    'Old Mill, forest': ['inside', 'Old Mill', ''],
+  };
+  for (const [line, [status, building, room]] of Object.entries(cases)) assert.deepEqual(pick(readPlace(line)), { status, building, room, near: '' }, line);
+  // The grounds and the street beside a building are outside it, and other names are no buildings.
+  for (const line of ['Red Lion inn, courtyard', 'Village square, Red Lion inn', 'Garden, Red Lion inn']) assert.deepEqual(pick(readPlace(line)), { status: 'outside', building: '', room: '', near: 'Red Lion inn' }, line);
+  for (const line of ['Royal Capital guest room', 'East Wing guest room', 'Crimson Throne Room', 'Second Floor guest room']) assert.equal(readPlace(line).status, 'room', line);
+  assert.equal(readPlace('Black Forest edge').status, 'elsewhere');
+  assert.deepEqual(pick(readPlace('Student Council room, third floor, Westbrook High School')), { status: 'inside', building: 'Westbrook High School', room: 'Student Council room', near: '' });
+  for (const line of ['Football Field, Westbrook High School', 'Grand Hotel, beach', 'Forbidden Forest, Hogwarts Castle']) assert.equal(readPlace(line).status, 'outside', line);
+  assert.deepEqual(pick(readPlace("Throne room, Red Keep, King's Landing")), { status: 'inside', building: 'Red Keep', room: 'Throne room', near: '' });
+  // The name alone is found again once a line told more about it, and the common room makes it an inn.
+  const at = (index, value) => ({ index, value }), track = (...lines) => trackPlaces({ history: lines.map((value, index) => at(index, value)) });
+  const { place, buildings } = track('Copper Lantern common room, Royal Capital, Lugunica', 'Copper Lantern second-floor guest room, Royal Capital, Lugunica', 'Kitchen, ground floor, Copper Lantern inn, Royal Capital', 'Cellar, Copper Lantern, Royal Capital', 'Courtyard, Copper Lantern');
+  assert.deepEqual(buildings.map(item => [item.name, item.rooms.map(room => `${room.name} ${room.level}`)]), [['Copper Lantern', ['Common room 1', 'Guest room 2', 'Kitchen 1', 'Cellar -1']]]);
+  assert.equal(place.status, 'outside');
+  assert.ok(sketchBuilding({ name: 'Copper Lantern', rooms: buildings[0].rooms }).rooms.length > 10, 'an inn, not one floor with four rooms');
+});
+
 test('the story’s rooms are tracked per building, in the order visited, and a bare room stays in the same building', () => {
   const history = ['Lugunica, Mathers Domain, Roswaal Mansion, Guest Room', 'Roswaal Mansion, Dining Room', 'Kitchen', 'the guest room of Roswaal Mansion', "Roswaal Mansion, Subaru's guest room", 'Arlam Village, Lugunica', 'Kitchen', 'Alder Inn / Taproom']
     .map((value, i) => ({ index: i * 2 + 1, value }));
