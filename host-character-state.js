@@ -18,6 +18,9 @@ const STYLES_WAIT = 3000;
 // This near to its end, the chat counts as being at the bottom: SillyTavern's line of swipes comes
 // back under a finished reply without the chat following it.
 const NEAR_BOTTOM = 40;
+// After the newest bar is drawn, SillyTavern still takes the chat to its end: in a later frame, and
+// again when a picture has loaded. For this long that end is the one that leaves the reply in view.
+const SETTLE = 1200;
 
 // A reply of the story: not yours, not a note, and not a picture an image extension posted.
 const isReply = message => isStoryReply(message) && typeof message.mes === 'string' && !message.extra?.type
@@ -103,10 +106,11 @@ export function attachCharacterState({ document, hostWindow, local, getContext, 
       if (open && !html && !byHand.has(message)) { nothing.set(message, key); if (bar) changes.push(() => bar.remove()); continue; }
       changes.push(() => {
         const node = bar ?? build();
-        drawn.set(node, { key: full, message, index, html: bar ? known?.html : undefined });
+        drawn.set(node, { key: full, message, index, swipe: message.swipe_id, html: bar ? known?.html : undefined });
         draw(node, open, html);
         if (!bar) row.querySelector('.mes_block')?.append(node);
-        if (!bar && open && message === newest) opened = node;
+        // Also when the player swiped to another version of the reply.
+        if (open && message === newest && (!bar || known?.swipe !== message.swipe_id)) opened = node;
       });
     }
     if (changes.length) keepView(context, stay, () => { for (const change of changes) change(); return opened; });
@@ -162,14 +166,30 @@ export function attachCharacterState({ document, hostWindow, local, getContext, 
     const bottom = follow && !stay && root.scrollHeight - root.scrollTop - root.clientHeight <= NEAR_BOTTOM;
     const top = root.getBoundingClientRect().top, first = stay ?? [...root.querySelectorAll('.mes_text')].find(node => node.getBoundingClientRect().bottom > top + root.clientHeight / 4), was = first?.getBoundingClientRect().top;
     const opened = change();
+    if (opened && follow && !stay) settling = { bar: opened, until: Date.now() + SETTLE };
     if (bottom) {
-      const half = opened ? root.scrollTop + opened.getBoundingClientRect().top - top - root.clientHeight / 2 : Infinity;
-      root.scrollTop = Math.max(root.scrollTop, Math.min(root.scrollHeight, half));
+      root.scrollTop = Math.max(0, Math.min(root.scrollHeight, opened ? halfOf(opened) : Infinity));
       return;
     }
     const moved = first?.isConnected ? first.getBoundingClientRect().top - was : 0;
     if (moved) root.scrollTop += moved;
   }
+  // Where the chat stands with a bar in the lower half of the view.
+  const halfOf = bar => root.scrollTop + bar.getBoundingClientRect().top - root.getBoundingClientRect().top - root.clientHeight / 2;
+  // SillyTavern took the chat to its end. The player's own scrolling is left alone.
+  let settling = null;
+  const settle = () => {
+    if (!settling) return;
+    const { bar, until } = settling;
+    if (Date.now() > until || !bar.isConnected || !bar.classList.contains('is-open')) { settling = null; return; }
+    if (root.scrollHeight - root.scrollTop - root.clientHeight > NEAR_BOTTOM) return;
+    const half = halfOf(bar);
+    if (half < root.scrollTop) root.scrollTop = Math.max(0, half);
+  };
+  const byPlayer = () => { settling = null; };
+  const HANDS = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+  root.addEventListener?.('scroll', settle, { passive: true });
+  for (const type of HANDS) document.addEventListener?.(type, byPlayer, { capture: true, passive: true });
   // A bar opened at the lower edge comes into view, its line first.
   function reveal(bar) {
     if (!bar.getBoundingClientRect) return;
@@ -209,6 +229,8 @@ export function attachCharacterState({ document, hostWindow, local, getContext, 
     dispose() {
       disposed = true;
       for (const observer of observers) observer.disconnect();
+      root.removeEventListener?.('scroll', settle);
+      for (const type of HANDS) document.removeEventListener?.(type, byPlayer, { capture: true });
       for (const row of root.children) barOf(row)?.remove();
       sheet?.remove();
     },

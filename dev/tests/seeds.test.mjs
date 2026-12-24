@@ -182,6 +182,13 @@ test('A time tied to something else, a loose number or a name is not taken for a
   assert.match(tonight('7 May, Year 0 · 08:00'), /^its time has passed/);
 });
 
+test('Noon is a time, not the hours around it', () => {
+  const at = when => { const due = seedDue({ when, plantedTime: '6 May, Year 0 · 09:00' }); return [due.days, due.minutes, due.exact]; };
+  assert.deepEqual(at('tomorrow at noon'), [1, 12 * 60, true]);
+  assert.deepEqual(at('by midday'), [0, 12 * 60, true]);
+  assert.deepEqual(at('tomorrow afternoon').slice(0, 2), [1, 18 * 60]);
+});
+
 test('What a filled-in template or a careful story writes does not undo or lose a seed', () => {
   const ops = lines => parseSeedsReply(block(lines))?.ops ?? [], short = lines => ops(lines).map(op => `${op.op} ${op.id ?? ''} ${op.kind ? `${op.kind}: ${op.what}` : op.reason}`.replace(/ +/g, ' '));
   for (const rest of ['Aware: none', 'Aware: S# | how Kai learned of it', 'Aware: -']) assert.equal(ops(`Planted: S1 | promise | Kai visits Mira | When: tomorrow | Known: yes\n${rest}`)[0].known, true, rest);

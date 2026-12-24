@@ -220,10 +220,17 @@ const VERBS = { learned: 'learned', learnt: 'learned', gained: 'learned', new: '
 // What only blocks an ability for now, as a verb, in the reason for losing it, or
 // in a change that says so ("Changed: Shamak | Why: temporarily suppressed by the collar").
 const SEAL_VERB = /^(?:sealed|suppressed|blocked|disabled)$/;
-const SEALED_WHY = /\b(?:temporar(?:y|ily)|seal(?:ed|s|ing)?|suppress(?:ed|es|ing)?|block(?:ed|s|ing)?|until|while|for now)\b/i;
+const SEALED_WHY = /\btemporar(?:y|ily)\b|\bfor (?:now|the moment|the time being)\b|\buntil\b(?!.*\b(?:gave|broke|snapped|tore|burst|burned|burnt|shattered|collapsed|was|were|had|ran|died|failed|went|fell|could)\b)|^(?:only )?while\b(?=.*\b(?:is|are|remains?|stays?|lasts?|wears?|wearing|worn)\b)|^(?:suppressed|sealed|blocked|disabled)\b/i;
+const FOR_GOOD = /(?<!\bnot )\b(?:for good|for ?ever|permanent(?:ly)?|irrevocabl[ey]|irreversibl[ey])\b/i;
 const STOPPED = '(?:suppressed|sealed|blocked|disabled|unusable|unavailable|inaccessible)';
 const SEALED_NOW = new RegExp(`\\b(?:temporarily|currently|now)\\s+${STOPPED}|\\b${STOPPED}\\s+(?:for now|temporarily|while|until|by)\\b`, 'i');
 const SEALED_LIMIT = new RegExp(`^(?:temporarily|currently)\\s+${STOPPED}`, 'i');
+// "No longer sealed by the collar" is no seal.
+const UNSEALED = new RegExp(`\\b(?:no longer|not|never|isn['’]?t|wasn['’]?t)\\s+(?:being\\s+)?(?:temporarily\\s+|currently\\s+)?${STOPPED}`, 'gi');
+const seals = (op, verb, reason, limits = '') => {
+  const why = reason.replace(UNSEALED, ' ');
+  return op === 'lost' ? !FOR_GOOD.test(why) && (SEAL_VERB.test(verb) || SEALED_WHY.test(why) || SEALED_NOW.test(why)) : op === 'changed' && (SEALED_NOW.test(why) || SEALED_LIMIT.test(limits));
+};
 // Longest first, so "new ability" is not read as "new".
 const VERB_ALT = Object.keys(VERBS).sort((a, b) => b.length - a.length).join('|');
 const VERB = new RegExp(`^\\s*(?:[-*•]\\s*)?(?:(.{1,40}?)\\.)?\\**(${VERB_ALT})\\**\\s*:\\s*(.+)$`, 'i');
@@ -241,10 +248,29 @@ const TYPE_WORDS = /^(?:spell|skill|technique|passive|talent|ritual|art|power|ab
 // "Ember Ward (Spell)" names the type; "Ember Ward (taught by Mira)" gives a reason.
 const typeOrReason = inside => TYPE_WORDS.test(inside) || (/^[\p{Lu}]/u.test(inside) && inside.split(/\s+/).length <= 2 && TYPE_WORDS.test(inside.split(/\s+/).at(-1))) ? 'type' : 'reason';
 const NOT_A_PERSON = /^(?:who|which|that|after|when|while|because|since|as|by|in|at|on|from|during|through)\b/i;
-// The people a reveal names: "Mira, Old Tomas and the smith". A clause is not a person.
-const people = text => text.split(/\s*(?:[,，、]|\band\b|&|\+)\s*/i).map(line).filter(Boolean);
+// "No one else", "herself": nobody besides the player.
+const NOBODY = /^(?:no[ -]?one|nobody|none)\b|^(?:her|him|it|one|my|your|them)sel(?:f|ves)$|^(?:niemand|keiner|nadie|personne|nessuno|ningu[ée]m|nikt|hiç ?kimse|никто|ніхто|誰も|无人|没有人|沒有人|아무도)$/iu;
+// The people a reveal names: "Mira (she saw it), Old Tomas and the smith", "only Mira",
+// "no one but Mira". A clause is not a person.
+const people = text => text.replace(/\([^()]*\)/g, ' ').split(/\s*(?:[,，、]|\band\b|&|\+)\s*/i)
+  .map(who => line(who).replace(/^(?:only|just)\s+/i, '').replace(/^(?:no[ -]?one|nobody|none)(?: else)? (?:but|except(?: for)?|besides|other than|apart from|aside from)\s+/i, '').replace(/\s+(?:only|alone)$/i, '')).filter(who => who && !NOBODY.test(who));
 // "Known to: Rem and Puck", "everyone", "only Subaru".
-const knowers = value => people(squash(value).replace(/^(?:only|just)\s+/i, '').replace(/\s*\([^()]*\)\s*$/, '')).filter(who => !NOT_A_PERSON.test(who) && who.split(/\s+/).length <= 4 && !NONE.test(who) && !/^(?:nobody|no one|no-one|none yet)$/i.test(who) && !PLACEHOLDER.test(who)).slice(0, ABILITY_LIMITS.known);
+const knowers = value => people(squash(value)).filter(who => !NOT_A_PERSON.test(who) && who.split(/\s+/).length <= 4 && !NONE.test(who) && !PLACEHOLDER.test(who)).slice(0, ABILITY_LIMITS.known);
+// A name may hold a colon or a dash of its own ("Water Breathing: First Form", "Blade
+// Dance - Third Moon"), or a description or reason may follow one ("Ember Ward - a shell
+// of warm air"): every place where the name may end.
+const nameEnds = text => [...text.matchAll(/\s+[-–—]\s+|:\s+/g)].map(mark => ({ at: mark.index, next: mark.index + mark[0].length })).filter(({ at, next }) => at > 1 && next < text.length);
+const isType = text => TYPE_WORDS.test(text) || ABILITY_TYPES.some(type => type.toLowerCase() === text.toLowerCase());
+// Written like a name: "Third Moon", "Dance of the Dead". Not "a shell of warm air", nor a mere type.
+const SMALL_WORD = /^(?:of|the|and|to|in|no|de|du|la|le|des|del|von|der)$/;
+const titled = text => { const said = text.split(/\s+/); return said.length <= 6 && !isType(text) && said.every((word, n) => /^[^\p{L}]*[\p{Lu}\p{Lt}\d]/u.test(word) || (n > 0 && n < said.length - 1 && SMALL_WORD.test(word))); };
+// A new ability's name and what follows it. A line that says elsewhere what it does (does) has only
+// its name here, unless a whole clause follows; with other labelled parts (parts) one word is name enough.
+function newName(text, does, parts) {
+  const goesOn = said => does ? !isType(said) && !(/^\p{Ll}/u.test(said) && said.split(/\s+/).length > 3) : titled(said) && (parts || /\s/.test(said));
+  const ends = nameEnds(text), end = ends.find((mark, n) => !goesOn(text.slice(mark.next, ends[n + 1]?.at)));
+  return end ? [text.slice(0, end.at), text.slice(end.next)] : [text, ''];
+}
 // Several reports on one line ("…; Lost: Shadow Step") are read one by one, and a
 // report written over several lines ("Learned: Shamak", then "Type: Spell") as one.
 function reportRows(body) {
@@ -266,13 +292,13 @@ function abilityOps(body, dropped) {
     if (!match) { dropped.count++; continue; }
     const verb = match[2].toLowerCase(), op = VERBS[verb];
     const parts = match[3].split('|').map(squash);
-    let head = parts.shift() || '', reason = '', known = null;
+    let head = parts.shift() || '', reason = '', known = null, alone = false;
     const fields = {}, owner = [match[1] ? squash(match[1]) : ''].filter(Boolean);
     for (const part of parts) {
       const pair = /^([^:]{1,30}):\s*(.*)$/.exec(part), key = pair ? reportLabel(pair[1]) : '', value = pair ? squash(pair[2]) : '';
       if (key && (!value || TEMPLATE_WORDS.test(value) || /^\[[^\]]*\]$/.test(value))) continue;
       if (key === 'why') reason = value;
-      else if (key === 'known' || (key === 'owner' && op === 'revealed')) known = knowers(value);
+      else if (key === 'known' || (key === 'owner' && op === 'revealed')) [known, alone] = [knowers(value), !people(value).length];
       else if (key === 'owner') owner.push(value);
       // "Cons" and "Drawbacks" are one part.
       else if (key === 'drawbacks' && fields.drawbacks && !NONE.test(fields.drawbacks)) { if (!NONE.test(value)) fields.drawbacks += `\n${value}`; }
@@ -292,6 +318,8 @@ function abilityOps(body, dropped) {
       // The last "to" comes first: a name may hold "to" ("Path to Ruin"), the people rarely do.
       const splits = known?.length ? [[rest, known.join(', ')]] : arrow ? [[arrow[1], arrow[2]]] : [...splitBy(/\s+to\s+/gi), ...splitBy(/\s+[-–—]\s+|\s*:\s+/g)];
       const candidates = [];
+      // Shown to nobody is no reveal, and nothing left out either.
+      if ((alone && !arrow) || (splits.length && !people(splits[0][1]).length)) continue;
       for (const [left, right] of splits) {
         const name = clip(squash(left).replace(/\s*\([^()]*\)\s*$/, ''), ABILITY_LIMITS.name);
         const who = people(right).filter(item => !NOT_A_PERSON.test(item) && item.split(/\s+/).length <= 4);
@@ -315,21 +343,31 @@ function abilityOps(body, dropped) {
       return '';
     });
     // "Ember Ward - a shell of warm air", "Shadow Step: sealed by the priest".
-    const tail = /^(.{2,80}?)\s+[-–—]\s+(.+)$/.exec(name0) || /^([^:]{2,80}):\s+(.+)$/.exec(name0);
-    if (tail) {
-      name0 = tail[1];
-      if (op === 'learned' && !fields.does) fields.does = squash(tail[2]);
-      else if (op !== 'learned' && !why) why = squash(tail[2]);
+    const given = reason || why, ends = nameEnds(name0), longer = [];
+    let form = false;
+    if (op === 'learned') {
+      const [called, rest] = newName(name0, Boolean(fields.does), Object.keys(fields).length > 0 || known !== null);
+      name0 = called;
+      if (rest && !fields.does) fields.does = rest;
+    } else if (ends.length) {
+      // Only the list of abilities can tell where the name ends, so the longer ones are tried first.
+      longer.push([name0, ''], ...ends.slice(1).reverse().map(end => [name0.slice(0, end.at), name0.slice(end.next)]));
+      form = titled(name0.slice(ends[0].next, ends[1]?.at));
+      if (!why) why = squash(name0.slice(ends[0].next));
+      name0 = name0.slice(0, ends[0].at);
     }
     const name = clip(name0, ABILITY_LIMITS.name);
     if (!realName(name)) { dropped.count++; continue; }
     const entry = { op, name, reason: clip(reason || why, ABILITY_LIMITS.reason), ...(known ? { known } : {}), ...mine };
-    if (op === 'lost' && (SEAL_VERB.test(verb) || SEALED_WHY.test(entry.reason))) entry.sealed = true;
-    if (op === 'changed' && (SEALED_NOW.test(entry.reason) || SEALED_LIMIT.test(fields.limits || ''))) entry.sealed = true;
-    if (op === 'used') {
-      // "Shamak on the thief": the name may end before what it was used on.
-      const on = /^(.+?)\s+((?:on|against|to|for|at)\s+.+)$/i.exec(name);
-      if (on) { entry.short = squash(on[1]); entry.on = clip(on[2], ABILITY_LIMITS.reason); }
+    if (seals(op, verb, entry.reason, fields.limits)) entry.sealed = true;
+    // "Shamak on the thief": the name may end before what it was used on.
+    const usedOn = called => op === 'used' ? /^(.+?)\s+((?:on|against|to|for|at)\s+.+)$/i.exec(called) : null, on = usedOn(name);
+    if (on) { entry.short = squash(on[1]); entry.on = clip(on[2], ABILITY_LIMITS.reason); }
+    if (longer.length) {
+      entry.tries = longer.flatMap(([called, rest]) => { const at = usedOn(called); return [[called, rest], ...(at ? [[squash(at[1]), squash(at[2])]] : [])]; })
+        .map(([called, rest]) => { const because = clip(given || rest, ABILITY_LIMITS.reason); return { name: clip(called, ABILITY_LIMITS.name), reason: because, sealed: seals(op, verb, because, fields.limits) }; });
+      // "Water Breathing: Second Form" is not another form of it.
+      if (form) entry.form = true;
     }
     if (op === 'learned' || op === 'changed') {
       entry.fields = {};
@@ -409,7 +447,7 @@ export function projectAbilities(items, replies, { absorbed = [], tail = null, p
     if (Number.isSafeInteger(reply.dropped) && reply.dropped > 0) view.dropped += reply.dropped;
     if (reply.index === replacedAt) { if (reply.ops.some(op => !['checked', 'named'].includes(op?.op))) event('replaced', at); continue; }
     let changed = false;
-    for (const op of reply.ops) {
+    for (let op of reply.ops) {
       if (!op || typeof op.name !== 'string' || op.op === 'checked') continue;
       // Whoever knows an ability under a description knows it under their name.
       if (op.op === 'named') {
@@ -425,8 +463,15 @@ export function projectAbilities(items, replies, { absorbed = [], tail = null, p
       if (typeof op.owner === 'string' && op.owner && !/^(?:you|me|the player|player|\{\{user\}\})$/i.test(op.owner) && !isPlayer(op.owner)) { view.dropped++; continue; }
       if (op.op === 'learned' && (isMagicStat(op.name) || isEveryday({ name: op.name, ...op.fields }))) { everyday.push(op.name); continue; }
       // A new ability is never merged into one whose name merely contains it ("Heal" and "Greater Heal").
-      let ability = op.op === 'learned' ? view.items.find(item => sameAbility(item.name, op.name)) ?? view.items.find(item => likeAbility(item.name, op.name)) : findAbility(view.items, op.name);
-      if (!ability && op.op === 'used' && op.short) ability = findAbility(view.items, op.short);
+      let ability = op.op === 'learned' ? view.items.find(item => sameAbility(item.name, op.name)) ?? view.items.find(item => likeAbility(item.name, op.name)) : null;
+      // The longest name a line may mean comes first: "Water Breathing: First Form", then "Water Breathing".
+      const whole = op.op !== 'learned' && Array.isArray(op.tries) ? op.tries.find(item => findAbility(view.items, item.name)) : null;
+      if (whole) op = { ...op, ...whole, short: '', on: '' };
+      if (op.op !== 'learned') {
+        ability = findAbility(view.items, op.name);
+        if (!ability && op.op === 'used' && op.short) ability = findAbility(view.items, op.short);
+        if (op.form && !whole && ability && !likeAbility(ability.name, op.name)) { ability = null; op = { ...op, name: op.tries[0].name }; }
+      }
       let who = Array.isArray(op.who) ? op.who : [];
       if (op.op === 'revealed' && Array.isArray(op.candidates)) {
         const exact = op.candidates.find(item => view.items.some(other => sameAbility(other.name, item.name)));
@@ -435,6 +480,8 @@ export function projectAbilities(items, replies, { absorbed = [], tail = null, p
       }
       if (op.op === 'learned') {
         if (ability) {
+          // Learned anew after it was lost. What is only sealed waits for its seal to go.
+          if (ability.lost && !ability.sealed) { ability.lost = false; remember(ability, { kind: 'regained', at, text: 'Learned again', ...(op.reason ? { reason: op.reason } : {}) }); ability.updatedAt = at; changed = true; }
           // Already recorded: the story may fill a part that is still empty, never rewrite one.
           const filled = Object.entries(op.fields || {}).filter(([key, value]) => Object.hasOwn(FIELD_NAMES, key) && !ability[key] && value);
           for (const [key, value] of filled) ability[key] = value;

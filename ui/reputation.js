@@ -4,6 +4,7 @@ import { currencyHint, currencyList, getCurrencies } from './world-currency.js';
 import { REPUTATION_LIMITS, RECORD_KINDS, SOURCE_KINDS, CHANNELS, normalizeReputationAudiences, normalizeReputationRecords, getReputationAudiences, getReputationRecords, getActiveReputationAudience, reputationView } from './reputation-model.js';
 import { FAME_ABSORBED_MAX, famePrompt, fameValues, projectFame } from './reputation-tracking.js';
 import { bondsTracked } from './bonds-model.js';
+import { sinceLast, takeReplies } from './last-reply.js';
 import { rivalNames } from './rivals-tracking.js';
 import { questsTracked } from './quest-tracking.js';
 
@@ -61,8 +62,11 @@ const list = value => Array.isArray(value) ? value : [];
 const userName = state => { const name = state.host?.reputation?.user; return typeof name === 'string' ? name.trim() : ''; };
 const alias = state => subject(state) === '{user}' ? '' : subject(state);
 const fameReplies = state => state.nativeMode && enabled(state) && tracking(state) ? list(state.host?.reputation?.replies) : [];
+// null while nothing is counted: a paused tracker keeps what it has.
+const told = (state, replies) => state.nativeMode && enabled(state) && tracking(state) && Array.isArray(state.host?.reputation?.replies) ? replies : null;
 // The records as shown: stored ones plus this chat's story reports.
 export function fameView(state, replies = fameReplies(state)) {
+  state = { ...state, values: sinceLast(state.values, 'reputation', told(state, replies)) };
   const times = state.host?.reputation?.times;
   const people = [...list(get(state, 'world.cast', [])), ...list(get(state, 'bonds.people', []))].map(person => person?.name).concat(rivalNames(state.values), list(state.host?.reputation?.people)).filter(name => typeof name === 'string');
   return projectFame({ audiences: get(state, 'reputation.audiences', []), records: get(state, 'reputation.records', []) }, replies, {
@@ -78,10 +82,7 @@ function withStory(state, view = fameView(state)) {
 // into the stored records. Those replies then count once, even after a swipe.
 export function takenIn(state) {
   const replies = fameReplies(state), patch = fameValues(fameView(state, replies));
-  if (!replies.length) return patch;
-  const last = Math.max(...replies.map(reply => reply.index));
-  return { ...patch, 'reputation.absorbed': [...new Set([...get(state, 'reputation.absorbed', []), ...replies.map(reply => reply.key)])].slice(-FAME_ABSORBED_MAX),
-    'reputation.tailIndex': last, 'reputation.tailKeys': replies.filter(reply => reply.index === last).map(reply => reply.key).slice(-16) };
+  return { ...takeReplies(state.values, 'reputation', told(state, replies), list => fameValues(fameView(state, list)), FAME_ABSORBED_MAX), ...patch };
 }
 // Once you write something down yourself, no reply is asked for everything again on its own.
 const keep = (host, patch) => Object.assign(host.state.values, takenIn(host.state), { 'reputation.filled': true }, patch);
@@ -326,7 +327,7 @@ export async function handleReputationAction(name, el, host) {
     }
     if (action === 'refill') {
       // Everything so far is taken in, so only the next reply's answer counts as the new fill.
-      Object.assign(host.state.values, takenIn(host.state), { 'reputation.filled': false, 'reputation.tailIndex': -1, 'reputation.tailKeys': [] });
+      Object.assign(host.state.values, takenIn(host.state), { 'reputation.filled': false, 'reputation.before': null, 'reputation.tailIndex': -1, 'reputation.tailKeys': [] });
       finish(host, 'The next story reply adds what people already know about you and is missing here. Nothing is removed.', false); return true;
     }
     if (action === 'prompt') {

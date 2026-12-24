@@ -12,6 +12,7 @@ import { storyTime } from './native-story-time.js';
 import { hiddenMark, isStoryReply } from './ui/reply-blocks.js';
 import { hasNamed } from './ui/story-names.js';
 import { attachStorySlot } from './native-story-slot.js';
+import { sinceLast } from './ui/last-reply.js';
 
 const SLOT = 'radiance-within:abilities';
 
@@ -50,8 +51,11 @@ export function attachAbilities({ getContext, currentScope, storage, isReleaseSe
   const enabled = scope => abilitiesOn(values(scope));
   const userName = () => { const name = getContext().name1; return typeof name === 'string' ? name.trim().slice(0, 80) : ''; };
   // The stored abilities with the replies' reports on top.
-  const abilitiesOf = (v, chat, skip, user) => projectAbilities(v['abilities.items'] ?? [], abilitiesTracking(v) ? read(chat, { skip }) : [], {
+  const abilitiesOf = (values, chat, skip, user) => {
+    const told = abilitiesTracking(values) ? read(chat, { skip }) : null, v = sinceLast(values, 'abilities', told);
+    return projectAbilities(v['abilities.items'] ?? [], told ?? [], {
     absorbed: v['abilities.absorbed'], playerNames: [user], tail: absorbedTail(v), filled: typeof v['abilities.filled'] === 'boolean' ? v['abilities.filled'] : null, timeAt: index => storyTime(v, chat, skip, user).timeAt(index) });
+  };
   // The abilities as this reply should see them. A swipe or regeneration
   // replaces the last reply, so that reply's own update does not count yet.
   function promptFor(scope, type) {

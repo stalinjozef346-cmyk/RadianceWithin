@@ -7,7 +7,7 @@
 // Who was in a scene, for the bar under each reply (host-character-state.js), is here too.
 import { renderLivePanels } from './ui/live-panels.js';
 import { sceneTime } from './ui/world-clock.js';
-import { startingPeople } from './ui/bonds-model.js';
+import { sameOne, startingPeople } from './ui/bonds-model.js';
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 const filled = value => typeof value === 'string' && value.trim() !== '';
@@ -23,18 +23,6 @@ function sceneNames(data) {
   const cast = Array.isArray(data?.view?.cast) ? data.view.cast : null;
   return cast ? cast.filter(person => person?.present).map(person => String(person.name ?? '')).filter(name => foldName(name)) : null;
 }
-// "Kadomon" is "Kadomon the fruit vendor" in the scene, and the other way round,
-// and "the archive keeper" is "Archive Keeper". "Emilia's father" is not Emilia.
-const words = name => foldName(name).split(' ').filter(Boolean);
-function within(short, long) {
-  if (!short.length || short.length > long.length) return false;
-  for (let at = 0; at + short.length <= long.length; at++) {
-    if (short.every((word, i) => long[at + i] === word) && long[at + short.length] !== 's') return true;
-  }
-  return false;
-}
-const bare = list => list[0] === 'the' || list[0] === 'a' || list[0] === 'an' ? list.slice(1) : list;
-const sameOne = (a, b) => { const x = bare(words(a)), y = bare(words(b)); return x.length > 0 && y.length > 0 && (x.join(' ') === y.join(' ') || within(x, y) || within(y, x)); };
 const isHere = (name, here) => here.some(other => sameOne(name, other));
 export function bondsHere(bonds, data) {
   const people = Array.isArray(bonds?.view?.people) ? bonds.view.people : [];
@@ -45,7 +33,7 @@ export function bondsHere(bonds, data) {
   const present = people.filter(entry => isHere(entry.name, here));
   const everyone = (Array.isArray(data?.view?.cast) ? data.view.cast : []).filter(person => person && foldName(person.name));
   // Met, but with no bond yet: shown at the starting values.
-  const starting = startingPeople(people, everyone, sameOne);
+  const starting = startingPeople(people, everyone);
   // Each person's mood in the World State, by their name in Bonds: whoever is here first.
   const moods = {}, opinions = {};
   if (!list(data?.off).includes('feelings')) {

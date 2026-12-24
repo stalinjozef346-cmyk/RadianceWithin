@@ -12,6 +12,7 @@ import { createBondsReader } from './native-bonds.js';
 import { absorbedTail as worldTail, createWorldReader, trackedParts as worldParts } from './native-world.js';
 import { isPlayerName, projectWorld, storedWorld } from './ui/world-model.js';
 import { projectBonds, storedBonds } from './ui/bonds-model.js';
+import { sinceLast } from './ui/last-reply.js';
 import { systemOn } from './ui/systems.js';
 import { isRivalPartner, rivalNameWords, rivalPlayerPartners } from './ui/rival-model.js';
 import { storyTime } from './native-story-time.js';
@@ -89,7 +90,7 @@ export function attachRelations({ getContext, currentScope, storage, isReleaseSe
   function people(v, chat, skip, user, partners) {
     const names = new Set();
     for (const person of castOf(v, chat, skip, user)) names.add(person.name);
-    if (systemOn(v, 'bonds')) try { for (const person of projectBonds(storedBonds(v), readBonds(chat, { skip }), { fields: v['blockFields.bonds'], absorbed: v['bonds.absorbed'], playerNames: [user] }).people) names.add(person.name); } catch { /* no Bonds */ }
+    if (systemOn(v, 'bonds')) try { { const told = readBonds(chat, { skip }), from = sinceLast(v, 'bonds', told); for (const person of projectBonds(storedBonds(from), told, { fields: from['blockFields.bonds'], absorbed: from['bonds.absorbed'], playerNames: [user] }).people) names.add(person.name); } } catch { /* no Bonds */ }
     // "The old woman in green" has no name yet.
     return [...names].filter(name => typeof name === 'string' && name.trim() && !/^(?:[Tt]he|[Aa]n?|[Ss]ome)\s+\p{Ll}/u.test(name.trim()) && !isPlayerName(name, [user]) && !(partners.length && isRivalPartner(name, new Set(partners))));
   }

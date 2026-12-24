@@ -12,6 +12,7 @@
 import { BLOCK_PLACEMENT, locateHiddenBlocks, replyKey, takenIn } from './reply-blocks.js';
 import { RIVAL_LIMITS, findRivalByName, isRivalPartner, makeEventRoom, normalizeRivalData, rivalNameWords, rivalPlayerPartners, rivalView } from './rival-model.js';
 import { isPlayerName } from './world-model.js';
+import { sinceLast } from './last-reply.js';
 
 export const RIVALS_KEY = /^r[0-9a-f]{16}$/;
 export const RIVALS_ABSORBED_MAX = 20000;
@@ -383,8 +384,9 @@ export function projectRivals(stored, replies, { absorbed = [], tail = null, pla
 
 // The stored rivals of a chat with the replies' reports on top. Switching Rivals off
 // hides them from the story, not from you: the page still shows how they stand.
-export function rivalsOf(values, replies, { user = '', timeAt = null, placeAt = null } = {}) {
-  const v = values && typeof values === 'object' ? values : {};
+export function rivalsOf(values, replies, { known = true, user = '', timeAt = null, placeAt = null } = {}) {
+  // known: whether the replies were read at all; without them nothing is taken back.
+  const v = sinceLast(values && typeof values === 'object' ? values : {}, 'rivalState', known && values?.['rivalState.tracking'] !== false ? replies : null);
   return projectRivals(v['rivalState.data'], v['rivalState.tracking'] !== false ? replies : [], {
     absorbed: v['rivalState.absorbed'], tail: { index: Number.isSafeInteger(v['rivalState.tailIndex']) ? v['rivalState.tailIndex'] : -1, keys: v['rivalState.tailKeys'] },
     playerNames: [user], partners: rivalPlayerPartners(v), timeAt, placeAt });

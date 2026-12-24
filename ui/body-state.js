@@ -3,6 +3,7 @@ import { BODY_REGIONS, BODY_ORGANS, BODY_CONDITIONS, BODY_TRACKER_PRESETS, INJUR
 import { renderBodyDiagram, conditionIcon, injuryLevel } from './body-diagram.js';
 import { BODY_ABSORBED_MAX, bodyHistory, bodyPrompt, bodyValues, projectBody, storedBody } from './body-tracking.js';
 import { normalizeOff } from './world-model.js';
+import { sinceLast, takeReplies } from './last-reply.js';
 import { worldParts, worldView } from './world-panels.js';
 
 // An editable roleplay display. In a chat, each story reply may report a change to
@@ -16,16 +17,17 @@ function hostReplies(state) {
   if (fetched.host !== state.host || Date.now() - fetched.at > 500) {
     let body = null;
     try { body = state.host?.body ?? null; } catch { body = null; }
-    fetched = { at: Date.now(), host: state.host, replies: Array.isArray(body?.replies) ? body.replies : [], user: typeof body?.user === 'string' ? body.user : '' };
+    fetched = { at: Date.now(), host: state.host, known: Array.isArray(body?.replies), replies: Array.isArray(body?.replies) ? body.replies : [], user: typeof body?.user === 'string' ? body.user : '' };
   }
   return fetched.replies;
 }
 const bodyReplies = state => tracking(state) && get(state, 'bodyState.enabled', true) !== false ? hostReplies(state) : [];
+// null while nothing is counted: a paused tracker keeps what it has.
+const told = (state, replies) => tracking(state) && get(state, 'bodyState.enabled', true) !== false && state?.nativeMode && (hostReplies(state), fetched.known) ? replies : null;
 let memo = { key: '', view: null };
-function bodyView(state) {
-  const replies = bodyReplies(state);
-  if (!replies.length) return null;
-  const v = state.values || {};
+function bodyView(state, replies = bodyReplies(state)) {
+  const v = sinceLast(state.values || {}, 'bodyState', told(state, replies));
+  if (!replies.length && v === state.values) return null;
   const key = JSON.stringify([v['bodyState.regions'], v['bodyState.organs'], v['bodyState.trackers'], v['bodyState.armor'], v['bodyState.absorbed'], v['bodyState.tailIndex'], v['bodyState.tailKeys'], replies.map(reply => reply.key)]);
   if (memo.key !== key) memo = { key, view: projectBody(storedBody(v), replies, { absorbed: v['bodyState.absorbed'], tail: { index: v['bodyState.tailIndex'], keys: v['bodyState.tailKeys'] } }) };
   return memo.view;
@@ -35,12 +37,9 @@ setBodyProjector(bodyView);
 // stored records. Those replies then count once, even after a swipe.
 function absorb(api) {
   const replies = bodyReplies(api.state), view = bodyView(api.state), v = api.state.values;
-  if (!replies.length || !view) return;
-  Object.assign(v, bodyValues(view));
-  v['bodyState.absorbed'] = [...new Set([...(Array.isArray(v['bodyState.absorbed']) ? v['bodyState.absorbed'] : []), ...replies.map(reply => reply.key)])].slice(-BODY_ABSORBED_MAX);
-  const last = Math.max(...replies.map(reply => reply.index));
-  v['bodyState.tailIndex'] = last;
-  v['bodyState.tailKeys'] = replies.filter(reply => reply.index === last).map(reply => reply.key).slice(-16);
+  if (!view) return;
+  const values = list => bodyValues(bodyView(api.state, list) ?? projectBody(storedBody(v), []));
+  Object.assign(v, takeReplies(v, 'bodyState', told(api.state, replies), values, BODY_ABSORBED_MAX), bodyValues(view));
 }
 // Paused, the story's reports so far stay on record as they are; the ones that come
 // while it is paused count for nothing.
@@ -303,7 +302,7 @@ export function renderBodyLive(state, { idPrefix = 'rw-hud-body', history = [], 
 // What the pop-up is handed by the host, as this page reads it: the injuries the replies
 // reported, and what the World State says you wear, hold and how you are.
 function reportedHistory(state) {
-  const v = state.values || {};
+  const v = sinceLast(state.values || {}, 'bodyState', told(state, hostReplies(state)));
   return bodyHistory(hostReplies(state), { stored: storedBody(v), absorbed: v['bodyState.absorbed'], tail: { index: v['bodyState.tailIndex'], keys: v['bodyState.tailKeys'] } });
 }
 function worldPlayer(state) {

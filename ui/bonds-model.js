@@ -11,8 +11,9 @@
 // - a change without a reason does not count.
 // Pure: no DOM, no host. The workspace and the native prompt slot both use it.
 import { BLOCK_PLACEMENT, locateHiddenBlocks, plainWidth, replyKey, takenIn } from './reply-blocks.js';
-import { isPlayerName, sameName } from './world-model.js';
-import { namedBlocks, nameBook, nameLine, namingRule, underName } from './story-names.js';
+import { isPlayerName, presentNames, sameName } from './world-model.js';
+import { isDescribed, namedBlocks, nameBook, nameLine, namingRule, underName } from './story-names.js';
+import { compareNames } from './family-names.js';
 
 export const BONDS_KEY = /^b[0-9a-f]{16}$/;
 export const BONDS_ABSORBED_MAX = 20000;
@@ -146,6 +147,12 @@ export function bondsValues(view) {
   return { 'bonds.people': view.people.map(person => ({ name: person.name, values: { ...person.values }, log: trimLog(person.log.map(entry => ({ ...entry }))) })) };
 }
 
+// Fields under new names, with everybody's numbers and history: renamed is a Map of old label to new.
+export function renameBondFields(people, renamed) {
+  const to = label => { for (const [was, now] of renamed) if (fold(was) === fold(label)) return now; return label; };
+  return people.map(person => ({ ...person, values: Object.fromEntries(Object.entries(person.values).map(([label, value]) => [to(label), value])), log: person.log.map(entry => entry.field ? { ...entry, field: to(entry.field) } : entry) }));
+}
+
 // ----------------------------------------------------------------- parse --
 const plainLine = line => line.replace(/<[^>]*>/g, '').replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '').replace(/\*+|__|`/g, '').trim();
 const UNCHANGED = /^["'“”‘’]*(?:\(?\s*=\s*\)?|same|unchanged|no changes?|n\/a|-+)\.?["'“”‘’]*\.?$/i;
@@ -201,16 +208,23 @@ function withoutMajor(note) {
   return { major: left !== note, note: left || (/^major\W*$/i.test(note) ? '' : note) };
 }
 
-// "+3 (she laughed)", "+3 major (you saved her)", "45/100 (+5 reason)", "-2 — you lied", "45".
+// "30 -> 32" and "20/100 to 21/100" say where a number was and where it went.
+const TOTAL = `${NUMBER}(?:\\s*/\\s*\\d+(?:\\.\\d+)?)?`;
+const FROM_TO = new RegExp(`^${TOTAL}\\s*(?:-+>|=+>|[→⇒➔➜]|to\\b)\\s*${TOTAL}(?![\\p{L}\\d])`, 'iu');
+
+// "+3 (she laughed)", "+3 major (you saved her)", "45/100 (+5 reason)", "-2 — you lied", "+1 because you smiled", "30 -> 32 (you helped)", "45".
 function changeValue(raw) {
-  let value = squash(raw), reason = '', major = false;
+  let value = squash(raw).replace(/^([+\-−–]?\s*\d+),(\d{1,2})(?!\d)/, '$1.$2').replace(FROM_TO, (all, from, to) => `${Number(to) < Number(from) ? '-' : '+'}${round1(Math.abs(to - from))}`), reason = '', major = false;
+  const said = tailBracket(squash(raw))?.before ?? squash(raw), stepped = value !== squash(raw);
   const amount = AMOUNT.exec(value), after = amount ? value.slice(amount[0].length) : '', lead = amount ? /^(?:[\s,![\]]|major\b)*/i.exec(after)[0] : '';
   const rest = after.slice(lead.length), marked = /major/i.test(lead), moved = !!amount && /^\D/.test(amount[2]);
   // Only a bracket, a "|", a dash or a colon after a number starts the reason: "3 wounds" is text.
-  if (amount && (/^(?:[(|;]|\.?$)/.test(rest) || moved && marked || (moved || !rest.includes('(')) && /^(?:[:—–]|-\s)/.test(rest))) {
+  // A signed number is a change, so the words right after it are its reason too.
+  const plain = moved && /^[\p{L}"'“‘«]/u.test(rest);
+  if (amount && (plain || /^(?:[(|;]|\.?$)/.test(rest) || moved && marked || (moved || !rest.includes('(')) && /^(?:[:—–]|-\s)/.test(rest))) {
     value = squash(amount[2]);
     major = !!amount[1] || marked || lead.includes('!');
-    const notes = notesOf(rest).map(withoutMajor);
+    const notes = notesOf(rest.replace(/^(?:points?|pts?)\b\.?/i, '')).map(withoutMajor);
     major ||= notes.some(item => item.major);
     reason = notes.map(item => item.note).filter(Boolean).join('; ');
   } else {
@@ -228,7 +242,9 @@ function changeValue(raw) {
   if (delta === null) { const total = new RegExp(`^${NUMBER}(?:\\s*/\\s*\\d+(?:\\.\\d+)?)?$`).exec(value); if (total) target = Number(total[1]); }
   if (delta !== null && Math.abs(delta) > 1e6) delta = null;
   if (target !== null && target > 1e6) target = null;
-  return { delta, target, text: delta === null && target === null ? value : '', reason: clip(realReason(reason.replace(/^[,;:\s]+/, '')), BONDS_LIMITS.reason), major };
+  // A text field keeps the words as they were written.
+  const text = delta === null && target === null ? value : plain || stepped ? said : '';
+  return { delta, target, text, reason: clip(realReason(reason.replace(/^[,;:\s]+/, '')), BONDS_LIMITS.reason), major, ...(target !== null && !value.includes('/') ? { bare: true } : {}) };
 }
 // "Known: Affection 60, Trust 55 (childhood friends)".
 function knownValues(raw) {
@@ -240,11 +256,21 @@ function knownValues(raw) {
   return { values, reason: clip(realReason(reason), BONDS_LIMITS.reason) };
 }
 
+const PIECE = /^(\p{L}[\p{L}' -]{0,38}?)\s*[:=]?\s*([+\-−–]?\d.*)$/u;
 function bondOps(body, dropped) {
   const ops = [];
+  // "Mira:" on a line of its own, with her fields on the lines below it.
+  let group = '';
   for (const line of body.split('\n')) {
-    const clean = plainLine(line);
+    let clean = plainLine(line);
     if (!clean || UNCHANGED.test(clean)) continue;
+    const head = /^([^:：]{1,80}?)\s*[:：]$/.exec(clean);
+    if (head) { group = PLACEHOLDER_NAMES.has(head[1].toLowerCase()) ? '' : head[1]; continue; }
+    if (group && !nameLine(clean)) {
+      const own = /^([^:：=+\-−–(（.．\d]{1,40}?)\s*(?:[:：=]\s*|(?=[+\-−–]\s*\d))(.+)$/u.exec(clean);
+      if (own && (/^(?:known|start|starting|starts at|history)$/i.test(own[1]) || !PIECE.test(plainWidth(own[2])))) clean = `${group}.${own[1]}: ${own[2]}`;
+      else group = '';
+    }
     const match = /^([^:：]{1,120}?)\s*[:：]\s*(.*)$/.exec(clean);
     if (!match) { dropped.count++; continue; }
     if (nameLine(clean)) continue;
@@ -269,8 +295,10 @@ function bondOps(body, dropped) {
     // "Mira: Affection +2 (reason) | Trust -1 (reason)", as the original Bonds lines read.
     if (PLACEHOLDER_NAMES.has(key.toLowerCase())) continue;
     let any = false;
-    const PIECE = /^(\p{L}[\p{L}' -]{0,38}?)\s*[:=]?\s*([+\-−–]?\d.*)$/u, parts = [];
-    for (const part of value.split(/\s*[|;]\s*/)) {
+    const from = ops.length, parts = [];
+    // "Trust +2, Affection +1 (you helped her)" is two changes with one reason.
+    const apart = value.replace(/([+\-−–]\s*\d+(?:\.\d+)?)\s*[,、]\s*(?=\p{L}[\p{L}' -]{0,38}?\s*[:=]?\s*[+\-−–]\s*\d)/gu, '$1 | '), shared = apart !== value;
+    for (const part of apart.split(/\s*[|;]\s*/)) {
       const last = parts.at(-1) ?? '';
       // "Trust +4 (he smiled; a little)" and "Trust +4 | major | reason" are one change.
       if (last && !PIECE.test(part) && (last.split('(').length > last.split(')').length || !last.includes('(') || /^major\b/i.test(part))) parts[parts.length - 1] += `; ${part}`;
@@ -284,6 +312,7 @@ function bondOps(body, dropped) {
       ops.push({ op: 'change', name: clip(key, BONDS_LIMITS.name), field: squash(piece[1]), ...change });
       any = true;
     }
+    if (shared) for (let i = ops.length - 2; i >= from; i--) ops[i].reason ||= ops[i + 1].reason;
     if (!any) dropped.count++;
   }
   return ops;
@@ -319,6 +348,12 @@ export function bondsReplyEntries(message, parsed, index) {
 function topFactor(current, max) {
   const share = current / max;
   return share < 0.5 ? 1 : share < 0.7 ? 0.75 : share < 0.85 ? 0.5 : 0.3;
+}
+// A bare number is either the new total or a change written without its plus sign: "Trust: 2" for
+// somebody at 30 is +2, and 0 is no change. What no reply could bring the number down to is a change.
+function isStep(field, current, said) {
+  const drop = PACES[paceOf(field)].drop * (field.type === 'meter' ? field.max / 100 : 1), most = drop * MAJOR_STEPS.drop;
+  return said === 0 || said <= current && (current - said > most ? said <= most : field.type === 'meter' && said <= drop);
 }
 // How much of a requested change counts, and why less, if less.
 export function pacedChange({ field, current, requested, major = false, log = [], at }) {
@@ -361,8 +396,47 @@ function setValue(person, field, value) {
   for (const label of Object.keys(person.values)) if (label !== field.label && fold(label) === fold(field.label)) delete person.values[label];
   person.values[field.label] = value;
 }
-// A name said in a reply: the same person, or the single one whose name holds every word said.
+// "Kadomon" is "Kadomon the fruit vendor", "Mira" is "Mira Holt", "Doran" is "Harbour master Doran"
+// and "the archive keeper" is "Archive Keeper". "Emilia's father", "the mother of Emilia" and
+// "Emilia and Rem" are not Emilia, "Hale Junior" is not Hale, and "Lena Hale" may be another Hale.
+const JOINED = /&|\s(?:[Aa]nd|und|et|y|e|и|і|i|й|та|och|og|oraz|en|és|ve|și|şi|dan|và|και|κι|और|และ)\s/u;
+const KIN_WORDS = new Set('of to von vom van de del di da do du af av'.split(' ')), LATER = new Set('jr sr junior senior ii iii iv'.split(' '));
+const nameWords = name => { const list = String(name ?? '').normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean); return list.length > 1 && /^(?:the|an?)$/i.test(list[0]) ? list.slice(1) : list; };
+export function sameOne(a, b) {
+  const [short, long] = [nameWords(a), nameWords(b)].sort((x, y) => x.length - y.length), low = long.map(word => word.toLowerCase());
+  if (!short.length) return false;
+  for (let at = 0; at + short.length <= long.length; at++) {
+    if (!short.every((word, i) => word.toLowerCase() === low[at + i])) continue;
+    if (short.length === long.length) return true;
+    const before = long.slice(0, at), next = low[at + short.length];
+    if (next === 's' || LATER.has(next) || KIN_WORDS.has(low[at - 1]) || JOINED.test(String(a)) || JOINED.test(String(b))) continue;
+    if (!before.length || !/^\p{Lu}/u.test(before.at(-1)) || isDescribed(before.join(' ')) || compareNames(a, b).how === 'same') return true;
+  }
+  return false;
+}
+// A name said in a reply: the same person, the single one whose name holds every word said, or
+// the single one whose whole name is in what was said.
 export function findPerson(people, name) {
+  const near = nearPerson(people, name);
+  if (near || !words(name).length) return near;
+  const same = people.filter(person => sameOne(person.name, name));
+  return same.length === 1 ? same[0] : null;
+}
+// "Everyone" is nobody in particular.
+const EVERYONE = /^(?:(?:every(?:one|body)|all|both|others?|the (?:others|group|party|crowd))(?: (?:else|present|here|of (?:them|you)))?|they|them|alle|beide|tous|toutes|tout le monde|tod[oa]s|ambos|ambas|tutti|entrambi|wszyscy|obaj|все|оба|всі|herkes|hepsi|semua|大家|所有人|全员|全員|皆|みんな|二人とも|모두|둘 다)$/iu;
+// The people a name on a line means: usually one, or each of "Mira, Tomas" and "Mira and Tomas"
+// when nobody goes by the whole of it, as the World State reads them (its eachName).
+function eachName(people, name, known) {
+  if (nearPerson(people, name) || /[()（）]/.test(name)) return [name];
+  if (EVERYONE.test(name)) return [];
+  const parts = presentNames(name.replace(/^both\s+/i, '').replace(new RegExp(JOINED, 'gu'), ', ').replace(/\s*\+\s*/g, ', '));
+  if (parts.length < 2) return [name];
+  // "Aldric, King of Rim" is one person, whether anybody knows him yet or not.
+  const proper = parts.filter(part => /^[\p{Lu}\p{Lo}]/u.test(part));
+  if (parts.some(known)) return parts.filter(part => known(part) || proper.includes(part) && (parts.length > 2 || JOINED.test(name) || !/\s/.test(part)));
+  return proper.length === parts.length && (parts.length > 2 || JOINED.test(name) || parts.every(part => !/\s/.test(part))) ? parts : [name];
+}
+function nearPerson(people, name) {
   const exact = people.find(person => sameName(person.name, name));
   if (exact) return exact;
   const said = words(name);
@@ -424,6 +498,15 @@ export function projectBonds(stored, replies, { fields = [], absorbed = [], tail
     view.people.splice(view.people.indexOf(other), 1);
   };
   const book = nameBook();
+  // One line about several people is a line about each of them.
+  const recorded = name => findPerson(view.people, name) ?? findPerson(view.people, book.of(name));
+  const eachOp = op => {
+    if (!op || typeof op.name !== 'string') return [];
+    if (op.op === 'named' || isPlayer(op.name)) return [op];
+    const names = eachName(view.people, op.name, name => isPlayer(name) || !!recorded(name));
+    if (!names.length) view.dropped++;
+    return names.length === 1 ? [{ ...op, name: names[0] }] : names.filter(name => !isPlayer(name)).map(name => ({ ...op, name }));
+  };
   for (const reply of list) {
     if (!reply || skip.has(reply.key) || !Array.isArray(reply.ops) || !Number.isSafeInteger(reply.index) || reply.index < 0) continue;
     const at = reply.index + 1;
@@ -432,8 +515,7 @@ export function projectBonds(stored, replies, { fields = [], absorbed = [], tail
     // A new version of the last reply the author took in: its changes were already counted.
     if (reply.index === replacedAt) { if (reply.ops.some(op => op?.op !== 'named')) event('replaced', at); continue; }
     let changed = false;
-    for (const op of reply.ops) {
-      if (!op || typeof op.name !== 'string') continue;
+    for (const line of reply.ops) for (const op of eachOp(line)) {
       if (isPlayer(op.name)) { if (op.op !== 'named') view.dropped++; continue; }
       if (op.op === 'named') {
         if (typeof op.to !== 'string' || isPlayer(op.to)) continue;
@@ -486,10 +568,10 @@ export function projectBonds(stored, replies, { fields = [], absorbed = [], tail
         continue;
       }
       if (op.delta === null && op.target === null) { view.dropped++; continue; }
-      if (!op.reason) { view.unexplained++; continue; }
       const current = valueOf(person, field);
-      const requested = round1(op.delta ?? (op.target - current));
+      const requested = round1(op.delta ?? (op.bare && isStep(field, current, op.target) ? op.target : op.target - current));
       if (!requested) continue;
+      if (!op.reason) { view.unexplained++; continue; }
       const result = pacedChange({ field, current, requested, major: op.major || label !== op.field && fold(field.label) === fold(label), log: person.log, at });
       // Nothing counted: kept for the status line, not in the person's history.
       if (!result.applied) {
@@ -574,12 +656,12 @@ export const PACE_TEXT = Object.freeze({
 const PROMPT = Object.freeze({ people: 10 });
 // People the story has met who have no bond yet, at the starting values: whoever
 // is in the scene, and anyone who left with an opinion of the player.
-// cast: { name, present, opinion } from the World State. same: how names match.
-export function startingPeople(people, cast, same = sameName) {
+// cast: { name, present, opinion } from the World State.
+export function startingPeople(people, cast) {
   const found = [];
   for (const person of Array.isArray(cast) ? cast : []) {
     const name = typeof person?.name === 'string' ? person.name.trim() : '', opinion = typeof person?.opinion === 'string' ? person.opinion.trim() : '';
-    if (!name || !person.present && !opinion || [...people, ...found].some(other => same(other.name, name))) continue;
+    if (!name || !person.present && !opinion || [...people, ...found].some(other => sameOne(other.name, name))) continue;
     found.push({ name: clip(name, BONDS_LIMITS.name), values: {}, log: [], starting: true, present: !!person.present });
   }
   return found;
@@ -597,10 +679,10 @@ export function bondsPrompt(view, { user = '', present = [], naming = false } = 
   const name = squash(user) || '{{user}}';
   const here = (Array.isArray(present) ? present : []).filter(item => typeof item === 'string' && item.trim());
   // People in the scene first, then whoever changed most recently.
-  const ranked = [...view.people].sort((a, b) => Number(here.some(item => sameName(item, b.name))) - Number(here.some(item => sameName(item, a.name))) || (b.updatedAt || b.addedAt || 0) - (a.updatedAt || a.addedAt || 0));
+  const ranked = [...view.people].sort((a, b) => Number(here.some(item => sameOne(item, b.name))) - Number(here.some(item => sameOne(item, a.name))) || (b.updatedAt || b.addedAt || 0) - (a.updatedAt || a.addedAt || 0));
   // People in the scene with no bond yet are listed too, so the story sees them as someone who can have one.
   const starting = startingPeople(view.people, here.map(item => ({ name: item, present: true }))).slice(0, PROMPT.people);
-  const listed = ranked.slice(0, Math.max(PROMPT.people - starting.length, ranked.filter(person => here.some(item => sameName(item, person.name))).length));
+  const listed = ranked.slice(0, Math.max(PROMPT.people - starting.length, ranked.filter(person => here.some(item => sameOne(item, person.name))).length));
   const lines = [];
   for (const person of listed) {
     lines.push(personLine(person, fields));

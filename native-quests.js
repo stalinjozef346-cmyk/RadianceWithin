@@ -10,6 +10,7 @@ import { hiddenMark, isStoryReply } from './ui/reply-blocks.js';
 import { hasNamed } from './ui/story-names.js';
 import { attachStorySlot } from './native-story-slot.js';
 import { storyTime } from './native-story-time.js';
+import { sinceLast } from './ui/last-reply.js';
 
 const SLOT = 'radiance-within:quests';
 
@@ -36,7 +37,10 @@ export function createQuestsReader() {
 
 export const absorbedTail = values => ({ index: Number.isSafeInteger(values?.['questState.tailIndex']) ? values['questState.tailIndex'] : -1, keys: Array.isArray(values?.['questState.tailKeys']) ? values['questState.tailKeys'] : [] });
 // timeAt: the story time at a message, from which a deadline given there counts.
-export const questsOf = (values, replies, user = '', timeAt = null) => projectQuests(values?.['questState.records'], replies, { absorbed: values?.['questState.absorbed'], tail: absorbedTail(values), playerNames: user ? [user] : [], timeAt });
+export const questsOf = (values, replies, user = '', timeAt = null) => {
+  const v = sinceLast(values, 'questState', questsTracked(values) ? replies : null);
+  return projectQuests(v?.['questState.records'], replies, { absorbed: v?.['questState.absorbed'], tail: absorbedTail(v), playerNames: user ? [user] : [], timeAt });
+};
 
 export function attachQuests({ getContext, currentScope, storage, isReleaseSelected }) {
   const read = createQuestsReader();

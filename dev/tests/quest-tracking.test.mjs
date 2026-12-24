@@ -321,12 +321,12 @@ test('your own change keeps what the story did, once, even after a swipe', async
   chat.push(me('…'), reply('Progress: Help Rem with the laundry | Goal: Sheets hung on the lines 3/3', 'e1'));
   await null;
   assert.equal(goals(getQuests(w.state)[0])[0], 'Sheets hung on the lines 3/3');
-  // The reply already taken in is swiped: its count is not taken twice, but a new request in it still counts.
+  // The reply already taken in is swiped: only its new version counts.
   await null;
   chat.splice(6); chat[5] = reply('Progress: Help Rem with the laundry | Goal: Sheets hung on the lines 3/3 | Why: x\nOffered: Fetch the clothes pegs | From: Rem | Goal: Pegs fetched 0/1', 'd2', { swipe_id: 1 });
-  assert.deepEqual(getQuests(w.state).map(quest => [quest.title, goals(quest)[0]]), [['Fetch the clothes pegs', 'Pegs fetched 0/1'], ['Help Rem with the laundry', 'Sheets hung on the lines 2/3']]);
+  assert.deepEqual(getQuests(w.state).map(quest => [quest.title, goals(quest)[0]]), [['Fetch the clothes pegs', 'Pegs fetched 0/1'], ['Help Rem with the laundry', 'Sheets hung on the lines 3/3']]);
   await null;
-  assert.match(renderQuests(w.state), /Message 6 was swiped after your last change/);
+  assert.doesNotMatch(renderQuests(w.state), /was swiped after your last change/);
   // Accepting it on the page works on a quest only the story knows so far.
   handleQuestAction('quest:filter', { dataset: { view: 'page', filter: 'offered' } }, w.api);
   w.press(':accept', 'accept');
@@ -408,4 +408,42 @@ test('older chats open with tracking on, a custom block with the new tag is rena
   assert.equal(approveReport(w.state, row), true);
   assert.equal(goals(getQuests(w.state)[0])[0], 'Goblins defeated 4/5');
   assert.equal(getQuests(w.state).length, 1);
+});
+
+test('a goal recorded without a count takes the one it is reported with', () => {
+  const job = goal => `Accepted: Deliver letters | From: Old Hale | Goal: ${goal}`, last = (...bodies) => { const [quest] = journal(chatOf(...bodies)).records; return [quest.status, goals(quest)[0]]; };
+  for (const goal of ['Deliver three letters', 'Deliver three letters 0/1']) {
+    assert.deepEqual(last(job(goal), 'Progress: Deliver letters | Goal: Deliver three letters 1/3'), ['active', 'Deliver three letters 1/3']);
+    assert.deepEqual(last(job(goal), 'Progress: Deliver letters | Goal: Deliver three letters 1/3', 'In Progress: Deliver letters | Goal: Deliver three letters 3/3'), ['ready', 'Deliver three letters 3/3']);
+    assert.deepEqual(last(job(goal), 'Progress: Deliver letters | Goal: Deliver three letters'), ['ready', 'Deliver three letters 1/1']);
+  }
+  // A share of the goal, of its own count or out of 100; "by 20%" in the goal's own words is not one.
+  assert.deepEqual(last(job('Field cleared'), 'Progress: Deliver letters | Goal: Field cleared 50%'), ['active', 'Field cleared 50/100']);
+  assert.deepEqual(last(job('Letters 0/4'), 'Progress: Deliver letters | Goal: Letters 50%'), ['active', 'Letters 2/4']);
+  assert.deepEqual(last(job('Letters 0/4'), 'Progress: Deliver letters | Goal: Letters 100%'), ['ready', 'Letters 4/4']);
+  assert.deepEqual(last(job('Get the price down by 20%'), 'Progress: Deliver letters | Goal: Get the price down by 20%'), ['ready', 'Get the price down by 20% 1/1']);
+});
+
+test('a part in brackets belongs to the title, a reason does not', () => {
+  const rest = '| From: guild | Goal: Ring found 0/1', titles = view => view.records.map(quest => `${quest.title} ${quest.status}`);
+  assert.deepEqual(titles(journal(chatOf(`Accepted: The Lost Ring (Part 1) ${rest}`, `Accepted: The Lost Ring (Part 2) ${rest}`, 'Completed: The Lost Ring (Part 1)'))), ['The Lost Ring (Part 1) completed', 'The Lost Ring (Part 2) active']);
+  assert.deepEqual(titles(journal(chatOf(`Offered: The Lost Ring (Silver) ${rest}`, `Offered: The Lost Ring (Gold) ${rest}`, 'Accepted: The Lost Ring (Silver)', 'Declined: The Lost Ring (Gold)'))), ['The Lost Ring (Gold) abandoned', 'The Lost Ring (Silver) active']);
+  for (const [line, title, reason] of [['Accepted: 失われた指輪 (第二章)', '失われた指輪 (第二章)', ''], ['Accepted: Der Ring (Teil 2)', 'Der Ring (Teil 2)', ''], ['Accepted: Help Rem (Subaru said deal)', 'Help Rem', 'Subaru said deal'], ['Completed: Help Rem (day 3)', 'Help Rem', 'day 3'], ['Offered: Help Rem (she is tired, and alone)', 'Help Rem', 'she is tired, and alone']]) {
+    const [op] = parseQuestsReply(hidden(line)).ops;
+    assert.deepEqual([op.title, op.reason], [title, reason], line);
+  }
+});
+
+test('an offer made again after it was turned down or failed is a new one', () => {
+  const offer = 'Find the cat | From: Mira | Goal: Cats found 0/3', shown = (...bodies) => journal(chatOf(...bodies)).records.map(quest => `${quest.status} ${goals(quest)[0]}`);
+  assert.deepEqual(shown(`Offered: ${offer}`, 'Declined: Find the cat', `Offered: ${offer}`), ['offered Cats found 0/3', 'abandoned Cats found 0/3']);
+  assert.deepEqual(shown(`Accepted: ${offer}`, 'Progress: Find the cat | Goal: Cats found 2/3', 'Failed: Find the cat', `Accepted: ${offer}`), ['active Cats found 0/3', 'failed Cats found 2/3']);
+  // Without its terms it is the old one: taken up again, or a line that says nothing new.
+  assert.deepEqual(shown(`Offered: ${offer}`, 'Declined: Find the cat', 'Offered: Find the cat', 'Accepted: Find the cat'), ['active Cats found 0/3']);
+});
+
+test('the bond of whoever asked is found under a longer or a shorter name', () => {
+  const [quest] = journal(chatOf('Accepted: Find the cat | From: Harbour master Doran | Goal: Cat found 0/1', 'Completed: Find the cat')).records;
+  const people = [{ name: 'Doran', values: {}, log: [{ at: 4, kind: 'change', field: 'Trust', applied: 1, reason: 'you brought her home' }] }];
+  assert.deepEqual(questBond(quest, people), { name: 'Doran', fields: [{ field: 'Trust', sum: 1 }], reasons: ['you brought her home'] });
 });

@@ -192,10 +192,10 @@ test('An own edit takes in what the story reported, and that counts once, even a
   assert.deepEqual([kept.by, kept.at, kept.impact, kept.log.at(-1).text], ['story', 4, 'mixed', 'Edited by you']);
   assert.equal(fameView(p.state).records.length, 3);
   assert.equal(p.state.values['reputation.absorbed'].length, 3);
-  // The last reply is swiped: its new version was counted already.
+  // The last reply is swiped: what it said goes, what its new version says counts.
   p.state.host.reputation.replies = [...p.state.host.reputation.replies.slice(0, 2), ...entries('News: Market day is moved again | Among: Arlam villagers | Source: the elder', 5, 'swiped')];
+  assert.deepEqual(fameView(p.state).records.map(item => item.title).filter(title => /Market/.test(title)), ['Market day is moved again']);
   assert.equal(fameView(p.state).records.length, 3);
-  assert.equal(fameView(p.state).events.at(-1).kind, 'replaced');
   // Later replies count as usual.
   p.state.host.reputation.replies.push(...entries('Deed: Mended the shrine stone | Among: Arlam villagers | Seen as: admired | Source: the elder', 7));
   assert.equal(fameView(p.state).records.length, 4);

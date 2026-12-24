@@ -5,13 +5,14 @@
 // far into the stored values.
 import { icon as sharedIcon, esc, card, badge, get, initialOf } from './ui.js';
 import {
-  BONDS_ABSORBED_MAX, BONDS_LIMITS, LIMIT_TEXT, MAJOR_STEPS, PACES, PACE_TEXT, bondFields, bondsPrompt, bondsValues, trimLog,
-  projectBonds, shown, signed, startingPeople, storedBonds, valueOf,
+  BONDS_ABSORBED_MAX, BONDS_LIMITS, LIMIT_TEXT, MAJOR_STEPS, PACES, PACE_TEXT, bondFields, bondsPrompt, bondsValues, paceOf, trimLog,
+  projectBonds, sameOne, shown, signed, startingPeople, storedBonds, valueOf,
 } from './bonds-model.js';
 import { sameName } from './world-model.js';
 import { worldView } from './world-panels.js';
 import { keepsCast } from './world-model.js';
 import { systemOn } from './systems.js';
+import { sinceLast, takeReplies } from './last-reply.js';
 
 const icon = name => sharedIcon(({ edit: 'pen', x: 'close' })[name] || name);
 const btn = (label, action, extra = '', className = 'btn') => `<button type="button" class="${esc(className)}" data-action="${esc(action)}" ${extra}>${label}</button>`;
@@ -45,10 +46,13 @@ function bondsReplies(state) {
   const replies = state.host?.bonds?.replies;
   return Array.isArray(replies) ? replies : [];
 }
+// null while nothing is counted: a paused tracker keeps what it has.
+const told = (state, replies) => state.nativeMode && enabled(state) && Array.isArray(state.host?.bonds?.replies) ? replies : null;
 const userName = state => { const name = state.host?.bonds?.user ?? state.host?.worldState?.user; return typeof name === 'string' && name.trim() ? name.trim() : ''; };
 // Bonds as shown: stored values plus this chat's story changes.
 export function bondsView(state, replies = bondsReplies(state)) {
   const user = userName(state);
+  state = { nativeMode: state.nativeMode, values: sinceLast(state.values, 'bonds', told(state, replies)) };
   return projectBonds(storedBonds(state.values), replies, { fields: get(state, 'blockFields.bonds', []), absorbed: get(state, 'bonds.absorbed', []), playerNames: user ? [user] : [],
     tail: { index: get(state, 'bonds.tailIndex', -1), keys: get(state, 'bonds.tailKeys', []) } });
 }
@@ -70,12 +74,7 @@ export function metPeople(state, view, cast = castOf(state)) {
 // the stored values. Those replies then count once, even after a swipe.
 export function absorbBonds(api) {
   const replies = bondsReplies(api.state), view = bondsView(api.state, replies), v = api.state.values;
-  if (!replies.length) return view;
-  Object.assign(v, bondsValues(view));
-  v['bonds.absorbed'] = [...new Set([...get(api.state, 'bonds.absorbed', []), ...replies.map(reply => reply.key)])].slice(-BONDS_ABSORBED_MAX);
-  const last = Math.max(...replies.map(reply => reply.index));
-  v['bonds.tailIndex'] = last;
-  v['bonds.tailKeys'] = replies.filter(reply => reply.index === last).map(reply => reply.key).slice(-16);
+  Object.assign(v, takeReplies(v, 'bonds', told(api.state, replies), list => bondsValues(bondsView(api.state, list)), BONDS_ABSORBED_MAX), replies.length ? bondsValues(view) : null);
   return view;
 }
 function save(api, view, message, focus) {
@@ -147,7 +146,7 @@ function paceCard(state, fields) {
 }
 function renderBondsPage(state) {
   const view = bondsView(state), fields = view.fields, cast = castOf(state), here = presentNames(state, cast);
-  const isHere = person => here.some(name => sameName(name, person.name));
+  const isHere = person => here.some(name => sameName(name, person.name) || sameOne(name, person.name));
   const people = [...view.people, ...(view.fields.length ? metPeople(state, view, cast) : [])].sort((a, b) => Number(isHere(b)) - Number(isHere(a)) || (b.updatedAt || b.addedAt || 0) - (a.updatedAt || a.addedAt || 0));
   return `<div class="s-world-overview"><div class="s-world-top"><span class="eyebrow">BONDS</span>${badge(state.host ? 'Chat workspace' : 'Local preview')}</div>
     <h3>How the people in your story feel about you</h3>
@@ -194,6 +193,8 @@ export function handleBondsAction(action, el, api) {
     const list = get(api.state, 'blockFields.bonds', []);
     const index = list.findIndex(field => fold(field.label) === fold(label));
     if (index < 0) return true;
+    // A new pace is for what comes: what has counted so far stays as it counted.
+    if (paceOf(list[index]) !== pace) absorbBonds(api);
     api.state.values['blockFields.bonds'] = list.map((field, i) => i === index ? { ...field, pace } : field);
     changed(api, `${list[index].label} now moves at a ${PACES[pace].label.toLowerCase()} pace.`, [['pace', label, pace]]);
   } else if (a === 'person-new') {

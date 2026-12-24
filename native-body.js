@@ -7,6 +7,7 @@ import { bodyHistory, bodyPrompt, bodyReplyEntries, parseBodyReply, projectBody,
 import { inStack } from './ui/reply-panels.js';
 import { hiddenMark, isStoryReply } from './ui/reply-blocks.js';
 import { attachStorySlot } from './native-story-slot.js';
+import { sinceLast } from './ui/last-reply.js';
 
 const SLOT = 'radiance-within:body-state';
 
@@ -35,7 +36,9 @@ export function createBodyReader() {
 export const bodyOn = values => !!values && typeof values === 'object' && values['bodyState.enabled'] !== false && inStack(values, 'body');
 export const bodyTracking = values => bodyOn(values) && values['bodyState.tracking'] !== false;
 export const absorbedTail = values => ({ index: Number.isSafeInteger(values?.['bodyState.tailIndex']) ? values['bodyState.tailIndex'] : -1, keys: Array.isArray(values?.['bodyState.tailKeys']) ? values['bodyState.tailKeys'] : [] });
-export const bodyProjection = (values, replies) => projectBody(storedBody(values), replies, { absorbed: values?.['bodyState.absorbed'], tail: absorbedTail(values) });
+// Paused, no reply counts and none is taken back either.
+const from = (values, replies) => sinceLast(values, 'bodyState', bodyTracking(values) ? replies : null);
+export const bodyProjection = (values, replies) => { const v = from(values, replies); return projectBody(storedBody(v), replies, { absorbed: v?.['bodyState.absorbed'], tail: absorbedTail(v) }); };
 
 export function attachBody({ getContext, currentScope, storage, isReleaseSelected }) {
   const read = createBodyReader();
@@ -65,8 +68,8 @@ export function attachBody({ getContext, currentScope, storage, isReleaseSelecte
       const scope = currentScope(), v = values(scope);
       if (!bodyOn(v)) return null;
       const past = read(getContext().chat), replies = bodyTracking(v) ? past : [];
-      const body = bodyProjection(v, replies);
-      return { 'bodyState.enabled': true, 'bodyState.regions': body.regions, 'bodyState.organs': body.organs, 'bodyState.trackers': body.trackers, 'bodyState.armor': body.armor, lastUpdate: body.lastUpdate, bodyHistory: bodyHistory(past, { stored: storedBody(v), absorbed: v['bodyState.absorbed'], tail: absorbedTail(v) }), bodyTracking: bodyTracking(v) };
+      const body = bodyProjection(v, replies), base = from(v, past);
+      return { 'bodyState.enabled': true, 'bodyState.regions': body.regions, 'bodyState.organs': body.organs, 'bodyState.trackers': body.trackers, 'bodyState.armor': body.armor, lastUpdate: body.lastUpdate, bodyHistory: bodyHistory(past, { stored: storedBody(base), absorbed: base['bodyState.absorbed'], tail: absorbedTail(base) }), bodyTracking: bodyTracking(v) };
     },
     dispose: slot.dispose,
   };

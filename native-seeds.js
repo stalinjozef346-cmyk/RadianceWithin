@@ -9,6 +9,7 @@ import { parseSeedsReply, projectSeeds, seedsPrompt, seedsReplyEntries } from '.
 import { storyTime } from './native-story-time.js';
 import { hiddenMark, isStoryReply } from './ui/reply-blocks.js';
 import { attachStorySlot } from './native-story-slot.js';
+import { sinceLast } from './ui/last-reply.js';
 
 const SLOT = 'radiance-within:seeds';
 
@@ -53,14 +54,15 @@ export function attachSeeds({ getContext, currentScope, storage, isReleaseSelect
   // The seeds as this reply should see them. A swipe or regeneration replaces
   // the last reply, so that reply's own update does not count yet.
   function promptFor(scope, type) {
-    const v = values(scope);
+    let v = values(scope);
     if (!seedsOn(v)) return null;
     const chat = getContext().chat;
     const last = Array.isArray(chat) ? chat.length - 1 : -1;
     const skip = ['swipe', 'regenerate'].includes(type) && chat?.[last]?.is_user === false ? last : -1;
-    const user = userName();
+    const user = userName(), told = read(chat, { skip });
+    v = sinceLast(v, 'seeds', told);
     const time = storyTime(v, chat, skip, user);
-    const view = projectSeeds(v['seeds.items'] ?? [], read(chat, { skip }), { absorbed: v['seeds.absorbed'], tail: absorbedTail(v), next: seedsNext(v), floor: seedsFloor(v), planting: seedsPlanting(v), pauseKeys: seedsPauseKeys(v), timeAt: time.timeAt, swiping: skip });
+    const view = projectSeeds(v['seeds.items'] ?? [], told, { absorbed: v['seeds.absorbed'], tail: absorbedTail(v), next: seedsNext(v), floor: seedsFloor(v), planting: seedsPlanting(v), pauseKeys: seedsPauseKeys(v), timeAt: time.timeAt, swiping: skip });
     const latest = Array.isArray(chat) ? (skip >= 0 ? skip : chat.length) : null;
     return seedsPrompt(view, { user, now: time.now, latest, planting: seedsPlanting(v) });
   }

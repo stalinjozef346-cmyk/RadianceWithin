@@ -66,22 +66,65 @@ export function bodyParts(name) {
   const parts = words.split(' and ').filter(Boolean), all = parts.length > 1 ? parts.map(bodyParts) : [];
   return all.every(found => found.length) ? all.flat().filter((part, n, list) => list.findIndex(item => item.id === part.id) === n) : [];
 }
+// "Light → severe": what stands behind the last arrow is how it is now.
+const STEP = /\s*(?:[-–—=]+>|→|⇒|➔|➜)\s*/;
+const lastStep = text => String(text ?? '').split(STEP).filter(part => part.trim()).at(-1) ?? '';
+// "Nearly healed" is still hurt and "nearly severed" is not lost; "not injured" and
+// "no longer critical" deny the level they name.
+const NOT = '(?:not|never|no longer|isnt|arent|wasnt)(?: yet| really)?';
+const NEARLY = `(?:nearly|almost|mostly|largely|partly|partially|half|barely|somewhat|${NOT} (?:fully|completely|entirely|totally|quite))`;
+const LEVEL_NEAR = { healthy: 'light', lost: 'critical' };
+const LEVEL_DENIED = { healthy: 'injured', light: 'healthy', injured: 'healthy', severe: 'injured', critical: 'severe', lost: null };
+const LEVEL_READ = LEVEL_WORDS.map(([word, id]) => [new RegExp(`(?:\\b(${NEARLY})(?: fully| completely| entirely)? |\\b(${NOT}) )?\\b${word}\\b( (?:partly|partially|mostly|halfway|somewhat)\\b)?`, 'g'), id, word]);
+const LEVEL_ANY = LEVEL_WORDS.map(([word]) => word).join('|');
+const LEVEL_FROM = new RegExp(`\\b(?:${LEVEL_ANY}) to (?=(?:now )?(?:${LEVEL_ANY})\\b)`, 'g');
 function levelOf(text) {
-  const value = fold(text);
-  if (!value) return null;
-  for (const [word, id] of LEVEL_WORDS) if (value === word) return id;
-  for (const [word, id] of LEVEL_WORDS) if (new RegExp(`\\b${word}\\b`).test(value)) return id;
-  return null;
+  const value = fold(lastStep(text).replace(/(?<!\d)\d{1,2}(?:[.,]\d+)?\s*%/g, ' almost ')).replace(LEVEL_FROM, '');
+  // The first level a line names counts, and one it plainly gives before one it only comes near to or denies.
+  let best = null;
+  for (const [pattern, id, word] of LEVEL_READ) for (const match of value.matchAll(pattern)) {
+    const now = match[1] || match[3] ? LEVEL_NEAR[id] ?? id : match[2] ? LEVEL_DENIED[id] : id;
+    const at = match.index + match[0].lastIndexOf(word), plain = now === id;
+    if (now && (!best || (plain === best.plain ? at < best.at : plain))) best = { id: now, at, plain };
+  }
+  return best?.id ?? null;
 }
+// "No longer bleeding", "infection cleared" and "bleeding (stopped)" are no conditions;
+// "bleeding will not stop" still is one.
+const OVER = '(?:stopped|ceased|cleared|gone|ended|none|staunched|stanched|stemmed|healed|cured|removed)';
+const NOT_OVER = new RegExp(`\\b(?:not|never|cannot|cant|wont|(?:is|are|was|has|have|had|does|did)nt)(?: yet| be| been| fully| completely| entirely)* (?:stop|stopping|cease|clear|end|heal|${OVER})\\b`, 'g');
+const DENIED = /\b(?:no|not|never|without|non|nor|neither|zero|free (?:of|from)|stopped|ceased|(?:is|are|was|were|has|have|had|does|do|did)nt)\b/;
+const OVER_AFTER = new RegExp(`^ (?:(?:has|have|had|is|was|been|now|finally|fully|completely|entirely|already) )*${OVER}\\b`);
 function conditionsOf(text) {
-  const value = fold(text);
-  if (!value || /^(?:none|no|clear|nothing)$/.test(value)) return [];
+  const said = lastStep(text);
+  if (/^(?:none|no|clear|nothing)?$/.test(fold(said))) return [];
   const found = [];
-  for (const word of value.split(/[ ,]+/)) { const id = CONDITION_WORDS[word]; if (id && !found.includes(id)) found.push(id); }
+  for (const piece of said.split(/[,;/+&.،，、；]|\b(?:and|but|still|only|though|although|however)\b/i)) {
+    const value = fold(piece).replace(NOT_OVER, ' ').replace(/ +/g, ' ');
+    for (const match of value.matchAll(/[^ ]+/g)) {
+      const id = CONDITION_WORDS[match[0]], after = match.index + match[0].length;
+      if (id && !found.includes(id) && !DENIED.test(value.slice(0, match.index)) && !OVER_AFTER.test(value.slice(after))) found.push(id);
+    }
+  }
   return found;
 }
 // "4,990" and "4.990" are thousands.
 const number = text => { const n = Number(String(text).replace(/^\d{1,3}(?:\.\d{3})+$/, all => all.replace(/\./g, '')).replace(/,/g, '')); return Number.isFinite(n) ? n : null; };
+
+// The amount a resource line gives: "45/100 | winded", "4200 mL/5000 mL", "100/100 → 48/100",
+// "84%" (of the most there is), and "-20" or "+15", which change what was there.
+const AMOUNT = '\\d+(?:[.,]\\d+)*', UNIT = '(?!of\\b)[\\p{L}\\p{M}%]{0,8}', ASIDE = '\\s*[.,;،，、；].*|\\s+[-–—]\\s.*';
+const METER = new RegExp(`^([-+−–]?)(${AMOUNT})\\s*(${UNIT})\\s*(?:/\\s*(${AMOUNT})\\s*(${UNIT})(?:\\s+(?!of\\b)\\p{L}.*|${ASIDE})?|${ASIDE})?$`, 'iu');
+function meterOf(text) {
+  const match = text.split(STEP).map(step => METER.exec(step.trim())).filter(Boolean).at(-1);
+  if (!match) return null;
+  const [, sign, amount, unit, most, mostUnit] = match, value = number(amount), max = most ? number(most) : null;
+  if (value === null) return null;
+  const percent = /%|^percent$/i.test(unit || mostUnit || '') && (max === null || max === 100);
+  return { value: sign && sign !== '+' ? -value : value, max: percent ? null : max, ...(percent ? { percent } : {}), ...(sign ? { change: true } : {}) };
+}
+// Where a line goes on with another resource: "48/100, Mana: 60/100", "48/100, Mana 60/100".
+const NEXT_RESOURCE = /[,;،，、；]\s*(?:and\s+)?(?=[^\d\s:+-][^:,;]{0,39}?(?::\s*[-+−]?\d|\s\d[\d.,]*\s*\/\s*\d))/iu;
 
 // The lines of the example in bodyPrompt, copied as they stand.
 const TEMPLATE = /^\W*(?:(?:body )?part\s*:\s*level\b|resource(?: name)?\s*\+?\s*:\s*(?:name |new )*value\b)/i;
@@ -91,10 +134,10 @@ function bodyOps(line) {
   if (!match) return [];
   const [, name, rest] = match;
   // "Part: Left arm | injured | …", "Resource: Stamina 40/100": the name stands behind the word.
-  const inner = /^(?:(?:body )?part|resource(?: name)?)$/i.test(squash(name)) && /^([^|:]{1,40}?)\s*(?:[|:]\s*|\s(?=\d))(.+)$/.exec(rest);
+  const inner = /^(?:(?:body )?part|resources?(?: name)?)$/i.test(squash(name)) && /^([^|:]{1,40}?)\s*(?:[|:]\s*|\s(?=[-+−]?\d))(.+)$/.exec(rest);
   if (inner) return bodyOps(`${inner[1]}: ${inner[2]}`);
   // A new resource: "Resource+: Mana 60/100".
-  const added = /^resource\s*\+$/i.test(squash(name)) && /^(.{1,40}?)\s*:?\s+(\d[\d,.]*)\s*\/\s*(\d[\d,.]*)\s*([\p{L}\p{M}%]{0,8})$/u.exec(squash(rest));
+  const added = /^resource\s*\+$/i.test(squash(name)) && /^(.{1,40}?)\s*:?\s+(\d[\d,.]*)\s*\/\s*(\d[\d,.]*)\s*([\p{L}\p{M}%]{0,8})(?:\s*[|(（,;，；].*)?$/u.exec(squash(rest));
   if (added) {
     const value = number(added[2]), max = number(added[3]);
     return value === null || !max ? [] : [{ op: 'resource+', label: squash(added[1]), value, max, unit: added[4] || '' }];
@@ -106,13 +149,10 @@ function bodyOps(line) {
     if (!severity) return [];
     return parts.map(part => ({ op: 'part', kind: part.kind, id: part.id, severity, conditions: conditionText ? conditionsOf(conditionText) : [], note: squash(noteParts.join(' | ')).slice(0, LIMITS.note) }));
   }
-  // A resource on record: "Stamina: 40/100" or "Stamina: 40".
-  const meter = /^(-?\d[\d,.]*)\s*(?:\/\s*(\d[\d,.]*))?\s*[\p{L}\p{M}%]{0,8}$/u.exec(squash(rest));
-  if (meter) {
-    const value = number(meter[1]), max = meter[2] ? number(meter[2]) : null;
-    return value === null ? [] : [{ op: 'resource', label: squash(name), value, max }];
-  }
-  return [];
+  // A resource on record: "Stamina: 40/100" or "Stamina: 40", whatever else the line says about it.
+  const [first, ...others] = squash(rest.split('|')[0].replace(/[(（][^()（）]*(?:[)）]|$)/g, ' ')).split(NEXT_RESOURCE);
+  const meter = meterOf(first);
+  return [...(meter ? [{ op: 'resource', label: squash(name), ...meter }] : []), ...others.flatMap(other => bodyOps(/^[^\d:]+:/.test(other) ? other : other.replace(/\s+(?=\d)/, ': ')))];
 }
 
 export function parseBodyReply(text) {
@@ -188,7 +228,9 @@ export function projectBody(stored, replies, { absorbed = [], tail = null } = {}
         const tracker = view.trackers.find(item => sameName(item.label, op.label));
         if (!tracker) { view.events.push({ kind: 'unknown-resource', at, name: op.label }); continue; }
         if (op.max && op.max > 0) tracker.max = Math.min(1e9, op.max);
-        tracker.value = Math.max(0, Math.min(tracker.max, op.value));
+        // A share of the most there is, or a change to what was there.
+        const amount = op.percent ? op.value * tracker.max / 100 : op.value, now = op.change ? tracker.value + amount : amount;
+        tracker.value = Math.max(0, Math.min(tracker.max, op.percent || op.change ? Math.round(now * 100) / 100 : now));
         changed = true;
       } else if (op?.op === 'resource+') {
         const known = view.trackers.find(item => sameName(item.label, op.label));

@@ -11,7 +11,7 @@ import {
 } from '../extension/ui/bonds-model.js';
 import { attachBonds, bondsTracked, createBondsReader } from '../extension/native-bonds.js';
 import { storyDefaults, renderStory, handleStoryAction } from '../extension/ui/story-panels.js';
-import { handleBondsAction } from '../extension/ui/bonds-panels.js';
+import { handleBondsAction, bondsView as bondsNow } from '../extension/ui/bonds-panels.js';
 import { validateValues, freshChatState, TAB_IDS } from '../extension/ui/workspace-state.js';
 import { withoutHiddenBlocks } from '../extension/ui/reply-blocks.js';
 
@@ -253,4 +253,86 @@ test('Bonds arrive in older workspaces without taking a custom block’s tag, an
   const chat = freshChatState().values;
   assert.deepEqual([chat['bonds.people'], chat['bonds.tailIndex'], chat['blockFields.bonds'].map(field => field.pace)], [[], -1, ['slow', 'slow', 'steady', 'quick']]);
   assert.ok(TAB_IDS.includes('bonds'));
+});
+
+const tell = (stored, ...told) => project(told.flatMap((lines, n) => replies(lines, 1, n)), { people: stored }, { playerNames: ['Kai Tanaka'] });
+const numbers = view => view.people.map(person => `${person.name} ${Object.entries(person.values).map(([label, value]) => `${label} ${value}`).join(', ')}`);
+
+test('A number written without its plus sign is a change, 0 is none, and a new total stays one', () => {
+  assert.deepEqual(numbers(tell([], 'Mira.Trust: 2 (you helped her with the crates)', 'Mira.Trust: 1 (you came back)\nMira.Affection: 0 (nothing personal passed)')), ['Mira Trust 33']);
+  assert.deepEqual(numbers(tell([], 'Mira.Trust: 0 (no change this scene)\nMira.Affection: +0 (nothing)')), []);
+  // Tension starts at 10: 2 is +2 there as well, and 13 is where it stands now.
+  assert.deepEqual(numbers(tell([], 'Mira.Tension: 2 (you shouted at her)', 'Mira.Tension: 13 (you slammed the door)')), ['Mira Tension 13']);
+  assert.deepEqual(numbers(tell([], 'Mira.Trust: 28 (you lied to her)')), ['Mira Trust 28']);
+  assert.deepEqual(numbers(tell([], 'Mira.Trust: 2/100 (you betrayed her)')), ['Mira Trust 25']);
+});
+
+test('A change with its reason is read whichever way it is written', () => {
+  const read = line => parseBondsReply(block(line)).ops.map(op => [op.name, op.field, op.delta, op.reason]);
+  const want = [['Mira', 'Trust', 2, 'you helped her']];
+  for (const line of ['Mira.Trust: +2, you helped her', 'Mira.Trust: +2 you helped her', 'Mira.Trust: +2 points (you helped her)', 'Mira.Trust: 30 -> 32 (you helped her)', 'Mira.Trust: 30/100 → 32/100 (you helped her)', 'Mira.Trust: 30 to 32 (you helped her)', '**Mira:**\n- Trust: +2 (you helped her)', 'Mira:\n- Trust +2 (you helped her)']) assert.deepEqual(read(line), want, line);
+  assert.deepEqual(read('Mira.Trust: -1 because you lied'), [['Mira', 'Trust', -1, 'because you lied']]);
+  assert.deepEqual(read('Mira.Trust: 32 -> 30 (you lied)'), [['Mira', 'Trust', -2, 'you lied']]);
+  assert.deepEqual(read('Mira.Trust: +1,5 (you helped her)'), [['Mira', 'Trust', 1.5, 'you helped her']]);
+  assert.deepEqual(read('Mira: Trust +2, Affection +1 (you helped her)'), [['Mira', 'Trust', 2, 'you helped her'], ['Mira', 'Affection', 1, 'you helped her']]);
+  // Each heading holds until the next person, and a full line stands for itself.
+  assert.deepEqual(read('Mira:\n- Trust: +2 (you helped)\n- Affection: +1 (you smiled)\nTomas: Tension +3 (you shoved him)\nRem.Trust: +1 (you waited)'), [['Mira', 'Trust', 2, 'you helped'], ['Mira', 'Affection', 1, 'you smiled'], ['Tomas', 'Tension', 3, 'you shoved him'], ['Rem', 'Trust', 1, 'you waited']]);
+  assert.deepEqual(parseBondsReply(block('Mira:\n- Known: Affection 60, Trust 55 (childhood friends)')).ops.map(op => [op.op, op.name, op.values.length]), [['known', 'Mira', 2]]);
+  // Without a reason there is still no change, and a text field keeps its words.
+  assert.equal(tell([], 'Mira.Trust: +2 points').people.length, 0);
+  const view = project(replies('Mira.Wounds: 3 to 5 scars', 1), { people: [] }, { fields: [...FIELDS, { label: 'Wounds', type: 'text', start: '' }] });
+  assert.equal(view.people[0].values.Wounds, '3 to 5 scars');
+});
+
+test('A line about several people is about each of them, and one about everyone is about nobody', () => {
+  const both = ['Mira', 'Tomas'].map(name => ({ name, values: {} }));
+  for (const name of ['Mira and Tomas', 'Mira, Tomas', 'Both Mira and Tomas', 'Mira & Tomas', 'Mira und Tomas', 'Mira y Tomas', 'Mira и Tomas', 'Mira、Tomas']) assert.deepEqual(numbers(tell(both, `${name}.Trust: +1 (you cooked for them)`)), ['Mira Trust 31', 'Tomas Trust 31'], name);
+  // Before anybody knows them too, with the player among them, or with one new face.
+  assert.deepEqual(numbers(tell([], 'Mira and Tomas.Trust: +1 (you cooked for them)')), ['Mira Trust 31', 'Tomas Trust 31']);
+  assert.deepEqual(numbers(tell([both[0]], 'Mira, Kai and Lena.Trust: +1 (you all sang)')), ['Mira Trust 31', 'Lena Trust 31']);
+  assert.deepEqual(numbers(tell([], 'Aldric, King of Rim.Trust: +1 (you knelt)')), ['Aldric, King of Rim Trust 31']);
+  assert.deepEqual(numbers(tell([{ name: 'Aldric', values: {} }], 'Aldric, King of Rim.Trust: +1 (you knelt)')), ['Aldric Trust 31']);
+  for (const name of ['Everyone', 'All', 'Both', 'Everyone else', 'Alle', 'Todos', '大家']) {
+    const view = tell(both, `${name}.Trust: +1 (you cooked for them)`);
+    assert.deepEqual([numbers(view), view.dropped], [['Mira ', 'Tomas '], 1], name);
+  }
+});
+
+test('One person has one entry, whether a reply says the short name or the long one', () => {
+  for (const [short, long] of [['Kadomon', 'Kadomon the fruit vendor'], ['Mira', 'Mira Holt'], ['Doran', 'Harbour master Doran'], ['Hale', 'Captain Hale'], ['Mira', 'Mira (innkeeper)']]) {
+    assert.deepEqual(numbers(tell([], `${short}.Trust: +1 (you helped)`, `${long}.Trust: +1 (you helped again)`)), [`${short} Trust 32`], long);
+    assert.deepEqual(numbers(tell([], `${long}.Trust: +1 (you helped)`, `${short}.Trust: +1 (you helped again)`)), [`${long} Trust 32`], long);
+    const view = tell([], `${short}.Trust: +1 (you helped)`), prompt = bondsPrompt(view, { user: 'Kai', present: [long] });
+    assert.doesNotMatch(prompt, /no first impression recorded yet/, long);
+  }
+  // Somebody else stays somebody else.
+  for (const [one, other] of [['Mira', 'Mira’s mother'], ['Mira', 'Mother of Mira'], ['Hale', 'Hale Junior'], ['Hale', 'Lena Hale'], ['Captain Hale', 'Lieutenant Hale']]) {
+    assert.equal(tell([], `${one}.Trust: +1 (you helped)`, `${other}.Trust: +1 (you helped too)`).people.length, 2, other);
+    assert.match(bondsPrompt(tell([], `${one}.Trust: +1 (you helped)`), { user: 'Kai', present: [other] }), /no first impression recorded yet/, other);
+  }
+  // "Mira" may be either of two.
+  assert.equal(tell([{ name: 'Mira', values: {} }, { name: 'Holt', values: {} }], 'Mira Holt.Trust: +1 (you helped)').people.length, 2);
+});
+
+test('A new pace, or a field under a new name, leaves the numbers and their history as they are', () => {
+  const story = replies('Mira.Trust: +6 (you kept your word)', 2);
+  const now = state => { const person = bondsNow(state).people[0]; return [person.values, person.log.map(entry => entry.field)]; };
+  const { state, api } = ui({ 'bonds.people': [] }, story);
+  handleBondsAction('bonds:pace', { dataset: { field: 'Trust', pace: 'slow' } }, api);
+  assert.equal(state.values['bonds.people'].length, 0, 'the pace it already has changes nothing');
+  handleBondsAction('bonds:pace', { dataset: { field: 'Trust', pace: 'quick' } }, api);
+  assert.deepEqual(now(state), [{ Trust: 34 }, ['Trust', 'Trust']]);
+  // What comes next moves at the new pace.
+  state.host.bonds.replies = [...story, ...replies('Mira.Trust: +6 (you came back)', 1, 2)];
+  assert.deepEqual(now(state)[0], { Trust: 40 });
+  // The field editor: Trust becomes Faith, and Desire goes.
+  const rows = state.values['blockFields.bonds'].filter(field => field.label !== 'Desire').map(field => ({ querySelector: selector => {
+    const name = /name="([^"]+)"/.exec(selector)[1], value = { 'stat-label': field.label, 'stat-type': field.type, 'stat-max': field.max, 'stat-start': field.start, 'stat-pace': field.pace }[name];
+    return { value: String(name === 'stat-label' && value === 'Trust' ? 'Faith' : value), defaultValue: String(value) };
+  } }));
+  const d = { querySelector: selector => selector === '[data-stat-block]' ? { dataset: { statBlock: 'bonds' } } : null, querySelectorAll: () => rows };
+  handleStoryAction('story:stat-save', { closest: () => d, dataset: {} }, api);
+  assert.deepEqual(state.values['blockFields.bonds'].map(field => field.label), ['Affection', 'Faith', 'Tension']);
+  assert.deepEqual(now(state), [{ Faith: 40 }, ['Faith', 'Faith', 'Faith']]);
+  assert.match(renderStory('bonds', state), /you came back/);
 });

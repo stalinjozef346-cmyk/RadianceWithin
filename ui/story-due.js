@@ -130,7 +130,8 @@ export function seedDue({ when: raw, plantedTime } = {}) {
   if (!when) return null;
   const planted = pointOf(plantedTime);
   const timed = splitTime(when.replace(NAMED, 'the'));
-  const part = timed.part, exact = !!timed.clock && !part;
+  // Noon is a time of the clock, not a part of the day.
+  const part = timed.clock === '12:00' && /\b(?:noon|midday)\b/i.test(when) ? null : timed.part, exact = !!timed.clock && !part;
   const minutes = timed.clock ? (!part ? clockMinutes(timed.clock) : part[0] < part[1] ? part[1] : DAY - 1) : NIGHTFALL.test(when) ? 21 * 60 : null;
   const due = (from, days, more = {}) => dated(from) && Number.isFinite(days) ? { from, days, minutes, exact, late: !exact && LATE.test(when), ...more } : null;
   if (/\b(?:every|each)\s+(?:\d+\s+)?(?:day|night|morning|evening|week|month|other)/i.test(when)) return null;

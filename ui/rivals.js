@@ -10,6 +10,7 @@ import {
 } from './rival-model.js';
 import { APPROACH_NOW, CONDITION_NOW, RIVALS_ABSORBED_MAX, ROLE_NOW, rivalsOf, rivalsPrompt, rivalsView, storyMarks } from './rivals-tracking.js';
 import { bondsTracked } from './bonds-model.js';
+import { forget, takeReplies } from './last-reply.js';
 import { familyValues } from './family-tracking.js';
 import { relationsProjection } from './relations-tracking.js';
 import { storyPeople } from './story-people.js';
@@ -41,9 +42,10 @@ const tracking = state => state.values?.['rivalState.tracking'] !== false;
 const userOf = host => typeof host?.user === 'string' ? host.user.trim() : '';
 const repliesOf = (state, host = state.host?.rivals) => state.nativeMode && enabled(state) && tracking(state) ? list(host?.replies) : [];
 // The rivals as shown: the stored ones plus this chat's story reports.
-function projected(state, host = state.host?.rivals) {
+const known = (state, host) => !!state.nativeMode && enabled(state) && tracking(state) && Array.isArray(host?.replies);
+function projected(state, host = state.host?.rivals, replies = repliesOf(state, host)) {
   const at = (map, index) => typeof map?.[index] === 'string' ? map[index] : '';
-  return rivalsOf(familyValues(state), repliesOf(state, host), { user: userOf(host), timeAt: index => at(host?.times, index), placeAt: (index, name) => at(host?.places, `${index}|${name}`) || at(host?.places, index) });
+  return rivalsOf(familyValues(state), replies, { known: known(state, host), user: userOf(host), timeAt: index => at(host?.times, index), placeAt: (index, name) => at(host?.places, `${index}|${name}`) || at(host?.places, index) });
 }
 const viewOf = (state, story = projected(state)) => rivalsView(familyValues(state), story);
 const dataOf = state => projected(state).data;
@@ -51,15 +53,13 @@ const dataOf = state => projected(state).data;
 // into the stored rivals. Those replies then count once, even after a swipe.
 export function takenIn(state) {
   const host = state.host?.rivals, replies = repliesOf(state, host), patch = { 'rivalState.data': projected(state, host).data };
-  if (!replies.length) return patch;
-  const last = Math.max(...replies.map(reply => reply.index));
-  return { ...patch, 'rivalState.absorbed': [...new Set([...list(state.values['rivalState.absorbed']), ...replies.map(reply => reply.key)])].slice(-RIVALS_ABSORBED_MAX),
-    'rivalState.tailIndex': last, 'rivalState.tailKeys': replies.filter(reply => reply.index === last).map(reply => reply.key).slice(-16) };
+  return { ...takeReplies(state.values, 'rivalState', known(state, host) ? replies : null, some => ({ 'rivalState.data': projected(state, host, some).data }), RIVALS_ABSORBED_MAX), ...patch };
 }
 // Writes one change of your own. A change the rules refuse writes nothing.
 function store(api, change) {
   const taken = takenIn(api.state);
   Object.assign(api.state.values, taken, { 'rivalState.data': change(taken['rivalState.data']) });
+  Object.assign(api.state.values, forget(api.state.values, 'rivalState'));
 }
 // Someone of the story you declined is not suggested by it again. Only an opaque mark is kept, never a name.
 function dismissStory(data, record) {

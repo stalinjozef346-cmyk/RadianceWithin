@@ -6,8 +6,8 @@ import { shareableWorld } from '../story-runtime-context.js';
 import { activeVersionSummary, builtinSummaries } from './dev-mode.js';
 import { RELEASES, releaseName } from '../release/contract.js';
 import { renderWorldPanels } from './world-panels.js';
-import { renderBondsPanels } from './bonds-panels.js';
-import { PACES, paceOf } from './bonds-model.js';
+import { absorbBonds, renderBondsPanels } from './bonds-panels.js';
+import { PACES, bondsValues, paceOf, renameBondFields } from './bonds-model.js';
 import { handleBlockAction, renderBlocks } from './blocks.js';
 import { NOTEBOOK_ABSORBED_MAX, NOTEBOOK_LIMITS, nextTruthId, notebookCap, notebookOf, notebookPrompt, resolutionLabel, truthMark, truthNumber } from './notebook-model.js';
 
@@ -323,7 +323,13 @@ export function handleStoryAction(action,el,api){
  else if(a==='stat-pack'){
    const packs={Romance:storyDefaults['blockFields.bonds'],'Competitive bond':[{label:'Respect',type:'meter',max:100,start:20,pace:'slow'},{label:'Fear',type:'meter',max:100,start:0,pace:'steady'},{label:'Grudge',type:'meter',max:100,start:0,pace:'steady'}],Social:[{label:'Reputation',type:'meter',max:100,start:50,pace:'slow'},{label:'Suspicion',type:'meter',max:100,start:0,pace:'steady'}],RPG:storyDefaults['blockFields.sheet'],Survival:[{label:'Hunger',type:'meter',max:100,start:0},{label:'Thirst',type:'meter',max:100,start:0},{label:'Warmth',type:'meter',max:100,start:100},{label:'Injuries',type:'text',start:'none'}]};const d=dialogOf(el),block=d.querySelector('[data-stat-block]')?.dataset.statBlock;d.querySelector('.s-stat-edit-list').innerHTML=(packs[el.dataset.pack]||[]).map(f=>statRow(f,block)).join('');
  } else if(a==='stat-save'){
-   const d=dialogOf(el),key=d.querySelector('[data-stat-block]')?.dataset.statBlock;const rows=[...d.querySelectorAll('.s-stat-edit-row')].map(row=>{const type=['meter','number','text','list'].includes(read(row,'stat-type'))?read(row,'stat-type'):'meter',raw=read(row,'stat-start'),max=Math.max(1,Number(read(row,'stat-max'))||100);const pace=key==='bonds'&&Object.hasOwn(PACES,read(row,'stat-pace'))?{pace:read(row,'stat-pace')}:{};if(type==='meter')return {label:read(row,'stat-label'),type,max,start:startNumber(raw,max),...pace};if(type==='number')return {label:read(row,'stat-label'),type,start:startNumber(raw),...pace};return {label:read(row,'stat-label'),type,start:raw};}).filter(f=>f.label);v[`blockFields.${key}`]=rows;api.closeModal();changed(api,'Block fields saved.');
+   const d=dialogOf(el),key=d.querySelector('[data-stat-block]')?.dataset.statBlock;const rows=[...d.querySelectorAll('.s-stat-edit-row')].map(row=>{const type=['meter','number','text','list'].includes(read(row,'stat-type'))?read(row,'stat-type'):'meter',raw=read(row,'stat-start'),max=Math.max(1,Number(read(row,'stat-max'))||100);const pace=key==='bonds'&&Object.hasOwn(PACES,read(row,'stat-pace'))?{pace:read(row,'stat-pace')}:{};if(type==='meter')return {label:read(row,'stat-label'),type,max,start:startNumber(raw,max),...pace};if(type==='number')return {label:read(row,'stat-label'),type,start:startNumber(raw),...pace};return {label:read(row,'stat-label'),type,start:raw};}).filter(f=>f.label);
+   if(key==='bonds'&&JSON.stringify(rows)!==JSON.stringify(get(api.state,'blockFields.bonds',[]))){
+     // The numbers so far were counted with the fields as they were; a field under a new name keeps its own.
+     const view=absorbBonds(api),had=view.fields.map(f=>f.label),renamed=new Map([...d.querySelectorAll('.s-stat-edit-row')].map(row=>[row.querySelector('[name="stat-label"]')?.defaultValue?.trim(),read(row,'stat-label')]).filter(([was,now])=>was&&now&&was!==now&&had.includes(was)));
+     if(renamed.size)Object.assign(v,bondsValues({people:renameBondFields(view.people,renamed)}));
+   }
+   v[`blockFields.${key}`]=rows;api.closeModal();changed(api,'Block fields saved.');
  } else if(a==='truth-new'){if(notebookView(api.state).truths.length>=100){api.toast('The notebook holds up to 100 truths. Delete a filed truth first.');return true;}if(canActivateTruth(api))truthEditor(api);}
  else if(a==='truth-edit'){const t=truthFor(api,el);if(t)truthEditor(api,t);}
  else if(a==='notebook-prompt'){

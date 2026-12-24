@@ -15,6 +15,7 @@ import { FAMILY_KEY, familyTrackingDefaults } from './family-tracking.js';
 import { RELATIONS_KEY, relationsTrackingDefaults } from './relations-tracking.js';
 import { questDefaults, normalizeQuests } from './quest-model.js';
 import { QUESTS_KEY } from './quest-tracking.js';
+import { LAST_REPLY_PARTS, lastReplyDefaults, normalizeLastReply } from './last-reply.js';
 import { rivalDefaults, normalizeRivalData } from './rival-model.js';
 import { relationshipDefaults, normalizeRelationshipData } from './npc-relationship-model.js';
 import { WORLD_KEY, castFromPeople, normalizeBefore, normalizeCard, normalizeCast, normalizeInventoryLog, normalizeItems, normalizeOff, normalizePlayer, normalizeWealth } from './world-model.js';
@@ -29,7 +30,7 @@ export const STORAGE_KEY = 'radiance-within:workspace:v3';
 export const LEGACY_STORAGE_KEYS = ['radiance-within:workspace:v2', 'megumin-ui-studio:v1'];
 export const EXPORT_FORMAT = 'radiance-within-preview';
 export const TAB_IDS = Object.freeze(['preset', 'addons', 'writing', 'devmode', 'blocks', 'world', 'inventory', 'bonds', 'abilities', 'quests', 'body', 'family', 'layout', 'reputation', 'rivals', 'relationships', 'notebook', 'settings']);
-export const defaultValues = { ...storyDefaults, ...settingsDefaults, ...structuredClone(systemDefaults), ...bodyDefaults, ...familyDefaults, ...structuredClone(familyTrackingDefaults), ...buildingDefaults, ...reputationDefaults, ...structuredClone(fameDefaults), ...currencyDefaults, ...questDefaults, ...rivalDefaults, ...structuredClone(rivalTrackingDefaults), ...relationshipDefaults, ...structuredClone(relationsTrackingDefaults), ...abilitiesDefaults, ...seedsDefaults, ...writingDefaults };
+export const defaultValues = { ...storyDefaults, ...lastReplyDefaults, ...settingsDefaults, ...structuredClone(systemDefaults), ...bodyDefaults, ...familyDefaults, ...structuredClone(familyTrackingDefaults), ...buildingDefaults, ...reputationDefaults, ...structuredClone(fameDefaults), ...currencyDefaults, ...questDefaults, ...rivalDefaults, ...structuredClone(rivalTrackingDefaults), ...relationshipDefaults, ...structuredClone(relationsTrackingDefaults), ...abilitiesDefaults, ...seedsDefaults, ...writingDefaults };
 
 // The Character Sheet block was removed: a stack that still lists it drops it.
 // Choices was removed: a saved stack that still lists it simply drops it.
@@ -502,6 +503,9 @@ export function validateValues(values, { strict = true, nativeMode = false } = {
   }
   // The world without the last reply taken in, for when that reply is swiped or deleted.
   clean['world.before'] = normalizeBefore(clean['world.before'], { strict });
+  // The other trackers note what that reply changed.
+  const KEYS = { bonds: BONDS_KEY, questState: QUESTS_KEY, bodyState: BODY_KEY, abilities: ABILITIES_KEY, reputation: FAME_KEY, rivalState: RIVALS_KEY, seeds: SEEDS_KEY };
+  for (const name of LAST_REPLY_PARTS) clean[`${name}.before`] = normalizeLastReply(clean[`${name}.before`], name, KEYS[name]);
   // When the author last saved the World State: the message count then, and the time, which the story clock runs on from.
   if (!Number.isSafeInteger(clean['world.savedAt']) || clean['world.savedAt'] < -1) {
     invalid('world.savedAt', 'a whole number of at least -1', strict);
@@ -618,6 +622,7 @@ export function freshChatState() {
   for (const key of ['world.cast', 'world.absorbed', 'world.tailKeys', 'inventory.items', 'inventory.wealth', 'inventory.log', 'bonds.people', 'bonds.absorbed', 'bonds.tailKeys', 'abilities.items', 'abilities.absorbed', 'abilities.tailKeys', 'seeds.items', 'seeds.absorbed', 'seeds.tailKeys', 'bodyState.absorbed', 'bodyState.tailKeys', 'questState.absorbed', 'questState.tailKeys', 'reputation.absorbed', 'reputation.tailKeys', 'rivalState.absorbed', 'rivalState.tailKeys', 'familyTree.absorbed', 'npcRelations.absorbed']) v[key] = [];
   v['world.tailIndex'] = -1;
   v['world.before'] = null;
+  Object.assign(v, lastReplyDefaults);
   v['bodyState.tailIndex'] = -1;
   v['questState.tailIndex'] = -1;
   v['world.off'] = [];

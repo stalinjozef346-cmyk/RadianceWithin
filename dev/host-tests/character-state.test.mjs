@@ -50,11 +50,21 @@ test('Bonds shows who is in the reply’s scene with their mood and meters, and 
   assert.match(odd, /<p class="rp-bond-last is-down"><strong>Affection −2<\/strong><\/p>/);
   // Moods switched off are not shown.
   assert.doesNotMatch(show({ ...data, off: ['feelings'] }, view), /<dt>Mood<\/dt>/);
-  // Nobody else here.
-  const empty = show({ view: { cast: [] } }, view);
+  // Nobody else here, and nobody the reply changed.
+  const empty = show({ view: { cast: [] } }, view, { at: 7 });
   assert.match(empty, /In this scene <b>0<\/b>[^]*All characters <b>2<\/b>[^]*Nobody else is in this scene\./);
   // Everything a reply says is text.
   assert.doesNotMatch(show({ view: { cast: [{ name: '<b>x</b>', present: true, mood: '<i>' }] } }, { fields: FIELDS, people: [] }, { thoughts: [{ name: '<b>x</b>', text: '<script>' }] }), /<b>x|<i>|<script/);
+});
+
+test('Whoever a reply changed is in its bar, also when they left in it', () => {
+  const log = (at, applied) => [{ at, kind: 'change', field: 'Trust', applied, reason: 'you lied to her' }];
+  const view = { fields: FIELDS, people: [{ name: 'Mira', values: { Trust: 26 }, log: log(3, -4) }, { name: 'Tomas', values: {}, log: log(1, 1) }, { name: 'Rem', values: {}, log: [] }] };
+  const data = { view: { cast: [{ name: 'Mira', present: false }, { name: 'Tomas', present: false }, { name: 'Rem', present: true }] } };
+  const html = show(data, view);
+  assert.match(html, /In this scene <b>2<\/b>[^]*?All characters <b>3<\/b>[^]*?<h4>Rem<\/h4><\/header><\/div>[^]*?<h4>Mira<\/h4><\/header><span class="rp-character-tag is-away">Not here<\/span>[^]*?Trust −4/);
+  assert.doesNotMatch(html, /<h4>Tomas<\/h4>/);
+  assert.doesNotMatch(show(data, view, { at: 5 }), /<h4>Mira<\/h4>/);
 });
 
 test('Bonds are honest about who is here, and with the scene switched off nobody is placed', () => {
@@ -239,6 +249,37 @@ test('Closing the newest keeps the next ones closed, opening it opens them, and 
   await click(page.head(1)); await says(next(3));
   assert.equal(page.bars(), '-O-c-c-c-O', 'an older one opened by hand stays open');
   assert.equal(JSON.parse(st.store.get(PLACE_KEY)).stateOpen, true);
+  st.host.dispose();
+});
+
+test('The newest reply stays in view above its open bar when SillyTavern takes the chat to its end', async () => {
+  const { st, page, says } = await open(), chat = page.chat, VIEW = 600, TEXT = 300, BODY = 900;
+  // A page of its own: 300 px of text in each row and 900 px for an open bar.
+  const tall = row => TEXT + (row.querySelector('.radiance-cstate.is-open') ? BODY : 0), full = () => chat.children.reduce((sum, row) => sum + tall(row), 0);
+  let top = 0;
+  const El = chat.constructor, end = () => { chat.scrollTop = 1e6; for (const run of chat.listeners.scroll ?? []) run(); };
+  Object.defineProperty(chat, 'scrollTop', { get: () => top, set: value => { top = Math.max(0, Math.min(value, full() - VIEW)); } });
+  Object.defineProperties(chat, { clientHeight: { value: VIEW }, scrollHeight: { get: full } });
+  El.prototype.getBoundingClientRect = function () {
+    if (this === chat) return { top: 0, bottom: VIEW };
+    const row = chat.children.find(node => node.contains(this)), from = chat.children.slice(0, chat.children.indexOf(row)).reduce((sum, node) => sum + tall(node), 0) - top;
+    return this.classes.includes('radiance-cstate') ? { top: from + TEXT, bottom: from + tall(row) } : { top: from, bottom: from + TEXT };
+  };
+  try {
+    const textAt = () => { const row = chat.children.at(-1), box = row.querySelector('.mes_text').getBoundingClientRect(); return [row.getAttribute('mesid'), box.top, box.bottom]; };
+    // A whole reply: SillyTavern goes to the end once more after the bar is there.
+    end(); await says(next(1)); end();
+    assert.deepEqual(textAt(), ['5', 0, 300]);
+    // Another version of it, and back to the first one, from the end of the chat.
+    await st.swipeNew({ text: next(2) }); await settle(); end();
+    assert.deepEqual(textAt(), ['5', 0, 300]);
+    chat.scrollTop = 1e6; await st.swipeTo(0); await settle(); end();
+    assert.deepEqual(textAt(), ['5', 0, 300]);
+    // A moment later the end is the end.
+    const now = Date.now;
+    try { Date.now = () => now() + 5000; end(); } finally { Date.now = now; }
+    assert.deepEqual(textAt(), ['5', -600, -300]);
+  } finally { delete El.prototype.getBoundingClientRect; }
   st.host.dispose();
 });
 

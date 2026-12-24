@@ -1,6 +1,7 @@
 // Body State tracking from story replies (live finding 2026-12-10: Body State never showed).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { bodyHistory, bodyPart, parseBodyReply, bodyReplyEntries, projectBody, storedBody, bodyPrompt, bodyValues } from '../extension/ui/body-tracking.js';
 import { bodyOn, bodyTracking, createBodyReader } from '../extension/native-body.js';
 import { withoutHiddenBlocks } from '../extension/ui/reply-blocks.js';
@@ -151,4 +152,41 @@ test('the example the AI is shown is no wound, and copying it changes nothing', 
   assert.deepEqual([hurt(view), resources(view), view.dropped, view.lastUpdate], [[], ['Stamina 100/100'], 0, null]);
   // The word of the example in front of a real line does no harm.
   assert.deepEqual([hurt(told('Part: Left arm | injured | bleeding | a cut')), resources(told('Resource: Stamina 40/100', stored)), resources(told('Resource name: Stamina: 30/100', stored))], [['left_arm injured bleeding a cut'], ['Stamina 40/100'], ['Stamina 30/100']]);
+});
+
+const opsOf = line => parseBodyReply(body(line)).blocks.flatMap(block => block.ops);
+const partOf = line => { const [op] = opsOf(line); return op && [op.severity, op.conditions, op.note]; };
+test('a condition that is denied or over is none', () => {
+  for (const [said, wanted] of [['no longer bleeding, bandaged', ['bandaged']], ['not bleeding', []], ['bleeding stopped, bandaged', ['bandaged']], ['bleeding (stopped)', []], ['Bandaged, bleeding has finally stopped', ['bandaged']],
+    ['no bleeding, no fracture', []], ['no bleeding or infection, healing', ['healing']], ['infection cleared, healing', ['healing']], ['bleeding: none', []], ['not infected', []], ['healing without infection', ['healing']], ['stopped bleeding and bandaged', ['bandaged']],
+    ['no sign of infection but still bleeding', ['bleeding']], ['not yet treated, bleeding', ['bleeding']], ['bleeding → bandaged', ['bandaged']], ['none', []],
+    // Not over yet, or not denied at all.
+    ['bleeding not stopped', ['bleeding']], ['bleeding will not stop', ['bleeding']], ['bleeding has not fully stopped, fracture', ['bleeding', 'fracture']], ['fracture not yet healed', ['fracture']], ['deep cut, still bleeding', ['bleeding']], ['bleeding almost stopped', ['bleeding']], ['bleeding, fracture', ['bleeding', 'fracture']], ['bandaged and splinted', ['bandaged']]]) assert.deepEqual(partOf(`Left arm: injured | ${said} | x`), ['injured', wanted, 'x'], said);
+});
+
+test('a level that changed is the last one, and nearly healed is not healed', () => {
+  for (const [said, wanted] of [['light → severe', 'severe'], ['healthy -> light', 'light'], ['severe => light', 'light'], ['from injured to severe', 'severe'], ['severe (was light)', 'severe'], ['light, was severe', 'light'],
+    ['nearly healed', 'light'], ['partially healed', 'light'], ['almost healthy', 'light'], ['not fully healed yet', 'light'], ['healed partly', 'light'], ['80% healed', 'light'], ['injured, almost healed', 'injured'], ['not healed', 'injured'], ['nearly severed', 'critical'],
+    ['not injured', 'healthy'], ['no longer severe, injured', 'injured'], ['no longer critical', 'severe'],
+    ['healthy', 'healthy'], ['fully healed', 'healthy'], ['100% healed', 'healthy'], ['none', 'healthy'], ['Severely injured', 'severe'], ['lightly injured', 'light'], ['badly injured', 'severe'], ['lost', 'lost'], ['severely injured but stable', 'severe']]) assert.equal(partOf(`Left arm: ${said} | none | x`)?.[0], wanted, said);
+});
+
+test('a resource line is read whatever stands around its number', () => {
+  const stored = storedBody({ 'bodyState.trackers': [{ id: 'blood', label: 'Blood', value: 4700, max: 5000, unit: 'mL', color: '#ff0000' }, { id: 'stamina', label: 'Stamina', value: 80, max: 100, unit: '', color: '#ff0000' }, { id: 'mana', label: 'Mana', value: 50, max: 200, unit: '', color: '#ff0000' }] });
+  const after = lines => { const view = projectBody(stored, bodyReplyEntries(reply('x'), parseBodyReply(body(lines)), 1)); return [...view.trackers.map(item => `${item.value}/${item.max}`), view.dropped]; };
+  for (const [lines, blood, stamina, mana] of [
+    ['Stamina: 45/100 | winded from the climb', '4700/5000', '45/100', '50/200'], ['Stamina: 45/100 | Why: 3 falls, pulse: 120', '4700/5000', '45/100', '50/200'], ['Mana: 60/200 (cast Ember Ward, twice)', '4700/5000', '80/100', '60/200'], ['Stamina: 45/100, winded', '4700/5000', '45/100', '50/200'], ['Stamina: 45/100 - winded after the climb', '4700/5000', '45/100', '50/200'], ['Stamina: 45/100 after the climb', '4700/5000', '45/100', '50/200'], ['Stamina: 45 | winded', '4700/5000', '45/100', '50/200'],
+    ['Blood: 4200 mL/5000 mL', '4200/5000', '80/100', '50/200'], ['Blood: 4,200 / 5,000 mL (from the arm)', '4200/5000', '80/100', '50/200'],
+    ['Stamina: 100/100 → 48/100', '4700/5000', '48/100', '50/200'], ['Stamina: 80 -> 48', '4700/5000', '48/100', '50/200'], ['Stamina: 48/100 (80 → 48)', '4700/5000', '48/100', '50/200'],
+    ['Stamina: 48/100, Mana: 60/200', '4700/5000', '48/100', '60/200'], ['Resources: Stamina 48/100, Mana 60/200', '4700/5000', '48/100', '60/200'],
+    ['Blood: 84%', '4200/5000', '80/100', '50/200'], ['Mana: 30 % | tired', '4700/5000', '80/100', '60/200'], ['Mana: 30%/100%', '4700/5000', '80/100', '60/200'], ['Blood: 4200/5000 mL (84%)', '4200/5000', '80/100', '50/200'],
+    ['Stamina: -20', '4700/5000', '60/100', '50/200'], ['Stamina: +15 (a short rest)', '4700/5000', '95/100', '50/200'], ['Stamina: +50', '4700/5000', '100/100', '50/200'], ['Stamina: −20 | sprinting', '4700/5000', '60/100', '50/200'], ['Mana: -10%', '4700/5000', '80/100', '30/200'], ['Blood: -300 mL', '4400/5000', '80/100', '50/200'],
+  ]) assert.deepEqual(after(lines), [blood, stamina, mana, 0], lines);
+  // A new resource too; and a line without an amount is still left out and counted.
+  assert.deepEqual(opsOf('Resource+: Focus 60/100 | Why: the ring wakes'), [{ op: 'resource+', label: 'Focus', value: 60, max: 100, unit: '' }]);
+  assert.deepEqual([after('Stamina: exhausted'), after('Stamina: 3/5 of normal'), after('Stamina: 2 hours of rest needed')].map(seen => [seen[1], seen[3]]), [['80/100', 1], ['80/100', 1], ['80/100', 1]]);
+});
+
+test('a very long word in a note breaks inside the Selected part box, so its Edit button stays free', () => {
+  assert.match(readFileSync(new URL('../extension/ui/body-state.css', import.meta.url), 'utf8'), /\.bs-live-picked p\{[^}]*overflow-wrap:anywhere/);
 });

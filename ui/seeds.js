@@ -10,6 +10,7 @@ import { icon, esc, card, badge, get } from './ui.js';
 import { OFF_TEXT, systemOn, systemRow } from './systems.js';
 import { SEED_ID_MAX, SEED_KIND_NAMES, SEED_LIMITS, SEEDS_ABSORBED_MAX, formatSeedId, normalizeSeed, projectSeeds, seedCounts, seedsValues, storyTimeline } from './seeds-model.js';
 import { worldView } from './world-panels.js';
+import { sinceLast, takeReplies } from './last-reply.js';
 
 const btn = (label, action, extra = '', className = 'btn') => `<button type="button" class="${esc(className)}" data-action="${esc(action)}" ${extra}>${label}</button>`;
 const note = (text, tone = '') => `<div class="s-note ${esc(tone)}">${icon('info')}<span>${text}</span></div>`;
@@ -37,6 +38,8 @@ function seedReplies(state) {
   const replies = state.host?.seeds?.replies;
   return Array.isArray(replies) ? replies : [];
 }
+// null while nothing is counted: a paused tracker keeps what it has.
+const told = (state, replies) => state.nativeMode && enabled(state) && Array.isArray(state.host?.seeds?.replies) ? replies : null;
 // The story time at each message: as the chat worked it out (status block and
 // running clock included), else from its World State updates.
 function timeline(state) {
@@ -48,6 +51,7 @@ function storyNow(state) { if (!systemOn(state.values, 'world')) return ''; try 
 const latestMessage = state => Number.isSafeInteger(state.host?.seeds?.latest) ? state.host.seeds.latest : null;
 // The seeds as the story stands: stored ones plus this chat's story reports.
 export function seedsView(state, replies = seedReplies(state)) {
+  state = { nativeMode: state.nativeMode, host: state.host, values: sinceLast(state.values, 'seeds', told(state, replies)) };
   return projectSeeds(get(state, 'seeds.items', []), replies, { absorbed: get(state, 'seeds.absorbed', []), next: get(state, 'seeds.next', 1), floor: get(state, 'seeds.floor', 1), planting: planting(state), pauseKeys: get(state, 'seeds.pauseKeys', []), timeAt: timeline(state),
     tail: { index: get(state, 'seeds.tailIndex', -1), keys: get(state, 'seeds.tailKeys', []) } });
 }
@@ -59,13 +63,7 @@ export function absorb(api, { keepLast = false } = {}) {
   const all = seedReplies(api.state), latest = latestMessage(api.state), v = api.state.values;
   const replies = keepLast && latest !== null ? all.filter(reply => reply.index !== latest - 1) : all;
   const full = seedsView(api.state, all), stored = replies.length === all.length ? full : seedsView(api.state, replies);
-  if (replies.length) {
-    Object.assign(v, seedsValues(stored));
-    v['seeds.absorbed'] = [...new Set([...get(api.state, 'seeds.absorbed', []), ...replies.map(reply => reply.key)])].slice(-SEEDS_ABSORBED_MAX);
-    const last = Math.max(...replies.map(reply => reply.index));
-    v['seeds.tailIndex'] = last;
-    v['seeds.tailKeys'] = replies.filter(reply => reply.index === last).map(reply => reply.key).slice(-16);
-  }
+  Object.assign(v, takeReplies(v, 'seeds', told(api.state, replies), list => seedsValues(seedsView(api.state, list)), SEEDS_ABSORBED_MAX), replies.length ? seedsValues(stored) : null);
   if (replies.length) v['seeds.next'] = stored.next;
   return { stored, full };
 }

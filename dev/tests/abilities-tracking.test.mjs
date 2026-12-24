@@ -271,3 +271,43 @@ test('The pop-up has an Abilities tab after Body State, with what the reply chan
   const empty = renderWorldCard(data, { scene, values, tab: 'abilities', abilities: { view: projectAbilities([], [], { filled: false }), tracking: true, latest: null, user: 'Subaru' } });
   assert.match(empty, /The next story reply writes down every power your character already has/);
 });
+
+const told = (...replies) => projectAbilities([], replies.map((lines, n) => ({ ...parseAbilitiesReply(block(lines)), key: `r${n}`, index: n * 2 + 1 })), { playerNames: ['Ari Vale'] });
+test('A name with a colon or a dash in it is one name: two forms of one art are two abilities', () => {
+  const forms = told(['Learned: Water Breathing: First Form | Type: Sword art | Does: a flat, fast cut', 'Learned: Water Breathing: Second Form | Type: Sword art | Does: a vertical wheel', 'Learned: Blade Dance - Third Moon | Type: Sword art | Does: x', 'Learned: Hado #31: Shakkaho | Type: Spell', 'Learned: Bankai: Tensa Zangetsu', 'Learned: 水の呼吸: 壱ノ型 | Type: Sword art | Does: 水平斬り'],
+    ['Used: Water Breathing: Second Form | Why: to cut the rope', 'Used: Hado #31: Shakkaho on the thief', 'Lost: Blade Dance - Third Moon (the wrist is ruined)', 'Changed: Water Breathing: First Form | Level: Adept | Why: training', 'Used: Water Breathing: Third Form']);
+  assert.deepEqual(names(forms), ['Water Breathing: First Form', 'Water Breathing: Second Form', 'Blade Dance - Third Moon', 'Hado #31: Shakkaho', 'Bankai: Tensa Zangetsu', '水の呼吸: 壱ノ型']);
+  const [first, second, dance, hado] = forms.items;
+  assert.deepEqual([first.does, first.level, first.uses, first.history.at(-1).reason], ['a flat, fast cut', 'Adept', undefined, 'training']);
+  assert.deepEqual([second.does, second.uses, second.lastUse.why, hado.uses, hado.lastUse.why], ['a vertical wheel', 1, 'to cut the rope', 1, 'on the thief']);
+  assert.deepEqual([dance.lost, dance.sealed, dance.history.at(-1).reason], [true, undefined, 'the wrist is ruined']);
+  assert.equal(forms.dropped, 1, 'a form that is not on record is not another one');
+  // A form that is the only one so far does not stand for the next.
+  assert.equal(told('Learned: Water Breathing: First Form | Does: x', 'Lost: Water Breathing: Second Form').items[0].lost, false);
+  // What stands behind the name can still be what it does, or the reason.
+  const [ward, step] = told(['Learned: Ember Ward - a shell of warm air | Type: Barrier', 'Learned: Moon Step: a stride between two shadows | Does: moves the caster'], ['Used: Ember Ward - to hold the door', 'Lost: Moon Step: the seal broke']).items;
+  assert.deepEqual([ward.name, ward.does, ward.lastUse.why, step.name, step.does, step.lost], ['Ember Ward', 'a shell of warm air', 'to hold the door', 'Moon Step', 'moves the caster', true]);
+});
+
+test('Lost is lost unless the reason says it is only for now', () => {
+  const state = (...said) => { const [item] = told('Learned: Hollow Step | Does: x', ...said).items; return item.sealed ? 'sealed' : item.lost ? 'lost' : 'usable'; };
+  for (const [said, wanted] of [['Lost: Hollow Step (knee crushed for good while shielding Mira)', 'lost'], ['Lost: Hollow Step (given up forever to seal the rift)', 'lost'], ['Lost: Hollow Step (burned out while shielding Mira)', 'lost'], ['Lost: Hollow Step (she held on until the knee gave out)', 'lost'], ['Lost: Hollow Step (sealed forever by the priest)', 'lost'], ['Sealed: Hollow Step (permanently, by the priest)', 'lost'],
+    ['Lost: Hollow Step (temporarily, by the collar)', 'sealed'], ['Lost: Hollow Step (gone for now)', 'sealed'], ['Lost: Hollow Step (until the next full moon)', 'sealed'], ['Lost: Hollow Step - sealed by the priest', 'sealed'], ['Lost: Hollow Step (while the collar is on)', 'sealed'], ['Sealed: Hollow Step (a collar)', 'sealed'],
+    ['Changed: Hollow Step | Cost: 5 Mana | Why: it is no longer sealed by the collar', 'usable'], ['Changed: Hollow Step | Cost: 5 Mana | Why: not blocked by the collar', 'usable'], ['Changed: Hollow Step | Why: now sealed by the collar', 'sealed']]) assert.equal(state(said), wanted, said);
+  // Learned anew after it was lost, it can be used again; what is only sealed still needs its seal gone.
+  const [again] = told('Learned: Hollow Step | Does: x', 'Lost: Hollow Step (the knee is ruined)', 'Learned: Hollow Step | Type: Technique | Does: y | Why: relearned with the new knee').items;
+  assert.deepEqual([again.lost, again.type, again.does, again.history.filter(entry => entry.kind === 'regained').map(entry => entry.reason)], [false, 'Technique', 'x', ['relearned with the new knee']]);
+  assert.equal(state('Sealed: Hollow Step (a collar)', 'Learned: Hollow Step | Type: Technique'), 'sealed');
+});
+
+test('Nobody, the player alone and words in brackets are no people who know', () => {
+  const known = (...said) => { const view = told(...said); return [...view.items[0].knownBy, ...(view.dropped ? [`dropped ${view.dropped}`] : [])]; };
+  for (const [who, wanted] of [['Ari only', []], ['Ari alone', []], ['only Ari', []], ['no one else', []], ['nobody but Ari', []], ['None besides Ari', []], ['herself', []], ['Ari (nobody else)', []], ['Ari and no one else', []], ['no one but Mira', ['Mira']], ['Mira only', ['Mira']], ['Mira (she saw it, twice), Tomas (told by Mira)', ['Mira', 'Tomas']], ['Mira, Old Tomas and the smith', ['Mira', 'Old Tomas', 'the smith']]]) {
+    assert.deepEqual(known(`Learned: Ember Ward | Does: x | Known to: ${who}`), wanted, who);
+    assert.deepEqual(known('Learned: Ember Ward | Does: x', `Revealed: Ember Ward -> ${who}`), wanted, `-> ${who}`);
+    assert.deepEqual(known('Learned: Ember Ward | Does: x', `Revealed: Ember Ward to ${who}`), wanted, `to ${who}`);
+    assert.deepEqual(known('Learned: Ember Ward | Does: x', `Revealed: Ember Ward | Known to: ${who}`), wanted, `| ${who}`);
+  }
+  assert.deepEqual(known('Learned: Path to Ruin | Does: x', 'Revealed: Path to Ruin to no one', 'Revealed: Path to Ruin | Known to: nobody'), []);
+  assert.match(abilitiesPrompt(told('Learned: Ember Ward | Does: x', 'Revealed: Ember Ward -> no one'), { user: 'Ari' }), /Who knows: only Ari/);
+});

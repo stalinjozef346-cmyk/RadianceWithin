@@ -12,6 +12,7 @@ import {
 } from './abilities-model.js';
 import { ABILITY_PARTS, abilityHistory, lastUseText, listOrText } from './abilities-live.js';
 import { storyLore } from './story-lore.js';
+import { sinceLast, takeReplies } from './last-reply.js';
 import { validEmbeddedPortrait } from './portrait-model.js';
 import { sameName } from './world-model.js';
 import { storyTimeline } from './seeds-model.js';
@@ -48,6 +49,8 @@ function abilityReplies(state) {
   const replies = state.host?.abilities?.replies;
   return Array.isArray(replies) ? replies : [];
 }
+// null while nothing is counted: a paused tracker keeps what it has.
+const told = (state, replies) => state.nativeMode && enabled(state) && tracking(state) && Array.isArray(state.host?.abilities?.replies) ? replies : null;
 const bodyTracked = state => systemOn(state.values, 'body') && get(state, 'bodyState.tracking', true) !== false;
 const latestMessage = state => Number.isSafeInteger(state.host?.abilities?.latest) ? state.host.abilities.latest : null;
 const userName = state => { const name = state.host?.abilities?.user ?? state.host?.bonds?.user; return typeof name === 'string' && name.trim() ? name.trim() : ''; };
@@ -56,6 +59,7 @@ export function abilitiesView(state, replies = abilityReplies(state)) {
   const user = userName(state), world = state.host?.worldState?.replies, times = state.host?.abilities?.times;
   // The story time at a reply as the chat worked it out, else from its World State lines.
   const lines = storyTimeline(Array.isArray(world) && systemOn(state.values, 'world') ? world : []);
+  state = { nativeMode: state.nativeMode, values: sinceLast(state.values, 'abilities', told(state, replies)) };
   return projectAbilities(get(state, 'abilities.items', []), replies, { absorbed: get(state, 'abilities.absorbed', []), playerNames: user ? [user] : [],
     tail: { index: get(state, 'abilities.tailIndex', -1), keys: get(state, 'abilities.tailKeys', []) }, filled: get(state, 'abilities.filled', null), timeAt: index => (times && typeof times === 'object' && typeof times[index] === 'string' && times[index]) || lines(index) });
 }
@@ -63,12 +67,7 @@ export function abilitiesView(state, replies = abilityReplies(state)) {
 // stored list. Those replies then count once, even after a swipe.
 export function absorb(api) {
   const replies = abilityReplies(api.state), view = abilitiesView(api.state, replies), v = api.state.values;
-  if (!replies.length) return view;
-  Object.assign(v, abilitiesValues(view));
-  v['abilities.absorbed'] = [...new Set([...get(api.state, 'abilities.absorbed', []), ...replies.map(reply => reply.key)])].slice(-ABILITIES_ABSORBED_MAX);
-  const last = Math.max(...replies.map(reply => reply.index));
-  v['abilities.tailIndex'] = last;
-  v['abilities.tailKeys'] = replies.filter(reply => reply.index === last).map(reply => reply.key).slice(-16);
+  Object.assign(v, takeReplies(v, 'abilities', told(api.state, replies), list => abilitiesValues(abilitiesView(api.state, list)), ABILITIES_ABSORBED_MAX), replies.length ? abilitiesValues(view) : null);
   return view;
 }
 // Once you keep the list yourself, no reply is asked for everything again on its own.
@@ -261,7 +260,7 @@ export async function handleAbilitiesAction(action, el, api) {
   } else if (a === 'refill') {
     // Everything so far is taken in, so only the next reply's answer counts as the new fill.
     const view = absorb(api);
-    Object.assign(api.state.values, abilitiesValues(view), { 'abilities.filled': false, 'abilities.tailIndex': -1, 'abilities.tailKeys': [] });
+    Object.assign(api.state.values, abilitiesValues(view), { 'abilities.filled': false, 'abilities.before': null, 'abilities.tailIndex': -1, 'abilities.tailKeys': [] });
     changed(api, 'The next story reply adds the powers your character already has and fills in the parts left empty. Nothing here is removed.', [['new']]);
   } else if (a === 'prompt') {
     const text = abilitiesPrompt(abilitiesView(api.state), { user: userName(api.state), tracking: tracking(api.state), body: bodyTracked(api.state), latest: latestMessage(api.state) });

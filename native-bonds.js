@@ -13,6 +13,7 @@ import { trackedParts as worldParts, worldPast } from './native-world.js';
 import { hasNamed } from './ui/story-names.js';
 import { keepsCast } from './ui/world-model.js';
 import { attachStorySlot } from './native-story-slot.js';
+import { sinceLast } from './ui/last-reply.js';
 
 const SLOT = 'radiance-within:bonds';
 
@@ -56,13 +57,14 @@ export function attachBonds({ getContext, currentScope, storage, isReleaseSelect
   // Bonds as this reply should see them. A swipe or regeneration replaces the
   // last reply, so that reply's own update does not count yet.
   function promptFor(scope, type) {
-    const v = values(scope);
+    let v = values(scope);
     if (!bondsTracked(v)) return null;
     const chat = getContext().chat;
     const last = Array.isArray(chat) ? chat.length - 1 : -1;
     const skip = ['swipe', 'regenerate'].includes(type) && chat?.[last]?.is_user === false ? last : -1;
-    const user = userName();
-    const view = projectBonds(storedBonds(v), read(chat, { skip }), { fields: v['blockFields.bonds'], absorbed: v['bonds.absorbed'], playerNames: [user], tail: absorbedTail(v) });
+    const user = userName(), told = read(chat, { skip });
+    v = sinceLast(v, 'bonds', told);
+    const view = projectBonds(storedBonds(v), told, { fields: v['blockFields.bonds'], absorbed: v['bonds.absorbed'], playerNames: [user], tail: absorbedTail(v) });
     return bondsPrompt(view, { user, present: presentNames(v, chat, skip, user), naming: !worldParts(v).world || !keepsCast(v) });
   }
   const slot = attachStorySlot({ getContext, currentScope, isReleaseSelected, name: SLOT, isOn: tracking, write: promptFor });
@@ -71,16 +73,17 @@ export function attachBonds({ getContext, currentScope, storage, isReleaseSelect
     read() { const chat = getContext().chat; return { replies: read(chat), latest: Array.isArray(chat) ? chat.length : 0, user: userName() }; },
     // Bonds as each reply left them, for the bar under the replies; null while there are none to show.
     history() {
-      const v = values(currentScope());
+      let v = values(currentScope());
       if (!bondsTracked(v)) return null;
-      const chat = getContext().chat;
-      return bondsHistory(storedBonds(v), read(chat), { fields: v['blockFields.bonds'], absorbed: v['bonds.absorbed'], playerNames: [userName()], tail: absorbedTail(v), last: Array.isArray(chat) ? chat.length - 1 : -1 });
+      const chat = getContext().chat, told = read(chat);
+      v = sinceLast(v, 'bonds', told);
+      return bondsHistory(storedBonds(v), told, { fields: v['blockFields.bonds'], absorbed: v['bonds.absorbed'], playerNames: [userName()], tail: absorbedTail(v), last: Array.isArray(chat) ? chat.length - 1 : -1 });
     },
     // Everyone Bonds keeps, whoever changed last first.
     names() {
-      const v = values(currentScope());
+      const told = read(getContext().chat), v = sinceLast(values(currentScope()), 'bonds', told);
       if (!bondsTracked(v)) return [];
-      const view = projectBonds(storedBonds(v), read(getContext().chat), { fields: v['blockFields.bonds'], absorbed: v['bonds.absorbed'], playerNames: [userName()], tail: absorbedTail(v) });
+      const view = projectBonds(storedBonds(v), told, { fields: v['blockFields.bonds'], absorbed: v['bonds.absorbed'], playerNames: [userName()], tail: absorbedTail(v) });
       return [...view.people].sort((a, b) => (b.updatedAt || b.addedAt || 0) - (a.updatedAt || a.addedAt || 0)).map(person => person.name);
     },
     refresh: slot.refresh,

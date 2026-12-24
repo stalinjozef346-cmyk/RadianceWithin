@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.2 (2026-12-24)
+
+- After you change something on a page yourself, swiping, regenerating or deleting the last reply takes back what that reply had changed, and the new reply counts. Your own change stays. This goes for Body State, Abilities, Bonds, Quests, Fame, Rivals and Planted Seeds. Before, old wounds and bond changes stayed and new ones were missed.
+- Bonds: "Trust: 2" without a plus is a change, not the new total, and "0 (no change)" changes nothing. More ways to write a change are read, and one line can name several people. "Kadomon" and "Kadomon the fruit vendor" are one person. Changing the pace or renaming a field no longer changes numbers you already have.
+- Body State: "no longer bleeding", "light → severe" and "nearly healed" are read correctly, and so are blood, mana and stamina lines with percent signs, units, arrows or remarks.
+- Abilities: names with ":" or " - " stay whole, "Known to: no one" stays a secret, a lost ability is only sealed when the story says it is for now, and one learned again can be used again.
+- Quests: a goal is no longer done at its first partial count, "(Part 1)" and "(Part 2)" are two quests, an offer made again after you turned it down appears, and "at noon" is 12:00.
+- Character State: the open bar no longer pushes the reply's text out of view, and it shows bond changes of people who left the scene.
+
+All tests passed on this version. It has not been tried with a new story reply yet. Fame and Infamy, Rivals, NPC Relationships, Family Tree, Notebook and Planted Seeds have not been checked again one by one since 0.4.0. Known smaller problems: after you delete several replies at once, only the newest one's changes are taken back; armour and treatment notes typed on the Body State page are not sent to the AI; a branch made from before your last page edit can miss entries you made yourself.
+
+If you find a mistake, please open an issue and say what the reply contained and what the extension showed.
+
 ## 0.4.1 (2026-12-24)
 
 - The docked World State fits themes that stretch the chat across the screen or put the bar at the side. It stands beside the messages, not on the scroll bar, and its header and tabs fit narrow spaces.
@@ -8,7 +21,7 @@
 - Building Layout: buildings whose name does not say what they are ("Copper Lantern common room") and buildings in a named town or village ("Copper Lantern inn, Royal Capital") get their plan, and so do a tower or stables of a castle, a ship's cabin and the usual rooms of a school. A balcony or trophy room is no longer drawn in the basement.
 - The AI is asked to name the room, the floor and the kind of building in the location line.
 
-All tests passed on this version. Two story replies were tried in SillyTavern on the version just before it, not on this one. A re-check is half done and found more problems, which come in a later version: after you edit a page by hand and then swipe or delete the last reply, old injuries, abilities or bond changes can stay and new ones can be missed; some ways of writing bond changes, body values, abilities and quest goals are misread.
+All tests passed on this version. Two story replies were tried in SillyTavern on the version just before it, not on this one. The problems a later check found are fixed in 0.4.2.
 
 ## 0.4.0 (2026-12-24)
 

@@ -12,6 +12,7 @@ import { dayName, dueStands, pointOf, seedDue, spanText } from './story-due.js';
 import { formatClock } from './world-clock.js';
 import { isPlayerName } from './world-model.js';
 import { namedBlocks } from './story-names.js';
+import { sinceLast, takeReplies } from './last-reply.js';
 
 export const QUESTS_KEY = /^q[0-9a-f]{16}$/;
 export const QUESTS_ABSORBED_MAX = 20000;
@@ -46,7 +47,7 @@ const isOpen = quest => quest.status === 'offered' || quest.status === 'active' 
 const VERBS = {
   offered: 'offered', offer: 'offered', new: 'offered', posted: 'offered', requested: 'offered', request: 'offered',
   accepted: 'accepted', accept: 'accepted', started: 'accepted', taken: 'accepted', agreed: 'accepted', begun: 'accepted', resumed: 'accepted',
-  progress: 'progress', progressed: 'progress', advanced: 'progress', step: 'progress',
+  progress: 'progress', 'in progress': 'progress', progressed: 'progress', advanced: 'progress', step: 'progress',
   updated: 'updated', update: 'updated', changed: 'updated',
   completed: 'completed', complete: 'completed', done: 'completed', finished: 'completed', 'handed in': 'completed', 'turned in': 'completed', fulfilled: 'completed',
   rewarded: 'rewarded', 'reward received': 'rewarded', paid: 'rewarded',
@@ -89,6 +90,9 @@ export function parseGoal(raw, moving = false) {
   }
   const plus = /^(.*?)[\s:(–—-]*\+\s*(\d[\d,]*)\s*\)?$/.exec(value);
   if (plus && whole(plus[2])) return { text: text(plus[1]), add: whole(plus[2]) };
+  // "Field cleared 50%": how much of the goal is met, whatever it counts.
+  const share = moving && /^(.*?)[\s:(–—-]*(\d{1,3})\s*%\s*\)?\.?$/.exec(value);
+  if (share) return { text: text(share[1]), share: Math.min(100, Number(share[2])), said: value };
   const done = /^(.*?)(?:\s*[:(\[–—]\s*|\s+-\s+)(not (?:yet )?(?:done|met|finished)|done|met|completed?|finished|yes|✓|✔)\s*[)\]]?\.?$/iu.exec(value)
     ?? (moving ? /^(.*?)\s+(not (?:yet )?(?:done|met|finished)|done|met|completed?|finished)\.?$/iu : /^(.*?)\s*(✓|✔)$/u).exec(value);
   if (done && squash(done[1])) return { text: text(done[1]), ...(/^not/i.test(done[2]) ? { current: 0 } : { done: true }) };
@@ -132,10 +136,14 @@ function readPart(op, raw) {
   const pair = /^([^:]{1,30}?)\s*:\s*(.*)$/.exec(part), key = pair ? labelOf(pair[1]) : '';
   if (key) { readField(op, key, pair[2]); return; }
   const goal = parseGoal(part, moves(op));
-  if (goal && ('current' in goal || 'add' in goal || goal.done)) { if (op.goals.length < QUEST_LIMITS.objectives) op.goals.push(goal); }
+  if (goal && ('current' in goal || 'add' in goal || 'share' in goal || goal.done)) { if (op.goals.length < QUEST_LIMITS.objectives) op.goals.push(goal); }
   else if (op.op === 'offered' || op.op === 'accepted') op.description ||= clip(part, FIELD_MAX.description);
   else op.reason ||= clip(part, QUEST_TRACK_LIMITS.reason);
 }
+// "(Part 1)", "(2)", "(第二章)": a bracket that is part of a title, not a reason.
+const PART = /^(?:(?!(?:day|night|reply|message|turn|at|by|on|in|around|about)\b)[\p{L}.]{1,14}\s*)?(?:#|n[°ºo]\.?)?\s*(?:\d{1,3}|[ivx]{1,5})$|^(?:part|act|chapter|book|volume|phase|stage|round)\s+[\p{L}\d]+$|^第?[一二三四五六七八九十\d]{1,3}[部章話话回卷幕]$/iu;
+// An offer has nothing to explain yet, so a few words in brackets are its name as well: "(The Night Shift)".
+const named = (op, note) => PART.test(note) || op === 'offered' && !kindOf(note) && !/[.!?,;]/.test(note) && note.split(/\s+/).length <= 4;
 function questOps(body, dropped) {
   const ops = [];
   for (const raw of plainWidth(unmark(body)).replace(/\r\n?/g, '\n').split('\n')) {
@@ -154,7 +162,7 @@ function questOps(body, dropped) {
     const parts = match[3].split('|');
     let head = squash(parts.shift());
     const reason = /^(.+?)\s*\(([^()]*)\)\s*\.?$/.exec(head);
-    if (reason && !/^\d[\d,]*\s*\/\s*\d/.test(reason[2])) { head = squash(reason[1]); op.reason = clip(reason[2], QUEST_TRACK_LIMITS.reason); }
+    if (reason && !/^\d[\d,]*\s*\/\s*\d/.test(reason[2]) && !named(op.op, squash(reason[2]))) { head = squash(reason[1]); op.reason = clip(reason[2], QUEST_TRACK_LIMITS.reason); }
     // "Progress: Kill 5 goblins 3/5" and "Progress: Kill 5 goblins: goblins defeated 3/5".
     if (op.op === 'progress' || op.op === 'updated') {
       const counted = /^(.{2,140}?)(?:\s*[:–—]\s*(.*?))?[\s(]+(\d[\d,]*\s*\/\s*\d[\d,]*)\)?$/.exec(head);
@@ -246,6 +254,12 @@ export function findObjective(objectives, goal) {
   // Said in other words, but the same count: "wolves slain 3/5" for "Wolves killed 2/5".
   return goal.target > 1 ? onlyOne(unmet.filter(item => item.target === goal.target)) : null;
 }
+// "Letters delivered 50%" as a count of the goal it means; a goal without one is counted out of 100.
+function shareOf(objectives, { text, share, said }) {
+  if (objectives.some(item => fold(item.text) === fold(said))) return { text: said };
+  const listed = findObjective(objectives, { text }), target = listed && listed.target > 1 ? listed.target : 100;
+  return share === 100 ? { text, done: true } : { text, current: Math.floor(target * share / 100), target };
+}
 const goalText = item => item.target === 1 ? item.text : `${item.text} ${item.current}/${item.target}`;
 
 // timeAt: the story time at a message, from which a deadline counts.
@@ -294,7 +308,7 @@ export function projectQuests(records, replies, { absorbed = [], tail = null, pl
     const at = reply.index + 1;
     if (Number.isSafeInteger(reply.dropped) && reply.dropped > 0) view.dropped += reply.dropped;
     let changed = false;
-    for (const op of reply.ops) {
+    for (let op of reply.ops) {
       if (op?.op === 'named') {
         if (typeof op.to !== 'string' || isPlayerName(op.name, names) || isPlayerName(op.to, names)) continue;
         for (const [n, quest] of view.records.entries()) if (quest.giver.kind === 'npc' && fold(quest.giver.name) === fold(op.name)) view.records[n] = { ...quest, giver: { ...quest.giver, name: clip(op.to, QUEST_LIMITS.giverName) } };
@@ -304,9 +318,13 @@ export function projectQuests(records, replies, { absorbed = [], tail = null, pl
       if (reply.index === replacedAt && op.op === 'progress') { event('replaced', at); continue; }
       const goals = Array.isArray(op.goals) ? op.goals : [], defines = op.op === 'offered' || op.op === 'accepted';
       const complete = goals.length > 0 || !!op.giver, request = complete || !!(op.description || op.reward || op.location || op.deadline);
+      // "Completed: The Lost Ring (Silver)" beside another Lost Ring names that one, not a reason.
+      const whole = op.reason && view.records.find(quest => fold(quest.title) === fold(`${op.title} (${op.reason})`))?.title;
+      if (whole) op = { ...op, title: whole, reason: '' };
       let quest = findQuest(view.records, op.title, { define: op.op === 'offered' || op.op === 'accepted' && request, taking: op.op === 'accepted', giver: op.giver, goals });
-      // The same job again after it was done once is a new entry; a bare "Accepted" of a done one says nothing.
-      if (quest?.status === 'completed' && defines) { if (!complete) { view.dropped++; continue; } quest = null; }
+      // The same job again after it ended is a new entry; a bare "Accepted" of a done one says nothing,
+      // and of one that failed or was turned down takes that one up again.
+      if (quest && !isOpen(quest) && defines) { if (complete) quest = null; else if (quest.status === 'completed') { view.dropped++; continue; } }
       const lines = [];
       let next = null, reworded = false;
       if (!quest) {
@@ -344,7 +362,8 @@ export function projectQuests(records, replies, { absorbed = [], tail = null, pl
         // Moving a quest nobody recorded as accepted means it was taken on.
         if (op.op === 'progress' && before.status === 'offered') { next.status = 'active'; lines.push('Taken on'); }
         if (['progress', 'updated', 'accepted', 'completed'].includes(op.op)) {
-          for (const goal of goals) {
+          for (let goal of goals) {
+            if ('share' in goal) goal = shareOf(next.objectives, goal);
             let item = findObjective(next.objectives, goal);
             // Changed terms can put a goal in other words. One that the same report also
             // names as it is listed stays, and the other one is new.
@@ -364,7 +383,8 @@ export function projectQuests(records, replies, { absorbed = [], tail = null, pl
               continue;
             }
             const was = item.current, target = item.target;
-            if (overwrite && goal.target && goal.target !== item.target) item.target = goal.target;
+            // A goal said without a count takes the one it is reported with: "Deliver three letters 1/3".
+            if (goal.target && goal.target !== item.target && (overwrite || item.target === 1)) item.target = goal.target;
             // A goal named without a count in a progress report is the one that got done.
             const plain = op.op === 'progress' && goal.current === undefined && !goal.add && item.target === 1;
             const to = goal.done || plain ? item.target : goal.add ? item.current + goal.add : goal.current ?? item.current;
@@ -520,27 +540,30 @@ export function questsHost(state) {
   if (fetched?.host !== state.host) {
     let read = null;
     try { read = state.host.quests ?? null; } catch { read = null; }
-    fetched = { host: state.host, replies: Array.isArray(read?.replies) ? read.replies : [], user: typeof read?.user === 'string' ? read.user.trim() : '', times: read?.times && typeof read.times === 'object' ? read.times : {} };
+    fetched = { host: state.host, known: Array.isArray(read?.replies), replies: Array.isArray(read?.replies) ? read.replies : [], user: typeof read?.user === 'string' ? read.user.trim() : '', times: read?.times && typeof read.times === 'object' ? read.times : {} };
     queueMicrotask(() => { fetched = null; });
   }
   return fetched;
 }
+// null while nothing is counted: a paused tracker keeps what it has.
+const questsTold = (state, replies) => questsTracked(state?.values) && questsHost(state).known ? replies : null;
+function countQuests(values, replies, told, user, times) {
+  const v = sinceLast(values, 'questState', told);
+  return projectQuests(v['questState.records'], replies, { absorbed: v['questState.absorbed'], playerNames: user ? [user] : [], tail: { index: v['questState.tailIndex'], keys: v['questState.tailKeys'] }, timeAt: index => times[index] });
+}
 export function questsProjection(state) {
   const v = state?.values || {}, { replies, user, times } = questsHost(state), used = questsTracked(state?.values) ? replies : [];
-  const parts = [v['questState.records'], v['questState.absorbed'], v['questState.tailIndex'], v['questState.tailKeys'], used.length ? used : null, user];
+  const parts = [v['questState.before'], v['questState.records'], v['questState.absorbed'], v['questState.tailIndex'], v['questState.tailKeys'], used.length ? used : null, user];
   if (memo && memo.parts.every((part, index) => part === parts[index])) return memo.view;
-  const view = projectQuests(v['questState.records'], used, { absorbed: v['questState.absorbed'], playerNames: user ? [user] : [], tail: { index: v['questState.tailIndex'], keys: v['questState.tailKeys'] }, timeAt: index => times[index] });
+  const view = countQuests(v, used, questsTold(state, used), user, times);
   memo = { parts, view };
   return view;
 }
 // The author's own change takes everything the story has reported so far into
 // the journal. Those replies then count once, even after a swipe.
 function takeIn(state) {
-  const { replies } = questsHost(state);
-  if (!questsTracked(state?.values) || !replies.length) return;
-  const v = state.values, last = Math.max(...replies.map(reply => reply.index));
-  v['questState.absorbed'] = [...new Set([...(Array.isArray(v['questState.absorbed']) ? v['questState.absorbed'] : []), ...replies.map(reply => reply.key)])].slice(-QUESTS_ABSORBED_MAX);
-  v['questState.tailIndex'] = last;
-  v['questState.tailKeys'] = replies.filter(reply => reply.index === last).map(reply => reply.key).slice(-16);
+  const { replies, user, times } = questsHost(state), v = state?.values;
+  if (!questsTracked(v)) return;
+  Object.assign(v, takeReplies(v, 'questState', questsTold(state, replies), list => ({ 'questState.records': countQuests(v, list, list, user, times).records }), QUESTS_ABSORBED_MAX));
 }
-setQuestProjector({ read: state => questsHost(state).replies.length ? questsProjection(state).records : null, takeIn });
+setQuestProjector({ read: state => questsHost(state).replies.length || state?.values?.['questState.before'] ? questsProjection(state).records : null, takeIn });
