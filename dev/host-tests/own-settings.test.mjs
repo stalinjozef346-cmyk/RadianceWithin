@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { mount, EVENT_TYPES } from './st-host.mjs';
 import { preferencesKey } from '../extension/preferences.js';
 import { normalizeState } from '../extension/ui/workspace-state.js';
+import { projectBonds, storedBonds, valueOf } from '../extension/ui/bonds-model.js';
 
 const PREFS = preferencesKey('default-user');
 const characters = () => [{ avatar: 'Alice.png', name: 'Alice', chat: 'Alice 1' }, { avatar: 'Bob.png', name: 'Bob', chat: 'Bob 1' }, { avatar: 'Cara.png', name: 'Cara', chat: 'Cara 1' }];
@@ -154,4 +155,41 @@ test('story currencies stay with their chat', async () => {
 test('Quick access without a chat goes by the settings of new chats', () => {
   const host = readFileSync(new URL('../extension/index.js', import.meta.url), 'utf8');
   assert.match(host, /readValues: \(\) => \{ const scope = workspaceScope\(\);/);
+});
+
+// Bonds of a chat 0.4.2 saved: its trackers had one starting value for everybody.
+test('chats of 0.4.2 keep everybody’s bond numbers in a branch, with one set of settings, and when a tracker is renamed elsewhere', async () => {
+  const start = (affection, trust) => [{ label: 'Affection', type: 'meter', max: 100, start: affection, pace: 'slow' }, { label: 'Trust', type: 'meter', max: 100, start: trust, pace: 'slow' }];
+  const block = line => `Prose.\n<!--\n<Bonds_Update>\n${line} (you kept your word)\n</Bonds_Update>\n-->`;
+  const story = () => [{ is_user: false, mes: 'Hello.', name: 'X', send_date: 1 }, { is_user: true, mes: 'Hi.', name: 'User', send_date: 2 }, { is_user: false, mes: block('Mira.Affection: +3'), name: 'X', send_date: 3, swipe_id: 0 }];
+  const old = async (alice, bob) => {
+    const h = await mount({ characters: characters() }); Object.assign(h.st, RADIANCE);
+    for (const [at, name, fields] of [[0, 'Alice', alice], [1, 'Bob', bob]]) {
+      await visit(h, at, v => { v['story.language'] = ['German', 'English'][at]; });
+      const key = [...h.storage.data.keys()].find(item => item.includes(`"${name}.png"`)), saved = JSON.parse(h.storage.data.get(key));
+      delete saved.values['bonds.base']; saved.values['blockFields.bonds'] = fields;
+      h.storage.data.set(key, JSON.stringify(saved));
+    }
+    return h;
+  };
+  const numbers = async (h, at) => {
+    h.st.characterId = at; h.st.chat = story();
+    const { bridge, v } = await page(h), view = projectBonds(storedBonds(v), bridge.readBonds().replies, { fields: v['blockFields.bonds'] });
+    h.close();
+    return Object.fromEntries(view.fields.map(field => [field.label, valueOf(view.people[0], field)]));
+  };
+  let h = await old(start(40, 30), start(20, 30));
+  assert.deepEqual(await numbers(h, 0), { Affection: 43, Trust: 30 });
+  h.st.characters[0].chat = 'Alice 1 - Branch #1'; h.st.chatMetadata = { main_chat: 'Alice 1' };
+  assert.deepEqual(await numbers(h, 0), { Affection: 43, Trust: 30 }, 'a branch of a chat not opened since');
+
+  h = await old(start(20, 30), start(20, 30));
+  h.storage.data.set(PREFS, JSON.stringify({ ...JSON.parse(h.storage.data.get(PREFS)), 'blockFields.bonds': start(40, 50) }));
+  h.st.extensionSettings.radianceWithin = { sharedSettings: true };
+  assert.deepEqual(await numbers(h, 1), { Affection: 43, Trust: 50 });
+  await visit(h, 0, v => { v['story.language'] = 'French'; });
+  assert.deepEqual(await numbers(h, 1), { Affection: 43, Trust: 50 }, 'after another chat was saved');
+  await visit(h, 0, v => { v['blockFields.bonds'] = [{ label: 'Love', type: 'meter', max: 100, was: ['Affection'] }, v['blockFields.bonds'][1]]; });
+  assert.deepEqual(await numbers(h, 1), { Love: 43, Trust: 50 }, 'after a tracker was renamed in another chat');
+  assert.equal(JSON.parse(h.storage.data.get(PREFS))['blockFields.bonds'][0].start, undefined);
 });

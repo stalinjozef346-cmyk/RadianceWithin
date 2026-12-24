@@ -6,10 +6,10 @@
 // It is only a display: it stands beside the message's text and never in it, so nothing that
 // SillyTavern copies, edits, exports, translates, reads out or sends has it.
 
-import { bondsHere, thinkerMoods } from './host-world-card.js';
+import { bondsHere, senderOf, thinkerMoods } from './host-world-card.js';
 import { PLACE_KEY } from './host-buttons.js';
 import { renderCharacterState } from './ui/live-panels.js';
-import { isStoryReply } from './ui/reply-blocks.js';
+import { isWrittenReply } from './ui/reply-blocks.js';
 import { icon } from './ui/ui.js';
 
 export const BAR_CLASS = 'radiance-cstate';
@@ -21,10 +21,6 @@ const NEAR_BOTTOM = 40;
 // After the newest bar is drawn, SillyTavern still takes the chat to its end: in a later frame, and
 // again when a picture has loaded. For this long that end is the one that leaves the reply in view.
 const SETTLE = 1200;
-
-// A reply of the story: not yours, not a note, and not a picture an image extension posted.
-const isReply = message => isStoryReply(message) && typeof message.mes === 'string' && !message.extra?.type
-  && !(message.extra?.inline_image === false && message.extra.media?.length > 0);
 
 // readState(): the open chat's workspace as saved, with whose it is; null without a chat.
 // scene, bonds, world: what the replies say (native-scene.js, native-bonds.js, native-world.js).
@@ -63,7 +59,7 @@ export function attachCharacterState({ document, hostWindow, local, getContext, 
   }
   // What a bar shows; '' when there is nothing.
   function contents(message, index) {
-    const thoughts = source.thoughts(message), people = source.history?.at(index) ?? [], facts = world.at(index);
+    const people = source.history?.at(index) ?? [], facts = world.at(index), thoughts = source.thoughts(message, senderOf(message, facts, people));
     const split = source.history ? bondsHere({ view: { people } }, facts) : null;
     return renderCharacterState({ thoughts, moods: thinkerMoods(thoughts.map(item => item.name), facts), bondsAll: saved().bondsAll === true,
       bonds: split && (people.length || split.starting.length) ? { ...split, people, fields: source.history.fields, at: index + 1 } : null });
@@ -86,7 +82,7 @@ export function attachCharacterState({ document, hostWindow, local, getContext, 
   function sync(stay = null) {
     if (disposed || !ready) return;
     const context = getContext(), chat = Array.isArray(context?.chat) ? context.chat : [], rows = [...root.children].filter(node => node.classList.contains('mes'));
-    const { on, at, version } = read(context, chat), last = chat.findLastIndex(isReply), changes = [];
+    const { on, at, version } = read(context, chat), last = chat.findLastIndex(isWrittenReply), changes = [];
     let opened = null;
     // A reply taken away to be written again does not open the one before it meanwhile.
     if (!(last < newestAt && document.body.dataset?.generating === 'true' && !chat.includes(newest))) {
@@ -95,9 +91,10 @@ export function attachCharacterState({ document, hostWindow, local, getContext, 
       newest = chat[last] ?? null; newestAt = last;
     }
     for (const row of rows) {
-      const index = Number(row.getAttribute('mesid')), message = chat[index], bar = barOf(row), reply = on && isReply(message), now = reply && writing(context, chat, index);
+      const index = Number(row.getAttribute('mesid')), message = chat[index], bar = barOf(row), reply = on && isWrittenReply(message), now = reply && writing(context, chat, index);
       if (reply && !now) finished.add(message);
-      const key = `${at[index]}|${version}`;
+      // The newest one also shows what you set by hand since, when the replies after it were deleted.
+      const key = `${at[index]}|${version}|${index === last}`;
       if (!reply || now || nothing.get(message) === key || !(index >= source.met || source.thoughts(message).length || source.history?.at(index).length)) { if (bar) changes.push(() => bar.remove()); continue; }
       const open = isOpen(message), known = bar && drawn.get(bar), full = `${key}|${open}|${open && saved().bondsAll === true}`;
       if (known?.key === full && known.message === message) { known.index = index; continue; }

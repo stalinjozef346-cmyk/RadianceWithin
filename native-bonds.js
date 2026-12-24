@@ -8,7 +8,7 @@
 // count as shown.
 import { bondsHistory, bondsPrompt, bondsReplyEntries, bondsTracked, parseBondsReply, projectBonds, storedBonds } from './ui/bonds-model.js';
 export { bondsTracked };
-import { hiddenMark, isStoryReply } from './ui/reply-blocks.js';
+import { hiddenMark, isStoryReply, isWrittenReply } from './ui/reply-blocks.js';
 import { trackedParts as worldParts, worldPast } from './native-world.js';
 import { hasNamed } from './ui/story-names.js';
 import { keepsCast } from './ui/world-model.js';
@@ -38,6 +38,9 @@ export function createBondsReader() {
     return replies;
   };
 }
+
+// The place of the newest reply, whose bar shows the bonds as they stand now.
+const lastReply = chat => Array.isArray(chat) ? chat.findLastIndex(isWrittenReply) : -1;
 
 export const absorbedTail = values => ({ index: Number.isSafeInteger(values?.['bonds.tailIndex']) ? values['bonds.tailIndex'] : -1, keys: Array.isArray(values?.['bonds.tailKeys']) ? values['bonds.tailKeys'] : [] });
 
@@ -70,14 +73,14 @@ export function attachBonds({ getContext, currentScope, storage, isReleaseSelect
   const slot = attachStorySlot({ getContext, currentScope, isReleaseSelected, name: SLOT, isOn: tracking, write: promptFor });
   return {
     // Bonds changes in the active transcript, for the workspace to show.
-    read() { const chat = getContext().chat; return { replies: read(chat), latest: Array.isArray(chat) ? chat.length : 0, user: userName() }; },
+    read() { const chat = getContext().chat; return { replies: read(chat), latest: Array.isArray(chat) ? chat.length : 0, reply: lastReply(chat) + 1, user: userName() }; },
     // Bonds as each reply left them, for the bar under the replies; null while there are none to show.
     history() {
       let v = values(currentScope());
       if (!bondsTracked(v)) return null;
       const chat = getContext().chat, told = read(chat);
       v = sinceLast(v, 'bonds', told);
-      return bondsHistory(storedBonds(v), told, { fields: v['blockFields.bonds'], absorbed: v['bonds.absorbed'], playerNames: [userName()], tail: absorbedTail(v), last: Array.isArray(chat) ? chat.length - 1 : -1 });
+      return bondsHistory(storedBonds(v), told, { fields: v['blockFields.bonds'], absorbed: v['bonds.absorbed'], playerNames: [userName()], tail: absorbedTail(v), last: lastReply(chat) });
     },
     // Everyone Bonds keeps, whoever changed last first.
     names() {

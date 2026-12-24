@@ -15,7 +15,7 @@ export const BLOCKS = [
   { id: 'quests', name: 'Quests & Tasks', symbol: 'flag', page: 'quests', open: 'Open Quests & Tasks', desc: 'What people and guilds asked of you, how far you are, and what it brings.' },
   { id: 'body', name: 'Body State', symbol: 'activity', page: 'body', open: 'Open Body State', desc: 'Your body, organ conditions, resources such as stamina and mana, and protective gear.' },
   { id: 'chatter', name: 'Character thoughts', symbol: 'language', desc: 'What the people in the scene really think. Only you read it; your character never hears it.' },
-  { id: 'bonds', name: 'Bonds', symbol: 'heart', page: 'bonds', open: 'Open Bonds', desc: 'How each character feels about you. Every change needs a reason and follows the pace you set, so feelings grow believably.' },
+  { id: 'bonds', name: 'Bonds', symbol: 'heart', page: 'bonds', open: 'Open Bonds', desc: 'How each character feels about you. Every change needs a reason and comes a little at a time, so feelings grow believably.' },
 ];
 const AUTOMATIC = { layout: { name: 'Building Layout', symbol: 'home', with: 'Comes with World State' }, abilities: { name: 'Abilities', symbol: 'wand', with: 'Has its own switch' } };
 const DEFAULT_ORDER = ['world', 'inventory', 'quests', 'body', 'bonds'];
@@ -47,7 +47,7 @@ function saysNow(entry) {
 
 function blockRow(state, block, at, last, says) {
   const id = `data-id="${esc(block.id)}"`, name = esc(block.name), move = (step, symbol, off) => btn(icon('down', symbol), `story:block-${step}`, `${id} data-focus-key="block:${esc(block.id)}:${step}" title="Move ${name} ${step}" aria-label="Move ${name} ${step}" ${off ? 'disabled' : ''}`, 'btn icon-btn small');
-  const tools = [block.page ? `<button type="button" class="btn small" data-nav="${block.page}">${esc(block.open)}</button>` : '', block.id === 'bonds' ? btn('Edit fields', 'story:block-fields', id, 'btn small') : '', block.custom ? btn('Edit', 'story:block-edit', id, 'btn small') : ''].join('');
+  const tools = [block.page ? `<button type="button" class="btn small" data-nav="${block.page}">${esc(block.open)}</button>` : '', block.id === 'bonds' ? btn('Edit trackers', 'bonds:trackers', id, 'btn small') : '', block.custom ? btn('Edit', 'story:block-edit', id, 'btn small') : ''].join('');
   return `<article class="s-block-row"><div class="s-block-head"><span class="s-block-symbol">${icon(block.symbol)}</span><div><h3>${name}</h3><span class="s-block-status">${esc(statusOf(state, block))}</span></div><div class="s-block-order">${move('up', 's-up-icon', at === 0)}${move('down', '', last)}</div></div><p>${esc(block.desc || 'Your own block.')}</p>${says}<div class="s-block-controls"><span class="select-wrap"><select data-setting="${esc(visibilityKey(block.id))}" aria-label="${name}: ${BAR_BLOCKS.includes(block.id) ? 'part of the Character State bar' : 'tab in the World State window'}">${[['open', 'Shown'], ['hidden', 'Hidden']].map(([value, label]) => `<option value="${value}" ${value === visibilityOf(state, block) ? 'selected' : ''}>${label}</option>`).join('')}</select>${icon('down')}</span>${tools}${btn('Remove', 'story:block-remove', `${id} aria-label="Remove ${name}"`, 'btn small text-danger')}</div></article>`;
 }
 export function renderBlocks(state) {

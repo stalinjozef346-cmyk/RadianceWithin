@@ -1,12 +1,12 @@
 // Bonds: how each other character feels about the player, carried between
 // story replies. The story reports a change and its reason in a hidden
-// <Bonds_Update> block; this model decides how much of it counts, so feelings
-// grow at a believable pace whatever the story asks for:
-// - each field has a pace (slow, steady, quick) with a most-per-reply step;
-// - each field has a budget over about the last ten replies, so steady small
-//   gains cannot stack up scene after scene;
+// <Bonds_Update> block, and what happened decides how large it is. This model
+// keeps it believable, by the same rule for every tracker:
+// - each character starts at numbers of their own, which the story gives them
+//   when they first deal with the player;
+// - one reply moves a tracker by a few points at most, and about ten replies
+//   together by a budget, so small moments cannot stack up scene after scene;
 // - the higher a meter already is, the less a rise moves it;
-// - drops may be larger than rises: trust is lost faster than it is built;
 // - a "major" turning point may go further, once in a long while;
 // - a change without a reason does not count.
 // Pure: no DOM, no host. The workspace and the native prompt slot both use it.
@@ -14,21 +14,16 @@ import { BLOCK_PLACEMENT, locateHiddenBlocks, plainWidth, replyKey, takenIn } fr
 import { isPlayerName, presentNames, sameName } from './world-model.js';
 import { isDescribed, namedBlocks, nameBook, nameLine, namingRule, underName } from './story-names.js';
 import { compareNames } from './family-names.js';
+import { meaningFor } from './bond-trackers.js';
 
 export const BONDS_KEY = /^b[0-9a-f]{16}$/;
 export const BONDS_ABSORBED_MAX = 20000;
-export const BONDS_LIMITS = Object.freeze({ people: 40, log: 300, keep: 40, fields: 24, ops: 48, name: 80, field: 40, reason: 160, text: 80, shown: 12, recent: 3 });
-// Steps and budgets are for a 0-100 meter; a meter with another maximum scales them.
-// Drops are larger than rises: feelings are lost faster than they are built.
-export const PACES = Object.freeze({
-  slow: Object.freeze({ label: 'Slow', rise: 2, riseBudget: 6, drop: 5, dropBudget: 15 }),
-  steady: Object.freeze({ label: 'Steady', rise: 3, riseBudget: 10, drop: 8, dropBudget: 24 }),
-  quick: Object.freeze({ label: 'Quick', rise: 6, riseBudget: 18, drop: 12, dropBudget: 36 }),
-});
-// A turning point the story marks major may move this many steps, once in a while, past the budget.
-export const MAJOR_STEPS = Object.freeze({ rise: 2, drop: 3 });
-// Starting numbers from a shared history reach at most this share of a meter.
-export const KNOWN_CEILING = 0.8;
+export const BONDS_LIMITS = Object.freeze({ people: 40, log: 300, keep: 40, fields: 24, ops: 48, name: 80, field: 40, about: 120, reason: 160, text: 80, starts: 1200, was: 6, shown: 12, recent: 3 });
+// For a 0-100 meter, up or down: the most one reply can move it, the most about ten replies can,
+// and the most a turning point can, past that budget. A meter with another maximum scales them.
+export const STEPS = Object.freeze({ reply: 5, budget: 12, major: 15 });
+// Starting numbers reach at most this share of a meter.
+export const START_CEILING = 0.8;
 // Chat messages, so about ten story replies with the player's turns between them.
 export const BONDS_WINDOW = 20;
 export const MAJOR_COOLDOWN = 40;
@@ -50,46 +45,51 @@ const isRecord = value => value !== null && typeof value === 'object' && !Array.
 const round1 = number => Math.round(number * 10) / 10;
 const finite = value => typeof value === 'number' && Number.isFinite(value);
 
-// Fields people usually build slowly, and ones that flare and fade.
-const DEFAULT_PACE = { affection: 'slow', trust: 'slow', respect: 'slow', loyalty: 'slow', reputation: 'slow', friendship: 'slow', love: 'slow',
-  desire: 'steady', fear: 'steady', grudge: 'steady', suspicion: 'steady', rivalry: 'steady', tension: 'quick', anger: 'quick', irritation: 'quick' };
-const hasPace = pace => typeof pace === 'string' && Object.hasOwn(PACES, pace);
-export const paceOf = field => hasPace(field?.pace) ? field.pace : (Object.hasOwn(DEFAULT_PACE, fold(field?.label)) ? DEFAULT_PACE[fold(field?.label)] : 'steady');
-
-// The Bonds fields as tracked: meters and numbers move at a pace; text and
-// list fields are set as written.
-export function bondFields(fields) {
-  const result = [], seen = new Set();
+// The trackers as counted: meters and numbers move by steps; text and list fields are set as
+// written. base: what a chat from before 0.5.0 started everyone at, by label, so its numbers stay.
+// was: the names a tracker had before, for chats that still tell of it by one of them.
+export function bondFields(fields, base = null) {
+  const result = [], seen = new Set(), starts = isRecord(base) ? Object.entries(base) : [], named = new Set((Array.isArray(fields) ? fields : []).map(field => fold(field?.label)));
   for (const field of Array.isArray(fields) ? fields : []) {
     if (!isRecord(field) || typeof field.label !== 'string' || !squash(field.label) || seen.has(fold(field.label))) continue;
     seen.add(fold(field.label));
-    const type = ['meter', 'number', 'text', 'list'].includes(field.type) ? field.type : 'meter';
-    const max = type === 'meter' ? Math.max(1, finite(field.max) ? field.max : 100) : null;
-    const start = type === 'meter' ? Math.max(0, Math.min(max, finite(field.start) ? field.start : 0)) : type === 'number' ? (finite(field.start) ? field.start : 0) : String(field.start ?? '');
-    result.push({ label: clip(field.label, BONDS_LIMITS.field), type, max, start, pace: paceOf(field) });
+    const type = ['meter', 'number', 'text', 'list'].includes(field.type) ? field.type : 'meter', about = clip(field.about, BONDS_LIMITS.about);
+    const was = (Array.isArray(field.was) ? field.was : []).filter(label => typeof label === 'string' && squash(label) && !named.has(fold(label))).slice(-BONDS_LIMITS.was);
+    const start = [field.label, ...was].map(name => starts.find(([label]) => fold(label) === fold(name))?.[1]).find(value => value !== undefined);
+    result.push({ label: clip(field.label, BONDS_LIMITS.field), type, max: type === 'meter' ? Math.max(1, finite(field.max) ? field.max : 100) : null, ...(about ? { about } : {}), ...(was.length ? { was } : {}), ...(start === undefined ? {} : { start }) });
     if (result.length >= BONDS_LIMITS.fields) break;
   }
   return result;
 }
+// Trackers had one starting value for everybody before 0.5.0: those of saved fields, by label.
+export function oldStarts(fields) {
+  return normalizeBase(Object.fromEntries((Array.isArray(fields) ? fields : []).filter(field => isRecord(field) && typeof field.label === 'string' && squash(field.label) && Object.hasOwn(field, 'start')).map(field => [field.label, field.start])));
+}
+export function normalizeBase(value) {
+  if (!isRecord(value)) return {};
+  return Object.fromEntries(Object.entries(value).slice(0, BONDS_LIMITS.fields).map(([label, start]) => [clip(label, BONDS_LIMITS.field), typeof start === 'string' ? clip(start, BONDS_LIMITS.text) : start])
+    .filter(([label, start]) => label && (finite(start) && Math.abs(start) <= 1e6 || typeof start === 'string' && start)));
+}
 const numeric = field => field.type === 'meter' || field.type === 'number';
-const findField = (fields, label) => fields.find(field => fold(field.label) === fold(label));
+const findField = (fields, label) => fields.find(field => fold(field.label) === fold(label)) ?? fields.find(field => field.was?.some(was => fold(was) === fold(label)));
 
 // ---------------------------------------------------------------- stored --
 function fail(strict, path, expected) { if (strict) throw new Error(`Invalid workspace value at ${path}: expected ${expected}.`); }
 const LOG_KINDS = ['change', 'known', 'set', 'edit'];
-// The pace reads the recent history, so the log keeps everything from the last
-// turning-point window, plus the newest older changes, within a hard limit.
+// The budget reads the recent history, so the log keeps everything from the last
+// turning-point window, plus the newest older changes, within a hard limit. The first impression
+// stays: it says since when somebody is known.
 export function trimLog(log) {
   if (log.length <= BONDS_LIMITS.keep) return log;
-  const newest = Math.max(...log.map(entry => entry.at));
+  const newest = Math.max(...log.map(entry => entry.at)), first = log[0].kind === 'known' ? 1 : 0;
   let older = log.filter(entry => entry.at <= newest - MAJOR_COOLDOWN).length - BONDS_LIMITS.keep;
-  for (let i = 0; older > 0 && i < log.length;) { if (log[i].at <= newest - MAJOR_COOLDOWN) { log.splice(i, 1); older--; } else i++; }
+  for (let i = first; older > 0 && i < log.length;) { if (log[i].at <= newest - MAJOR_COOLDOWN) { log.splice(i, 1); older--; } else i++; }
   // Over the hard limit, the oldest entries go first, but never a turning point the
   // cooldown still reads, and changes the budget reads only after everything else.
   const recentMajor = entry => entry.major && entry.at > newest - MAJOR_COOLDOWN;
   const inBudget = entry => entry.at > newest - BONDS_WINDOW;
   for (const keep of [entry => recentMajor(entry) || inBudget(entry), recentMajor]) {
-    for (let i = 0; log.length > BONDS_LIMITS.log && i < log.length;) { if (!keep(log[i])) log.splice(i, 1); else i++; }
+    for (let i = first; log.length > BONDS_LIMITS.log && i < log.length;) { if (!keep(log[i])) log.splice(i, 1); else i++; }
   }
   return log;
 }
@@ -103,7 +103,7 @@ function normalizeLog(value, path, strict) {
     const kind = LOG_KINDS.includes(entry.kind) ? entry.kind : 'change';
     const item = { at: entry.at, kind, field: clip(typeof entry.field === 'string' ? entry.field : '', BONDS_LIMITS.field), reason: clip(typeof entry.reason === 'string' ? entry.reason : '', BONDS_LIMITS.reason) };
     for (const key of ['requested', 'applied', 'from', 'to']) if (finite(entry[key]) && Math.abs(entry[key]) <= 1e6) item[key] = round1(entry[key]);
-    if (typeof entry.text === 'string' && entry.text.trim()) item.text = clip(entry.text, 120);
+    if (typeof entry.text === 'string' && entry.text.trim()) item.text = clip(entry.text, BONDS_LIMITS.starts);
     if (entry.major === true) item.major = true;
     if (LIMIT_KINDS.includes(entry.limit)) item.limit = entry.limit;
     result.push(item);
@@ -141,23 +141,57 @@ export function bondsTracked(values) {
   const order = Array.isArray(values['blockStack.order']) ? values['blockStack.order'] : [];
   return order.includes('bonds') && bondFields(values['blockFields.bonds']).length > 0;
 }
-export const storedBonds = values => ({ people: normalizeBondPeople(isRecord(values) ? values['bonds.people'] ?? [] : []) });
+export const storedBonds = values => ({ people: normalizeBondPeople(isRecord(values) ? values['bonds.people'] ?? [] : []), base: baseOf(values) });
+export const baseOf = values => !isRecord(values) ? {} : isRecord(values['bonds.base']) ? normalizeBase(values['bonds.base']) : oldStarts(values['blockFields.bonds']);
 // What is saved back: the people, without the "Reply N" badges of this view.
 export function bondsValues(view) {
   return { 'bonds.people': view.people.map(person => ({ name: person.name, values: { ...person.values }, log: trimLog(person.log.map(entry => ({ ...entry }))) })) };
 }
 
+// Everybody without what these trackers held.
+export function dropBondFields(people, labels) {
+  const gone = new Set(labels.map(fold));
+  if (!gone.size) return people;
+  return people.map(person => ({ ...person, values: Object.fromEntries(Object.entries(person.values).filter(([label]) => !gone.has(fold(label)))), log: person.log.flatMap(entry => {
+    if (entry.kind !== 'known') return gone.has(fold(entry.field)) ? [] : [entry];
+    const all = startsIn(entry.text), kept = all.filter(([label]) => !gone.has(fold(label)));
+    return kept.length === all.length ? [entry] : kept.length ? [{ ...entry, text: kept.map(start => start.join(' ')).join(', ') }] : [];
+  }) }));
+}
+// Saved people of a chat that still holds a tracker under a name it had before.
+function underNewNames(people, fields) {
+  return people.map(person => {
+    const has = label => Object.keys(person.values).some(key => fold(key) === fold(label));
+    const renamed = new Map(fields.filter(field => field.was && !has(field.label)).flatMap(field => field.was.filter(has).slice(-1).map(was => [was, field.label])));
+    return renamed.size ? renameBondFields([person], renamed)[0] : person;
+  });
+}
 // Fields under new names, with everybody's numbers and history: renamed is a Map of old label to new.
 export function renameBondFields(people, renamed) {
+  if (!renamed.size) return people;
+  // A name that a tracker of old left behind brings none of its numbers along.
+  const from = [...renamed.keys()].map(fold);
+  people = dropBondFields(people, [...renamed.values()].filter(label => !from.includes(fold(label))));
   const to = label => { for (const [was, now] of renamed) if (fold(was) === fold(label)) return now; return label; };
-  return people.map(person => ({ ...person, values: Object.fromEntries(Object.entries(person.values).map(([label, value]) => [to(label), value])), log: person.log.map(entry => entry.field ? { ...entry, field: to(entry.field) } : entry) }));
+  return people.map(person => ({ ...person, values: Object.fromEntries(Object.entries(person.values).map(([label, value]) => [to(label), value])), log: person.log.map(entry => entry.field ? { ...entry, field: to(entry.field) } : entry.kind === 'known' && entry.text ? { ...entry, text: startsIn(entry.text).map(([label, value]) => `${to(label)} ${value}`).join(', ') } : entry) }));
+}
+// "Affection 12, Trust 6": the starting numbers an entry of the history names.
+const startsIn = text => String(text ?? '').split(', ').map(part => /^(.*\S)\s+(-?\d+(?:\.\d+)?)$/.exec(part)).filter(Boolean).map(match => [match[1], Number(match[2])]);
+// Meters whose maximum changed: everyone keeps the same share of the bar. scales: label to the new size over the old.
+export function scaleBondFields(people, scales) {
+  if (!scales.size) return people;
+  const by = label => { for (const [name, scale] of scales) if (fold(name) === fold(label)) return scale; return 1; };
+  const scaled = (value, scale) => finite(value) ? round1(value * scale) : value;
+  return people.map(person => ({ ...person, values: Object.fromEntries(Object.entries(person.values).map(([label, value]) => [label, scaled(value, by(label))])),
+    log: person.log.map(entry => entry.kind === 'known' ? { ...entry, text: startsIn(entry.text).map(([label, value]) => `${label} ${scaled(value, by(label))}`).join(', ') }
+      : by(entry.field) === 1 ? entry : { ...entry, ...Object.fromEntries(['requested', 'applied', 'from', 'to'].filter(key => finite(entry[key])).map(key => [key, scaled(entry[key], by(entry.field))])) }) }));
 }
 
 // ----------------------------------------------------------------- parse --
 const plainLine = line => line.replace(/<[^>]*>/g, '').replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '').replace(/\*+|__|`/g, '').trim();
 const UNCHANGED = /^["'“”‘’]*(?:\(?\s*=\s*\)?|same|unchanged|no changes?|n\/a|-+)\.?["'“”‘’]*\.?$/i;
 const PLACEHOLDER_NAMES = new Set(['name', 'npc name', '[name]', 'npc', 'character']);
-const PLACEHOLDER_REASONS = new Set(['what in this reply moved them', 'what happened', 'their shared history', 'reason', 'why', 'the reason', 'none', 'no reason', 'n/a', 'na', 'n.a', 'nothing', 'unknown', 'same', 'unchanged', 'no change', 'tbd', 'todo',
+const PLACEHOLDER_REASONS = new Set(['what in this reply moved them', 'what in this reply changed them', 'what happened', 'their shared history', 'why these numbers fit them', 'reason', 'why', 'the reason', 'none', 'no reason', 'n/a', 'na', 'n.a', 'nothing', 'unknown', 'same', 'unchanged', 'no change', 'tbd', 'todo',
   'no reason given', 'none given', 'not given', 'not stated', 'unspecified', 'ok', 'okay', 'idk', 'major', 'minor', 'change', 'update', 'because', 'reasons', 'misc',
   '无', '無', '同', '同上', '没有', '沒有', '不明', '未知', '理由', '原因', 'なし', '特になし', '없음', '이유']);
 // "感謝" and "笑" are whole reasons: one Chinese character, or two of Japanese or Korean, is a word.
@@ -246,29 +280,64 @@ function changeValue(raw) {
   const text = delta === null && target === null ? value : plain || stepped ? said : '';
   return { delta, target, text, reason: clip(realReason(reason.replace(/^[,;:\s]+/, '')), BONDS_LIMITS.reason), major, ...(target !== null && !value.includes('/') ? { bare: true } : {}) };
 }
-// "Known: Affection 60, Trust 55 (childhood friends)".
+// "Affection 60, Trust 55 (childhood friends)", also as "+60", "[60]", "60/100", "Affection 60 and
+// Trust 55", with a reason behind each number, or with one after a dash or a comma.
+const START_ITEM = new RegExp(`^(?=.*\\p{L})(.{1,40}?)(?:\\s*[:=]\\s*|\\s+[-−–]\\s+|\\s+|(?=\\d))([+\\-−–]?)${NUMBER}(?:\\s*/\\s*\\d+(?:\\.\\d+)?)?\\s*%?$`, 'u');
 function knownValues(raw) {
-  const value = squash(raw), bracket = tailBracket(value), reason = bracket?.inside ?? '', values = [];
-  for (const part of (bracket?.before ?? value).split(/\s*[,;|，、]\s*/)) {
-    const match = new RegExp(`^([\\p{L}][\\p{L}' -]{0,38}?)\\s*[:=]?\\s*${NUMBER}(?:\\s*/\\s*\\d+(?:\\.\\d+)?)?$`, 'u').exec(part);
-    if (match) values.push({ field: squash(match[1]), value: Number(match[2]) });
+  const text = squash(raw).replace(/[[(]\s*([+\-−–]?\d+(?:\.\d+)?(?:\s*\/\s*\d+(?:\.\d+)?)?)\s*[\])]/g, ' $1'), values = [], notes = [], rest = [];
+  let left = '';
+  // A bracket right after a number says why; any other belongs to the name of the tracker.
+  for (let at = 0; at < text.length; at++) {
+    if (text[at] !== '(' || !/\d\s*$/.test(left)) { left += text[at]; continue; }
+    let end = at, depth = 0;
+    for (; end < text.length; end++) if (text[end] === '(') depth++; else if (text[end] === ')' && --depth === 0) break;
+    notes.push(text.slice(at + 1, end)); left += ', '; at = end;
   }
+  left = left.replace(new RegExp(`(?<=\\d)\\s*?(?:${JOINED.source}|—|–|\\s-\\s)`, 'gu'), ', ');
+  for (const part of left.split(/\s*[,;|，、]\s*/)) {
+    const match = START_ITEM.exec(part);
+    if (match) values.push({ field: squash(match[1]), value: (/[-−–]/.test(match[2]) ? -1 : 1) * Number(match[3]) });
+    else if (part) rest.push(part);
+  }
+  const reason = [...new Set(notes)].join('; ') || rest.join(', ').replace(/^(?:reason|why|because)\b\s*[:=]?\s*/i, '');
   return { values, reason: clip(realReason(reason), BONDS_LIMITS.reason) };
 }
 
-const PIECE = /^(\p{L}[\p{L}' -]{0,38}?)\s*[:=]?\s*([+\-−–]?\d.*)$/u;
+// "Mira.Start: …", and "Mira.Known: …" as it was before 0.5.0.
+const START_LINE = /^(?:known|start|starts|starting|starts at|starting numbers|first impression|history)$/i;
+const PIECE = /^(\p{L}[\p{L}\p{M}' -]{0,38}?)\s*[:=]?\s*([+\-−–]?\d.*)$/u;
 function bondOps(body, dropped) {
   const ops = [];
-  // "Mira:" on a line of its own, with her fields on the lines below it.
-  let group = '';
+  // "Mira:" on a line of its own, with her fields on the lines below it, or "Mira.Start:" with her first numbers.
+  let group = '', starting = false;
+  // First numbers of one person are one first impression, however many lines they are on.
+  const start = (name, { values, reason }) => {
+    const same = ops.find(op => op.op === 'known' && op.name === name);
+    if (!same) ops.push({ op: 'known', name, values, reason });
+    else { same.values.push(...values); if (reason && !same.reason.includes(reason)) same.reason = clip([same.reason, reason].filter(Boolean).join('; '), BONDS_LIMITS.reason); }
+  };
   for (const line of body.split('\n')) {
     let clean = plainLine(line);
     if (!clean || UNCHANGED.test(clean)) continue;
     const head = /^([^:：]{1,80}?)\s*[:：]$/.exec(clean);
-    if (head) { group = PLACEHOLDER_NAMES.has(head[1].toLowerCase()) ? '' : head[1]; continue; }
+    if (head) {
+      const of = /^(.+?)\s*[.．]\s*([^.．]+)$/.exec(head[1]);
+      if (group && START_LINE.test(head[1])) { starting = true; continue; }
+      starting = !!of && START_LINE.test(of[2]);
+      group = starting ? of[1] : head[1];
+      if (PLACEHOLDER_NAMES.has(group.toLowerCase())) group = '';
+      continue;
+    }
+    if (group && starting) {
+      // A change with its sign, below the first numbers, is a change.
+      const signed = /^[^\d(（]*[+\-−–]\s*\d/.test(plainWidth(clean)) && ops.some(op => op.op === 'known' && op.name === clip(group, BONDS_LIMITS.name));
+      const known = signed || /^[^:：\d]*[.．]/.test(clean) || nameLine(clean) ? null : knownValues(plainWidth(clean));
+      if (known?.values.length) { start(clip(group, BONDS_LIMITS.name), known); continue; }
+      starting = false;
+    }
     if (group && !nameLine(clean)) {
       const own = /^([^:：=+\-−–(（.．\d]{1,40}?)\s*(?:[:：=]\s*|(?=[+\-−–]\s*\d))(.+)$/u.exec(clean);
-      if (own && (/^(?:known|start|starting|starts at|history)$/i.test(own[1]) || !PIECE.test(plainWidth(own[2])))) clean = `${group}.${own[1]}: ${own[2]}`;
+      if (own && (START_LINE.test(own[1]) || !PIECE.test(plainWidth(own[2])))) clean = `${group}.${own[1]}: ${own[2]}`;
       else group = '';
     }
     const match = /^([^:：]{1,120}?)\s*[:：]\s*(.*)$/.exec(clean);
@@ -281,9 +350,9 @@ function bondOps(body, dropped) {
     if (dot > 0) {
       const name = squash(key.slice(0, dot)), field = squash(plainWidth(key.slice(dot + 1)));
       if (!name || !field || PLACEHOLDER_NAMES.has(name.toLowerCase())) continue;
-      if (/^(?:known|start|starting|starts at|history)$/i.test(field)) {
+      if (START_LINE.test(field)) {
         const known = knownValues(value);
-        if (known.values.length) ops.push({ op: 'known', name: clip(name, BONDS_LIMITS.name), values: known.values, reason: known.reason });
+        if (known.values.length) start(clip(name, BONDS_LIMITS.name), known);
         else dropped.count++;
         continue;
       }
@@ -297,7 +366,7 @@ function bondOps(body, dropped) {
     let any = false;
     const from = ops.length, parts = [];
     // "Trust +2, Affection +1 (you helped her)" is two changes with one reason.
-    const apart = value.replace(/([+\-−–]\s*\d+(?:\.\d+)?)\s*[,、]\s*(?=\p{L}[\p{L}' -]{0,38}?\s*[:=]?\s*[+\-−–]\s*\d)/gu, '$1 | '), shared = apart !== value;
+    const apart = value.replace(/([+\-−–]\s*\d+(?:\.\d+)?)\s*[,、]\s*(?=\p{L}[\p{L}\p{M}' -]{0,38}?\s*[:=]?\s*[+\-−–]\s*\d)/gu, '$1 | '), shared = apart !== value;
     for (const part of apart.split(/\s*[|;]\s*/)) {
       const last = parts.at(-1) ?? '';
       // "Trust +4 (he smiled; a little)" and "Trust +4 | major | reason" are one change.
@@ -343,7 +412,7 @@ export function bondsReplyEntries(message, parsed, index) {
   });
 }
 
-// ---------------------------------------------------------------- pacing --
+// ----------------------------------------------------------------- steps --
 // How far a rise moves a meter that is already high.
 function topFactor(current, max) {
   const share = current / max;
@@ -352,26 +421,24 @@ function topFactor(current, max) {
 // A bare number is either the new total or a change written without its plus sign: "Trust: 2" for
 // somebody at 30 is +2, and 0 is no change. What no reply could bring the number down to is a change.
 function isStep(field, current, said) {
-  const drop = PACES[paceOf(field)].drop * (field.type === 'meter' ? field.max / 100 : 1), most = drop * MAJOR_STEPS.drop;
-  return said === 0 || said <= current && (current - said > most ? said <= most : field.type === 'meter' && said <= drop);
+  const scale = field.type === 'meter' ? field.max / 100 : 1;
+  return said === 0 || said <= current && (current - said > STEPS.major * scale ? said <= STEPS.major * scale : field.type === 'meter' && said <= STEPS.reply * scale);
 }
 // How much of a requested change counts, and why less, if less.
-export function pacedChange({ field, current, requested, major = false, log = [], at }) {
+export function countedChange({ field, current, requested, major = false, log = [], at }) {
   if (!finite(requested) || requested === 0) return { applied: 0, limit: '', major: false };
-  const pace = hasPace(field.pace) ? PACES[field.pace] : PACES.steady, up = requested > 0;
-  const scale = field.type === 'meter' ? field.max / 100 : 1;
+  const up = requested > 0, scale = field.type === 'meter' ? field.max / 100 : 1;
   const mine = log.filter(entry => entry.kind === 'change' && fold(entry.field) === fold(field.label) && entry.at <= at);
   const majorFree = major && !mine.some(entry => entry.major && entry.at > at - MAJOR_COOLDOWN);
   let limit = major && !majorFree ? 'cooldown' : '';
   // The step is for the whole reply: earlier lines and blocks of this reply for this field use it up.
-  const step = Math.max(0.1, (up ? pace.rise : pace.drop) * scale) * (majorFree ? (up ? MAJOR_STEPS.rise : MAJOR_STEPS.drop) : 1);
-  const thisReply = mine.filter(entry => entry.at === at && finite(entry.applied) && Math.sign(entry.applied) === Math.sign(requested)).reduce((sum, entry) => sum + Math.abs(entry.applied), 0);
+  const step = Math.max(0.1, (majorFree ? STEPS.major : STEPS.reply) * scale);
+  const spent = after => mine.filter(entry => entry.at > after && finite(entry.applied) && Math.sign(entry.applied) === Math.sign(requested)).reduce((sum, entry) => sum + Math.abs(entry.applied), 0);
   let amount = Math.abs(requested);
-  if (amount > step - thisReply) { amount = Math.max(0, step - thisReply); limit ||= 'cap'; }
+  const free = Math.max(0, step - spent(at - 1));
+  if (amount > free) { amount = free; limit ||= 'cap'; }
   if (!majorFree) {
-    const used = mine.filter(entry => entry.at > at - BONDS_WINDOW && finite(entry.applied) && Math.sign(entry.applied) === Math.sign(requested))
-      .reduce((sum, entry) => sum + Math.abs(entry.applied), 0);
-    const left = Math.max(0, Math.max(0.3, (up ? pace.riseBudget : pace.dropBudget) * scale) - used);
+    const left = Math.max(0, Math.max(0.3, STEPS.budget * scale) - spent(at - BONDS_WINDOW));
     if (amount > left) { amount = left; limit = 'budget'; }
   }
   if (up && field.type === 'meter') {
@@ -386,12 +453,22 @@ export function pacedChange({ field, current, requested, major = false, log = []
 }
 
 // ------------------------------------------------------------- projection --
+// Where somebody stands on a tracker: null for a meter or number nobody has given them yet.
 export const valueOf = (person, field) => {
-  const stored = person.values?.[field.label] ?? Object.entries(person.values || {}).find(([label]) => fold(label) === fold(field.label))?.[1];
+  const stored = person.values?.[field.label] ?? Object.entries(person.values || {}).find(([label]) => fold(label) === fold(field.label))?.[1], first = person.starting ? undefined : field.start;
+  if (!numeric(field)) return typeof stored === 'string' ? stored : typeof first === 'string' ? first : '';
+  // An empty text for a number: the author left it to the story, whatever an older chat started at.
+  const value = finite(stored) ? stored : finite(first) && stored !== '' ? first : null;
   // A meter whose maximum the author lowered reads as full, never beyond it.
-  if (field.type === 'meter') return finite(stored) ? Math.max(0, Math.min(field.max, stored)) : field.start;
-  return numeric(field) ? (finite(stored) ? stored : field.start) : (typeof stored === 'string' ? stored : String(field.start ?? ''));
+  return value === null || field.type !== 'meter' ? value : Math.max(0, Math.min(field.max, value));
 };
+// Moved by the story before it ever got a first number: all it holds is what those changes added up to.
+export function unstarted(person, field) {
+  if (!numeric(field) || finite(field.start)) return false;
+  const log = Array.isArray(person.log) ? person.log : [], mine = log.filter(entry => entry.kind === 'change' && fold(entry.field) === fold(field.label) && finite(entry.applied));
+  return mine.length > 0 && round1(mine.reduce((sum, entry) => sum + entry.applied, 0)) === valueOf(person, field)
+    && !log.some(entry => entry.kind === 'edit' && fold(entry.field) === fold(field.label) || entry.kind === 'known' && startsIn(entry.text).some(([label]) => fold(label) === fold(field.label)));
+}
 function setValue(person, field, value) {
   for (const label of Object.keys(person.values)) if (label !== field.label && fold(label) === fold(field.label)) delete person.values[label];
   person.values[field.label] = value;
@@ -445,12 +522,21 @@ function nearPerson(people, name) {
   return partial.length === 1 ? partial[0] : null;
 }
 
+const FIRST = 'First impression';
+// Starting numbers count before what the same reply changed, wherever it wrote them.
+const startsFirst = ops => { const at = ops.findIndex(op => op?.op === 'change'); return at < 0 ? ops : [...ops.slice(0, at), ...ops.slice(at).filter(op => op?.op === 'known'), ...ops.slice(at).filter(op => op?.op !== 'known')]; };
+function startAt(person, field, value) {
+  // Nobody starts at the top.
+  const first = round1(field.type === 'meter' ? Math.max(0, Math.min(field.max * START_CEILING, value)) : Math.max(-1e6, Math.min(1e6, value)));
+  setValue(person, field, first);
+  return `${field.label} ${first}`;
+}
 // onReply(index, view): called after each update that counted, for the history below.
 export function projectBonds(stored, replies, { fields = [], absorbed = [], tail = null, playerNames = [], onReply = null } = {}) {
-  const tracked = bondFields(fields);
+  const tracked = bondFields(fields, stored?.base);
   const view = {
     fields: tracked,
-    people: normalizeBondPeople(stored?.people || []).map(person => ({ ...person, values: { ...person.values }, log: person.log.map(entry => ({ ...entry })) })),
+    people: underNewNames(normalizeBondPeople(stored?.people || []), tracked).map(person => ({ ...person, values: { ...person.values }, log: person.log.map(entry => ({ ...entry })) })),
     events: [], held: [], lastUpdate: null, dropped: 0, limited: 0, unexplained: 0,
   };
   const list = Array.isArray(replies) ? replies : [];
@@ -482,7 +568,12 @@ export function projectBonds(stored, replies, { fields = [], absorbed = [], tail
       if (entry.reason && !same.reason.includes(entry.reason)) same.reason = clip(`${same.reason}; ${entry.reason}`, BONDS_LIMITS.reason);
       if (entry.major) same.major = true;
       if (entry.limit) same.limit ||= entry.limit;
-    } else person.log.push(entry);
+    } else {
+      // Starting numbers on lines of their own are one first impression.
+      const first = entry.kind === 'known' && person.log.at(-1);
+      if (first && first.kind === 'known' && first.at === entry.at) { first.text = clip(`${first.text}, ${entry.text}`, BONDS_LIMITS.starts); if (first.reason === FIRST) first.reason = entry.reason; }
+      else person.log.push(entry);
+    }
     trimLog(person.log);
   };
   // Two entries of one person become one: the older one, with what the newer one gained.
@@ -491,7 +582,9 @@ export function projectBonds(stored, replies, { fields = [], absorbed = [], tail
       const said = other.values?.[field.label];
       if (said === undefined) continue;
       if (!numeric(field)) { setValue(kept, field, said); continue; }
-      const start = finite(field.start) ? field.start : 0, next = round1(valueOf(kept, field) + (valueOf(other, field) - start));
+      // What the newer entry gained since its own first number.
+      const own = valueOf(kept, field), gained = other.log.filter(entry => entry.kind === 'change' && fold(entry.field) === fold(field.label) && finite(entry.applied)).reduce((sum, entry) => sum + entry.applied, 0);
+      const next = own === null ? said : round1(own + (finite(field.start) && !other.log.some(entry => entry.kind === 'known') ? said - field.start : gained));
       setValue(kept, field, field.type === 'meter' ? Math.max(0, Math.min(field.max, next)) : next);
     }
     kept.log = [...kept.log, ...other.log].sort((a, b) => a.at - b.at); trimLog(kept.log);
@@ -515,7 +608,7 @@ export function projectBonds(stored, replies, { fields = [], absorbed = [], tail
     // A new version of the last reply the author took in: its changes were already counted.
     if (reply.index === replacedAt) { if (reply.ops.some(op => op?.op !== 'named')) event('replaced', at); continue; }
     let changed = false;
-    for (const line of reply.ops) for (const op of eachOp(line)) {
+    for (const line of startsFirst(reply.ops)) for (const op of eachOp(line)) {
       if (isPlayer(op.name)) { if (op.op !== 'named') view.dropped++; continue; }
       if (op.op === 'named') {
         if (typeof op.to !== 'string' || isPlayer(op.to)) continue;
@@ -535,23 +628,23 @@ export function projectBonds(stored, replies, { fields = [], absorbed = [], tail
         fresh = true;
       }
       if (op.op === 'known') {
-        // Starting numbers for an established relationship, once, before anything else is recorded,
-        // with the history that explains them; never a second name for someone already tracked.
-        if (!fresh && (person.log.length || Object.keys(person.values).length)) { view.dropped++; event('known-late', at); continue; }
-        if (!op.reason) { view.unexplained++; continue; }
-        if (fresh && view.people.some(other => { const a = words(other.name), b = words(op.name); return a.length && b.length && (a.every(word => b.includes(word)) || b.every(word => a.includes(word))); })) { view.dropped++; event('known-late', at); continue; }
-        const set = [];
-        for (const item of op.values) {
+        // The first numbers of somebody new, and of a tracker added since; never new ones for what they already have.
+        // Somebody new whose name could be one of several people has none of them yet.
+        if (fresh && view.people.some(other => sameOne(other.name, op.name))) { event('known-late', at); continue; }
+        const set = [], given = new Set();
+        let late = false;
+        for (const item of Array.isArray(op.values) ? op.values : []) {
           const field = findField(tracked, item.field);
-          if (!field || !numeric(field)) continue;
-          // A history earns a head start, not the top: a meter starts at most at 80% of its range.
-          const value = round1(field.type === 'meter' ? Math.max(0, Math.min(field.max * KNOWN_CEILING, item.value)) : Math.max(-1e6, Math.min(1e6, item.value)));
-          setValue(person, field, value);
-          set.push(`${field.label} ${value}`);
+          if (!field || !numeric(field) || !finite(item.value) || given.has(field)) continue;
+          const moved = fresh ? null : valueOf(person, field);
+          if (moved !== null && !unstarted(person, field)) { late = true; continue; }
+          given.add(field); set.push(startAt(person, field, item.value));
+          // What moved them before their first number was given counts on top of it.
+          if (moved) setValue(person, field, round1(Math.min(field.max ?? Infinity, valueOf(person, field) + moved)));
         }
-        if (!set.length) { view.dropped++; continue; }
+        if (!set.length) { if (late) event('known-late', at); else view.dropped++; continue; }
         if (fresh) view.people.push(person);
-        note(person, { at, kind: 'known', field: '', text: set.join(', '), reason: op.reason || 'History from before the story' });
+        note(person, { at, kind: 'known', field: '', text: set.join(', '), reason: op.reason || FIRST });
         person.updatedAt = at; changed = true;
         continue;
       }
@@ -568,11 +661,20 @@ export function projectBonds(stored, replies, { fields = [], absorbed = [], tail
         continue;
       }
       if (op.delta === null && op.target === null) { view.dropped++; continue; }
-      const current = valueOf(person, field);
+      // A total for a tracker nobody has given them yet is where they start.
+      const known = valueOf(person, field), current = known ?? 0;
+      if (known === null && op.delta === null) {
+        if (op.bare && !op.target) continue;
+        if (!op.reason) { view.unexplained++; continue; }
+        if (fresh) view.people.push(person);
+        note(person, { at, kind: 'known', field: '', text: startAt(person, field, op.target), reason: op.reason });
+        person.updatedAt = at; changed = true;
+        continue;
+      }
       const requested = round1(op.delta ?? (op.bare && isStep(field, current, op.target) ? op.target : op.target - current));
       if (!requested) continue;
       if (!op.reason) { view.unexplained++; continue; }
-      const result = pacedChange({ field, current, requested, major: op.major || label !== op.field && fold(field.label) === fold(label), log: person.log, at });
+      const result = countedChange({ field, current, requested, major: op.major || label !== op.field && fold(field.label) === fold(label), log: person.log, at });
       // Nothing counted: kept for the status line, not in the person's history.
       if (!result.applied) {
         view.limited++;
@@ -595,39 +697,72 @@ export function projectBonds(stored, replies, { fields = [], absorbed = [], tail
 
 // A person as one reply left them: their numbers, and the changes of the last reply that moved any.
 const asLeft = person => { const at = person.log.at(-1)?.at; let from = person.log.length; while (from > 0 && person.log[from - 1].at === at) from--; return { ...person, values: { ...person.values }, log: person.log.slice(from) }; };
+// What a history makes of one number: null once it was taken away, undefined when it does not say.
+function toldBy(log, field) {
+  let value;
+  for (const entry of log) {
+    if (entry.kind === 'known') {
+      const first = startsIn(entry.text).find(([label]) => fold(label) === fold(field.label));
+      // Two people who became one: which number counted is not said.
+      if (first && finite(value)) return undefined;
+      if (first) value = first[1];
+    } else if (fold(entry.field) !== fold(field.label)) continue;
+    else if (entry.kind === 'edit') value = finite(entry.to) ? entry.to : null;
+    else if (entry.kind === 'change' && value !== undefined && finite(entry.applied)) value = round1((value ?? 0) + entry.applied);
+  }
+  return value;
+}
 // A saved person before everything later than reply `at` was recorded; null when nobody knew them yet.
 function asOf(person, at, fields) {
   const values = { ...person.values }, then = { ...person, values, log: person.log.filter(entry => entry.at <= at) };
-  if (then.log.length === person.log.length) return asLeft(person);
+  if (then.log.length === person.log.length) return then;
+  // Their whole story is in the log unless its oldest part was cut off or the author wrote it.
+  const whole = person.log.length < BONDS_LIMITS.keep || person.log[0].kind === 'known';
   for (let i = person.log.length - 1; i >= 0; i--) {
     const entry = person.log[i], field = findField(fields, entry.field);
-    if (entry.at <= at || !field) continue;
-    if (entry.kind === 'change' && numeric(field) && finite(entry.applied)) setValue(then, field, round1(valueOf(then, field) - entry.applied));
-    else if (entry.kind === 'edit' && finite(entry.from)) setValue(then, field, entry.from);
-    else if (entry.kind === 'set') {
-      const before = person.log.slice(0, i).findLast(item => item.kind === 'set' && fold(item.field) === fold(entry.field));
-      if (before) setValue(then, field, before.text); else delete then.values[field.label];
+    if (entry.at <= at) continue;
+    if (entry.kind === 'known') for (const [label, first] of startsIn(entry.text)) for (const key of Object.keys(values)) if (fold(key) === fold(label)) {
+      // A first number that came after a change went on top of it.
+      if (finite(values[key]) && person.log.slice(0, i).some(item => item.kind === 'change' && fold(item.field) === fold(label))) values[key] = round1(values[key] - first); else delete values[key];
+    }
+    if (!field) continue;
+    const own = item => item.kind === 'known' ? startsIn(item.text).some(([label]) => fold(label) === fold(field.label)) : fold(item.field) === fold(field.label);
+    if (entry.kind === 'change' && numeric(field) && finite(entry.applied)) {
+      const before = round1((valueOf(then, field) ?? 0) - entry.applied);
+      // A change was the first thing said about it: they had no number until then. Rounded, once the maximum changed.
+      if (Math.abs(before) <= (field.max ?? 0) / 50 && whole && !person.log.slice(0, i).some(own)) delete values[field.label]; else setValue(then, field, before);
+    } else if (entry.kind === 'edit' && numeric(field)) {
+      // A swipe may have taken out what the number was changed from.
+      const told = toldBy(person.log.slice(0, i), field), before = told === undefined ? entry.from : told;
+      if (finite(before)) setValue(then, field, before); else delete values[field.label];
+    } else if (entry.kind === 'edit' || entry.kind === 'set') {
+      const before = numeric(field) ? null : person.log.slice(0, i).findLast(item => ['set', 'edit'].includes(item.kind) && own(item));
+      if (before) setValue(then, field, before.text ?? ''); else delete values[field.label];
     }
   }
-  // Their whole story is in the log unless its oldest part was cut off or the author wrote it.
-  if (!then.log.length && person.log.length < BONDS_LIMITS.keep && person.log[0].kind !== 'edit') return null;
-  return asLeft(then);
+  if (!then.log.length && whole && (person.log[0].kind !== 'edit' || !Object.keys(values).length)) return null;
+  return then;
 }
 // Bonds as each reply left them, from one pass over the replies: at(index) gives the people after
 // the reply at that place. What a save already took in is undone from each person's own history.
-// last: the place of the chat's last message.
+// last: the place of the chat's last reply.
 export function bondsHistory(stored, replies, { last = Infinity, ...options } = {}) {
-  const list = Array.isArray(replies) ? replies : [], taken = takenIn(options.absorbed, list), base = normalizeBondPeople(stored?.people || []), states = [], tail = options.tail?.index;
+  const list = Array.isArray(replies) ? replies : [], taken = takenIn(options.absorbed, list), base = underNewNames(normalizeBondPeople(stored?.people || []), bondFields(options.fields, stored?.base)), states = [], tail = options.tail?.index;
   let saved = Number.isSafeInteger(tail) && options.tail.keys?.length && tail <= last ? tail : -1;
   for (const reply of list) if (reply && taken.has(reply.key) && reply.index > saved) saved = reply.index;
+  // What the author changed by hand stands from the reply it was changed at.
+  for (const person of base) for (const entry of person.log) if (entry.kind === 'edit' && entry.at - 1 > saved) saved = Math.min(last, entry.at - 1);
   const { fields } = projectBonds(stored, list, { ...options, onReply(index, view) {
     if (states.at(-1)?.index === index) states.pop();
     states.push({ index, people: view.people.map(asLeft) });
   } });
-  const start = base.map(asLeft), earlier = new Map();
+  const start = base.map(asLeft), earlier = new Map(), before = index => {
+    const people = base.map(person => asOf(person, index + 1, fields)).filter(Boolean), since = list.filter(reply => reply && reply.index <= index && !taken.has(reply.key));
+    return (since.length ? projectBonds({ ...stored, people }, since, { ...options, absorbed: [] }).people : people).map(asLeft);
+  };
   return { fields, at(index) {
     if (index < saved) {
-      if (!earlier.has(index)) earlier.set(index, base.map(person => asOf(person, index + 1, fields)).filter(Boolean));
+      if (!earlier.has(index)) earlier.set(index, before(index));
       return earlier.get(index);
     }
     let low = 0, high = states.length;
@@ -646,15 +781,10 @@ export const LIMIT_TEXT = Object.freeze({
 });
 export const shown = value => finite(value) ? (Number.isInteger(value) ? String(value) : value.toFixed(1).replace(/\.0$/, '')) : String(value ?? '');
 export const signed = value => (value > 0 ? '+' : value < 0 ? '−' : '±') + shown(Math.abs(value));
-export const PACE_TEXT = Object.freeze({
-  slow: 'Built over many scenes',
-  steady: 'Changes over a few scenes',
-  quick: 'Can flare up or fade within a scene',
-});
 
 // ----------------------------------------------------------------- prompt --
 const PROMPT = Object.freeze({ people: 10 });
-// People the story has met who have no bond yet, at the starting values: whoever
+// People the story has met who have no bond yet: whoever
 // is in the scene, and anyone who left with an opinion of the player.
 // cast: { name, present, opinion } from the World State.
 export function startingPeople(people, cast) {
@@ -667,9 +797,7 @@ export function startingPeople(people, cast) {
   return found;
 }
 function personLine(person, fields) {
-  const parts = fields.map(field => numeric(field)
-    ? `${field.label} ${Math.round(valueOf(person, field))}${field.type === 'meter' ? `/${field.max}` : ''}`
-    : `${field.label} ${valueOf(person, field) || 'not set'}`);
+  const parts = fields.map(field => { const value = valueOf(person, field); return `${field.label} ${numeric(field) && value !== null ? `${Math.round(value)}${field.type === 'meter' ? `/${field.max}` : ''}` : value || (numeric(field) ? 'not set' : 'no words yet')}${unstarted(person, field) ? ' (first number not set)' : ''}`; });
   return `${person.name}: ${parts.join(', ')}`;
 }
 // What the story model receives each reply while Bonds tracking is on.
@@ -686,35 +814,37 @@ export function bondsPrompt(view, { user = '', present = [], naming = false } = 
   const lines = [];
   for (const person of listed) {
     lines.push(personLine(person, fields));
-    const recent = person.log.filter(entry => entry.kind !== 'edit').slice(-BONDS_LIMITS.recent);
-    if (recent.length) lines.push(`- Recent: ${recent.map(entry => entry.kind === 'known' ? `reply ${entry.at} starting numbers (${entry.reason})` : entry.kind === 'set' ? `reply ${entry.at} ${entry.field} became ${entry.text}` : `reply ${entry.at} ${entry.field} ${signed(entry.applied)} (${entry.reason})`).join('; ')}`);
+    const recent = person.log.filter(entry => entry.kind !== 'edit' && (!entry.field || findField(fields, entry.field))).slice(-BONDS_LIMITS.recent);
+    if (recent.length) lines.push(`- Recent: ${recent.map(entry => entry.kind === 'known' ? `reply ${entry.at} first numbers (${entry.reason})` : entry.kind === 'set' ? `reply ${entry.at} ${entry.field} became ${entry.text}` : `reply ${entry.at} ${entry.field} ${signed(entry.applied)} (${entry.reason})`).join('; ')}`);
   }
-  for (const person of starting) lines.push(`${personLine(person, fields)} (in the scene, no first impression recorded yet)`);
-  const paced = fields.filter(numeric);
-  const starts = fields.map(field => `${field.label} ${numeric(field) ? field.start : field.start || 'not set'}`).join(', ');
+  for (const person of starting) lines.push(`${person.name}: in the scene, ${fields.some(numeric) ? 'no numbers' : 'nothing written'} yet`);
+  const counted = fields.filter(numeric), measured = field => `- ${field.label}${field.type === 'text' ? ' (a few words)' : field.type === 'list' ? ' (a list)' : field.type === 'number' ? ' (a count)' : ''}: ${meaningFor(field, name)}`;
+  const first = counted.slice(0, 6).map(field => `${field.label} [number]`).join(', ') + (counted.length > 6 ? ', …' : '');
   return [
     `Bonds tracking: how each other character feels about ${name}, carried between replies. Feelings only: never clothing, posture or place.`,
     '<Current_Bonds>',
     ...(lines.length ? lines : ['No one yet.']),
     '</Current_Bonds>',
-    paced.length ? `Fields and pace: ${paced.map(field => `${field.label} (${PACES[paceOf(field)].label.toLowerCase()})`).join(', ')}. Someone new starts at ${starts}.` : `Someone new starts at ${starts}.`,
-    'How bonds move:',
-    `- Every reply, check each character who dealt with ${name}: what passed between them, and did it leave that character feeling a little warmer, closer, more wary or more annoyed? A real exchange, such as help, kindness, teasing, shared work, a confidence, rudeness or worry, usually moves one number by 1 or 2, up or down. Someone who only stood by, or an exchange with nothing personal in it, moves nothing.`,
-    `- First impression: when someone marked as having none first deals with ${name}, record it now, one number up or down by 1 to 3, with what caused it.`,
-    '- Small talk, a compliment, one favour or a shared meal is worth +1, at most +2. The same kind of gesture again earns less, and one that is expected earns nothing.',
-    '- Feelings are built slowly and lost faster: a lie, cruelty or betrayal can cost more than kindness earns.',
-    '- The higher a number already is, the harder it is to raise. Strangers do not become close within a scene, and nobody reaches the top in a day.',
-    '- Mark a change major only for a real turning point, such as a rescue, a confession or a betrayal, and rarely, with the word right after the number: Name.Field: +4 major (what happened).',
-    `- Someone seen for the first time who already shares a history with ${name} from before the story (from the character card or the lore) may get starting numbers once, with a Known line.`,
-    '- The extension limits every change as well: a bigger step is cut down to the pace of its field, so ask only for what the moment earns.',
-    `When a number moved, add this ${BLOCK_PLACEMENT}, inside an HTML comment the reader never sees, one line for each number that moved, with the reason in brackets:`,
+    fields.some(field => field.type === 'meter') ? `What each tracker measures${counted.length < fields.length ? '. A number goes' : ','} from 0 (none of it) to its maximum (as strong as it gets):` : 'What each tracker measures:',
+    ...fields.map(measured),
+    'How bonds move, the same way for every tracker:',
+    ...(counted.length ? [
+      `- First numbers: when a character with no numbers yet first deals with ${name}, and wherever a tracker is still "not set", write a Start line with a number for each. Take them from who that character is: their temper, their place in the world, and what they already know of, heard about or lived through with ${name}. No two characters start alike: a wary guard, a curious child, an old friend and a sworn enemy each begin somewhere else.`,
+      `- Every reply, check each character who dealt with ${name}: what passed between them, and what did it leave that character feeling? Move the trackers it touched, up or down, and leave the others. A real exchange, such as help, teasing, shared work, a confidence, rudeness or worry, usually moves one of them by 1 or 2. Someone who only stood by, or an exchange with nothing personal in it, moves nothing.`,
+      '- Small talk, a compliment, one favour or a shared meal is worth 1, at most 2. The same kind of gesture again earns less, and one that is expected earns nothing. A lie, a threat, cruelty or help that cost something is worth 3 to 5.',
+      '- One reply moves a tracker by 5 at most. Only a real turning point, such as a rescue, a confession or a betrayal, goes further, up to 15: mark it rarely, with the word major right after the number: Name.Field: +8 major (what happened).',
+      '- The higher a number already is, the harder it is to raise. Strangers do not become close within a scene, and nobody reaches the top in a day.',
+      ...(counted.some(field => field.type === 'meter' && field.max !== 100) ? ['- These amounts are for a tracker out of 100. Scale them for one with another maximum.'] : []),
+    ] : []),
+    ...(counted.length < fields.length ? ['- A tracker kept in words is written once the story shows it, and again only when it changes, with the reason.'] : []),
+    `When something changed, add this ${BLOCK_PLACEMENT}, inside an HTML comment the reader never sees, one line for each change, with the reason in brackets:`,
     '<!--',
     '<Bonds_Update>',
-    'Name.Field: +1 (what in this reply moved them)',
-    'Name.Known: Affection 60, Trust 55 (their shared history)',
+    ...(counted.length ? [`Name.Start: ${first} (why these numbers fit them)`, 'Name.Field: +1 (what in this reply moved them)'] : []),
+    ...(counted.length < fields.length ? ['Name.Field: the new words (what in this reply changed them)'] : []),
     '</Bonds_Update>',
     '-->',
-    'Leave Bonds_Update out only when nobody’s feelings moved.',
+    `Leave Bonds_Update out only when nobody’s feelings moved${counted.length ? ' and nobody needs first numbers' : ''}.`,
     ...(naming ? [namingRule([...listed, ...starting].map(person => person.name), name)].filter(Boolean) : []),
   ].join('\n');
 }

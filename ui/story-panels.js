@@ -6,8 +6,7 @@ import { shareableWorld } from '../story-runtime-context.js';
 import { activeVersionSummary, builtinSummaries } from './dev-mode.js';
 import { RELEASES, releaseName } from '../release/contract.js';
 import { renderWorldPanels } from './world-panels.js';
-import { absorbBonds, renderBondsPanels } from './bonds-panels.js';
-import { PACES, bondsValues, paceOf, renameBondFields } from './bonds-model.js';
+import { renderBondsPanels } from './bonds-panels.js';
 import { handleBlockAction, renderBlocks } from './blocks.js';
 import { NOTEBOOK_ABSORBED_MAX, NOTEBOOK_LIMITS, nextTruthId, notebookCap, notebookOf, notebookPrompt, resolutionLabel, truthMark, truthNumber } from './notebook-model.js';
 
@@ -27,12 +26,13 @@ const sampleCast = [
  {name:'The archive keeper',present:true,note:'',outfit:'Ink-stained robe, sleeves rolled',position:'Beside the eastern window',mood:'Guarded',agenda:'Keep the observatory cabinet closed',hands:'Empty',opinion:'Curious about you, not yet trusting'},
  {name:'The ferryman',present:false,note:'Gone to fetch his lantern from the boat, back soon',outfit:'',position:'',mood:'',agenda:'',hands:'',opinion:'Owes you a favour'}
 ];
-// Sample bonds for the standalone workspace: the keeper warms slowly; one ask was held to the pace.
+// Sample bonds for the standalone workspace: the keeper warms slowly; one ask was more than a reply can move.
 const sampleBonds = [
- {name:'The archive keeper',values:{Affection:24,Trust:33.5,Desire:0,Tension:16},log:[
-  {at:4,kind:'change',field:'Tension',requested:6,applied:6,reason:'You were found in the restricted stacks'},
+ {name:'The archive keeper',values:{Affection:21,Trust:33.5,Desire:0,Tension:15},log:[
+  {at:2,kind:'known',field:'',text:'Affection 16, Trust 30, Desire 0, Tension 10',reason:'She guards the stacks from strangers, and you are one'},
+  {at:4,kind:'change',field:'Tension',requested:5,applied:5,reason:'You were found in the restricted stacks'},
   {at:6,kind:'change',field:'Trust',requested:2,applied:2,reason:'You returned the borrowed ledger on time'},
-  {at:8,kind:'change',field:'Affection',requested:6,applied:2,reason:'You asked about her late mentor and listened',limit:'cap'},
+  {at:8,kind:'change',field:'Affection',requested:7,applied:5,reason:'You asked about her late mentor and listened',limit:'cap'},
   {at:8,kind:'change',field:'Trust',requested:1.5,applied:1.5,reason:'You kept your word about the cabinet'}],updatedAt:9},
  {name:'The ferryman',values:{Affection:31,Trust:41,Desire:0,Tension:4},log:[
   {at:2,kind:'known',field:'',text:'Affection 30, Trust 40',reason:'He has carried you across the river for years'},
@@ -47,8 +47,8 @@ export const storyDefaults = {
  'addons.color':false,'onomatopoeia.enabled':false,
  'storyReports.approvals':[],
  'blockStack.order':['world','inventory','quests','body','bonds'],'blockStack.custom':[],'blockStack.oldTags':[],
- 'blockFields.bonds':[{label:'Affection',type:'meter',max:100,start:20,pace:'slow'},{label:'Trust',type:'meter',max:100,start:30,pace:'slow'},{label:'Desire',type:'meter',max:100,start:0,pace:'steady'},{label:'Tension',type:'meter',max:100,start:10,pace:'quick'}],
- 'bonds.tracking':true,'bonds.people':sampleBonds,'bonds.absorbed':[],'bonds.tailIndex':-1,'bonds.tailKeys':[],
+ 'blockFields.bonds':[{label:'Affection',type:'meter',max:100},{label:'Trust',type:'meter',max:100},{label:'Desire',type:'meter',max:100},{label:'Tension',type:'meter',max:100}],
+ 'bonds.tracking':true,'bonds.people':sampleBonds,'bonds.base':{},'bonds.absorbed':[],'bonds.tailIndex':-1,'bonds.tailKeys':[],
  'blockFields.sheet':[{label:'HP',type:'meter',max:100,start:100},{label:'Stamina',type:'meter',max:100,start:100},{label:'Mana',type:'meter',max:100,start:100}],
  'demo.world.location':'The Lantern Archive, old town','demo.world.date':'Day 3','demo.world.season':'Late autumn','demo.world.clock':'18:10','demo.world.pace':'Building','demo.world.arc':'Setup','demo.world.weather':'Rain against the windows','demo.world.mood':'Quiet anticipation','demo.world.threads':'Find the missing atlas.\nLearn why the eastern gate is closed.',
  'world.tracking':true,'world.absorbed':[],'world.tailIndex':-1,'world.tailKeys':[],'world.before':null,
@@ -260,13 +260,6 @@ function truthEditor(api,t={}){
 }
 // A meter or number starts at a number: "75%" is 75, "full" a meter's maximum.
 export function startNumber(raw,max=null){const text=String(raw??'').trim();let n=/^(?:full|max(?:imum)?)$/i.test(text)&&max!==null?max:Number.parseFloat(text.replace(/,/g,''));if(!Number.isFinite(n))n=0;return max===null?n:Math.max(0,Math.min(max,n));}
-// Bonds rows also choose how fast the field may change (see bonds-model.js).
-function statRow(f,id=''){const pace=id==='bonds'?`<select aria-label="Pace" name="stat-pace">${Object.entries(PACES).map(([key,item])=>`<option value="${key}" ${key===paceOf(f)?'selected':''}>${item.label}</option>`).join('')}</select>`:'';return `<div class="s-stat-edit-row ${id==='bonds'?'has-pace':''}"><input aria-label="Field name" name="stat-label" value="${esc(f.label||'')}" placeholder="Field name"><select aria-label="Field type" name="stat-type">${['meter','number','text','list'].map(t=>`<option ${t===(f.type||'meter')?'selected':''}>${t}</option>`).join('')}</select><input aria-label="Maximum" name="stat-max" type="number" value="${esc(f.max??100)}" placeholder="Max"><input aria-label="Starting value" name="stat-start" value="${esc(f.start??0)}" placeholder="Start">${pace}${btn(icon('x'),'story:stat-remove','aria-label="Remove field"','btn icon-btn small')}</div>`;}
-function fieldsEditor(api,id){
- const fields=get(api.state,`blockFields.${id}`,[]);
- api.modal({title:id==='bonds'?'Bonds fields':'Character Sheet fields',body:`<div class="s-modal-form" data-guard-changes data-stat-block="${esc(id)}"><p>Choose which fields to display and their starting values.</p><div class="s-preset-chips">${(id==='bonds'?['Romance','Competitive bond','Social']:['RPG','Survival']).map(x=>btn(`${x} pack`,'story:stat-pack',`data-pack="${x}"`,'s-chip')).join('')}</div>${id==='bonds'?'<p class="s-pack-note">Bonds are tracked for each character, about you. The Competitive bond pack tracks Respect, Fear and Grudge instead; it is separate from the Rivals page. Pace sets how fast the story may change a meter or number: Slow is built over many scenes, Quick can flare up within one.</p>':''}<div class="s-stat-labels ${id==='bonds'?'has-pace':''}"><span>Field</span><span>Type</span><span>Max</span><span>Start</span>${id==='bonds'?'<span>Pace</span>':''}</div><div class="s-stat-edit-list">${fields.map(f=>statRow(f,id)).join('')}</div>${btn(`${icon('plus')} Add field`,'story:stat-add','','btn secondary')}</div>`,footer:footer('Save fields','story:stat-save')});
-}
-
 export function handleStoryAction(action,el,api){
  if(!action.startsWith('story:'))return false;
  if(handleBlockAction(action,el,api))return true;
@@ -317,19 +310,6 @@ export function handleStoryAction(action,el,api){
    if(!['quest','body'].includes(kind))return true;
    const {reverted,kept}=withdrawTrackerReports(api.state,kind);
    api.closeModal();changed(api,kind!=='quest'||!reverted&&!kept?'Tracker approvals withdrawn.':`Quest approvals withdrawn. ${reverted?`Progress was put back on ${reverted} objective${reverted===1?'':'s'}.`:''}${reverted&&kept?' ':''}${kept?`${kept} change${kept===1?' was':'s were'} kept because the quest changed since.`:''}`);
- } else if(a==='block-fields')fieldsEditor(api,id);
- else if(a==='stat-add'){const d=dialogOf(el);d.querySelector('.s-stat-edit-list').insertAdjacentHTML('beforeend',statRow({label:'',type:'meter',max:100,start:0},d.querySelector('[data-stat-block]')?.dataset.statBlock));}
- else if(a==='stat-remove')el.closest('.s-stat-edit-row')?.remove();
- else if(a==='stat-pack'){
-   const packs={Romance:storyDefaults['blockFields.bonds'],'Competitive bond':[{label:'Respect',type:'meter',max:100,start:20,pace:'slow'},{label:'Fear',type:'meter',max:100,start:0,pace:'steady'},{label:'Grudge',type:'meter',max:100,start:0,pace:'steady'}],Social:[{label:'Reputation',type:'meter',max:100,start:50,pace:'slow'},{label:'Suspicion',type:'meter',max:100,start:0,pace:'steady'}],RPG:storyDefaults['blockFields.sheet'],Survival:[{label:'Hunger',type:'meter',max:100,start:0},{label:'Thirst',type:'meter',max:100,start:0},{label:'Warmth',type:'meter',max:100,start:100},{label:'Injuries',type:'text',start:'none'}]};const d=dialogOf(el),block=d.querySelector('[data-stat-block]')?.dataset.statBlock;d.querySelector('.s-stat-edit-list').innerHTML=(packs[el.dataset.pack]||[]).map(f=>statRow(f,block)).join('');
- } else if(a==='stat-save'){
-   const d=dialogOf(el),key=d.querySelector('[data-stat-block]')?.dataset.statBlock;const rows=[...d.querySelectorAll('.s-stat-edit-row')].map(row=>{const type=['meter','number','text','list'].includes(read(row,'stat-type'))?read(row,'stat-type'):'meter',raw=read(row,'stat-start'),max=Math.max(1,Number(read(row,'stat-max'))||100);const pace=key==='bonds'&&Object.hasOwn(PACES,read(row,'stat-pace'))?{pace:read(row,'stat-pace')}:{};if(type==='meter')return {label:read(row,'stat-label'),type,max,start:startNumber(raw,max),...pace};if(type==='number')return {label:read(row,'stat-label'),type,start:startNumber(raw),...pace};return {label:read(row,'stat-label'),type,start:raw};}).filter(f=>f.label);
-   if(key==='bonds'&&JSON.stringify(rows)!==JSON.stringify(get(api.state,'blockFields.bonds',[]))){
-     // The numbers so far were counted with the fields as they were; a field under a new name keeps its own.
-     const view=absorbBonds(api),had=view.fields.map(f=>f.label),renamed=new Map([...d.querySelectorAll('.s-stat-edit-row')].map(row=>[row.querySelector('[name="stat-label"]')?.defaultValue?.trim(),read(row,'stat-label')]).filter(([was,now])=>was&&now&&was!==now&&had.includes(was)));
-     if(renamed.size)Object.assign(v,bondsValues({people:renameBondFields(view.people,renamed)}));
-   }
-   v[`blockFields.${key}`]=rows;api.closeModal();changed(api,'Block fields saved.');
  } else if(a==='truth-new'){if(notebookView(api.state).truths.length>=100){api.toast('The notebook holds up to 100 truths. Delete a filed truth first.');return true;}if(canActivateTruth(api))truthEditor(api);}
  else if(a==='truth-edit'){const t=truthFor(api,el);if(t)truthEditor(api,t);}
  else if(a==='notebook-prompt'){

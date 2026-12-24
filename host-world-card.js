@@ -32,7 +32,7 @@ export function bondsHere(bonds, data) {
   if (!here) return { here: people, away: [], starting: [], known: false };
   const present = people.filter(entry => isHere(entry.name, here));
   const everyone = (Array.isArray(data?.view?.cast) ? data.view.cast : []).filter(person => person && foldName(person.name));
-  // Met, but with no bond yet: shown at the starting values.
+  // Met, but with no bond yet.
   const starting = startingPeople(people, everyone);
   // Each person's mood in the World State, by their name in Bonds: whoever is here first.
   const moods = {}, opinions = {};
@@ -50,6 +50,11 @@ export function bondsHere(bonds, data) {
   }
   return { here: present, away: people.filter(entry => !present.includes(entry)), known: true, moods, opinions, starting };
 }
+// Who sent a reply, when that is somebody of the story and not a narrator's card; '' otherwise.
+export const senderOf = (message, data, people = []) => {
+  const name = typeof message?.name === 'string' ? message.name.trim() : '';
+  return name && [...list(data?.view?.cast), ...people].some(person => foldName(person?.name) && sameOne(name, person.name)) ? name : '';
+};
 // Each thinker's mood in the World State, matched as Bonds matches names ("Emilia"
 // is "Emilia the half-elf"): whoever is here first. None while the World State is
 // off or the people in the scene or their feelings are switched off.

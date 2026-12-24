@@ -117,20 +117,20 @@ test('the page counts too, and a deadline kept by the author goes on from when i
 });
 
 const FIELDS = [{ label: 'Affection', type: 'meter', max: 100, start: 20 }, { label: 'Trust', type: 'meter', max: 100, start: 30 }];
-const bonds = body => { const message = reply(1, hidden('Bonds_Update', body)); return projectBonds({ people: [] }, bondsReplyEntries(message, parseBondsReply(message.mes), 1), { fields: FIELDS, playerNames: ['Ari'] }); };
+const bonds = body => { const message = reply(1, hidden('Bonds_Update', body)); return projectBonds({ people: [], base: { Affection: 20, Trust: 30 } }, bondsReplyEntries(message, parseBondsReply(message.mes), 1), { fields: FIELDS, playerNames: ['Ari'] }); };
 const change = body => { const entry = bonds(body).people[0]?.log[0]; return entry ? [entry.applied, entry.reason, !!entry.major] : null; };
 
 test('a major bond change counts wherever the word stands, and the instruction shows where', () => {
   for (const value of ['+8 major (you pulled her out)', '+8 (major: you pulled her out)', '+8 (you pulled her out) major', '+8 (you pulled her out). Major.', '+8 (you pulled her out; major)', '+8 (you pulled her out, a major turning point)',
     'major +8 (you pulled her out)', '(major): +8 (you pulled her out)', '+8 | major | you pulled her out', '+8 | you pulled her out | major', '+8 (major) (you pulled her out)', '+8, major (you pulled her out)', '+8 [major] (you pulled her out)',
     '+8 major - you pulled her out', '+8 major you pulled her out', '+8 (major turning point: you pulled her out)', '30/100 (+8 major: you pulled her out)', 'major (+8 you pulled her out)'])
-    assert.deepEqual(change(`Juno.Trust: ${value}`), [4, 'you pulled her out', true], value);
-  assert.deepEqual(change('Juno.Trust (major): +8 (you pulled her out)'), [4, 'you pulled her out', true]);
-  assert.deepEqual(change('Juno: Trust +8 | major | you pulled her out'), [4, 'you pulled her out', true]);
+    assert.deepEqual(change(`Juno.Trust: ${value}`), [8, 'you pulled her out', true], value);
+  assert.deepEqual(change('Juno.Trust (major): +8 (you pulled her out)'), [8, 'you pulled her out', true]);
+  assert.deepEqual(change('Juno: Trust +8 | major | you pulled her out'), [8, 'you pulled her out', true]);
   assert.deepEqual(change('Juno.Trust: (major) -12 (you lied)'), [-12, 'you lied', true]);
   // The word in a sentence is only a word.
   assert.deepEqual(change('Juno.Trust: +1 (he was promoted to major)'), [1, 'he was promoted to major', false]);
-  assert.match(bondsPrompt({ fields: projectBonds({}, [], { fields: FIELDS }).fields, people: [] }, { user: 'Ari' }), /Name\.Field: \+4 major \(what happened\)/);
+  assert.match(bondsPrompt({ fields: projectBonds({}, [], { fields: FIELDS }).fields, people: [] }, { user: 'Ari' }), /Name\.Field: \+8 major \(what happened\)/);
 });
 
 test('a reason may have brackets inside it, come in two brackets or never be closed', () => {

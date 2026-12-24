@@ -13,7 +13,7 @@ import { createColorsReader, paletteRows } from '../extension/native-dialogue.js
 const FIELDS = [{ label: 'Affection', type: 'meter', max: 100, start: 20, pace: 'slow' }, { label: 'Trust', type: 'meter', max: 100, start: 30, pace: 'slow' }];
 const reply = (body, n) => ({ is_user: false, mes: `The story.\n<!--${body}-->`, swipe_id: 0, send_date: `2026-12-23T1${n}:00:00Z` });
 const world = chat => projectWorld({}, chat.flatMap((m, i) => { const p = parseWorldReply(m.mes); return p ? worldReplyEntries(m, p, i) : []; }), { playerNames: ['Subaru'], latest: chat.length });
-const bonds = chat => projectBonds({}, chat.flatMap((m, i) => { const p = parseBondsReply(m.mes); return p ? bondsReplyEntries(m, p, i) : []; }), { fields: FIELDS, playerNames: ['Subaru'] });
+const bonds = chat => projectBonds({ base: { Affection: 20, Trust: 30 } }, chat.flatMap((m, i) => { const p = parseBondsReply(m.mes); return p ? bondsReplyEntries(m, p, i) : []; }), { fields: FIELDS, playerNames: ['Subaru'] });
 
 test('a name line is read, templates and non-names are not', () => {
   assert.deepEqual(nameLine('The scarred merchant.Name: Kadomon Risch (he introduced himself)'), { name: 'The scarred merchant', to: 'Kadomon Risch' });

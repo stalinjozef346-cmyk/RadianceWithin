@@ -231,6 +231,9 @@ export function isStoryReply(message) {
   const extra = message.extra;
   return message.name !== SYSTEM_NAME && !extra?.type && !extra?.uses_system_ui && !Array.isArray(extra?.tool_invocations);
 }
+// A reply that was written: not a narrator's or a note's line, and not a picture an image extension posted.
+export const isWrittenReply = message => isStoryReply(message) && typeof message.mes === 'string' && !message.extra?.type
+  && !(message.extra?.inline_image === false && message.extra.media?.length > 0);
 // What a reader adds to the entries of a hidden reply.
 export const hiddenMark = message => message.is_system ? { hidden: true } : {};
 

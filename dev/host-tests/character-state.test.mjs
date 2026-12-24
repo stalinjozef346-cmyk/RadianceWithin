@@ -29,8 +29,8 @@ test('Bonds shows who is in the reply’s scene with their mood and meters, and 
   assert.match(html, /<div class="rp-bond-grid"><div class="rp-bond-meter"><span>Affection<\/span><strong>40<small>\/100<\/small><\/strong>/);
   assert.match(html, /<p class="rp-bond-last is-up"><strong>Affection \+1<\/strong><span>He got hurt saving the fruit<\/span>/);
   assert.doesNotMatch(html, /<h4>Kadomon<\/h4>/);
-  // Someone here with no bond yet stands at the starting values.
-  assert.match(html, /<h4>Left Gate Guard<\/h4>[^]*?<strong>0<small>\/100[^]*?Starting values\. Nothing has changed how they feel about you yet\./);
+  // Someone here with no bond yet has no numbers either.
+  assert.match(html, /<h4>Left Gate Guard<\/h4><\/header><\/div>\s*<div class="rp-bond-main"><p class="rp-bond-last is-quiet"><span>No first impression of you yet\./);
   // A change from an earlier reply says which one, and is quiet.
   assert.match(show(data, view, { at: 7 }), /<p class="rp-bond-last is-quiet"><strong>Message 3 · Affection \+1</);
   // Someone who left is kept in the full list once they have an opinion of you, which is shown.
@@ -128,6 +128,32 @@ test('Bonds of replies a save took in are read back from each person’s own his
   for (const index of [0, 1, 3, 5]) assert.deepEqual(plain(after.at(index)).sort((a, b) => a.name.localeCompare(b.name)), plain(before.at(index)).sort((a, b) => a.name.localeCompare(b.name)), `after ${index}`);
   assert.equal(after.at(6).find(person => person.name === 'Mira').values.Affection, 70);
   assert.ok(after.at(9).find(person => person.name === 'Mira').values.Affection > 70);
+});
+
+test('A tracker nobody had a number on stays "Not set" in the bars before its first change, also after a save', () => {
+  const list = entries([[1, 'Mira.Known: Affection 38 (old friends)'], [3, 'Mira.Affection: +1 (you listened)'], [5, 'Mira.Trust: +3 (you kept your word)']]);
+  const options = { fields: FIELDS }, live = bondsHistory(null, list, { ...options, last: 5 }), stored = { people: projectBonds(null, list, options).people };
+  const saved = bondsHistory(stored, list, { ...options, last: 5, absorbed: list.map(reply => reply.key), tail: { index: 5, keys: [list[2].key] } });
+  assert.deepEqual(plain(live.at(3)), [{ name: 'Mira', values: { Affection: 39 } }]);
+  for (const index of [0, 1, 3, 5]) assert.deepEqual(plain(saved.at(index)), plain(live.at(index)), `after ${index}`);
+});
+
+test('A number set by hand on a reply that was swiped since leaves the older bars at what they said', () => {
+  const list = entries([[1, 'Mira.Known: Trust 52 (old friends)'], [3, 'Mira.Trust: +4 (you listened)'], [3, 'Mira.Trust: -1 (you lied)']]), options = { fields: FIELDS };
+  // The +4 was swiped away after Trust was set from 56 to 80: its line has left the history, the edit still says "from 56".
+  const stored = { people: [{ name: 'Mira', values: { Trust: 80 }, log: [{ at: 2, kind: 'known', field: '', text: 'Trust 52', reason: 'old friends' }, { at: 4, kind: 'edit', field: 'Trust', from: 56, to: 80 }] }] };
+  const history = bondsHistory(stored, [list[0], list[2]], { ...options, last: 3, absorbed: [list[0].key] });
+  assert.equal(history.at(1)[0].values.Trust, 52);
+  assert.equal(history.at(3)[0].values.Trust, 79);
+});
+
+test('In a long story a save does not put people into the bars from before they were met', () => {
+  const list = entries([[1, 'Mira.Known: Affection 38, Trust 52 (old friends)'], ...Array.from({ length: 120 }, (_, i) => [3 + 2 * i, i === 5 ? 'Tomas.Known: Affection 20 (a trader)' : `${i > 5 && i % 2 ? 'Tomas' : 'Mira'}.Affection: ${i % 4 < 2 ? '+' : '-'}1 (reason ${i})`])]);
+  const options = { fields: FIELDS }, last = list.at(-1).index, stored = { people: projectBonds(null, list, options).people };
+  const saved = bondsHistory(stored, list, { ...options, last, absorbed: list.map(reply => reply.key), tail: { index: last, keys: [list.at(-1).key] } });
+  assert.deepEqual(saved.at(0), []);
+  assert.deepEqual(saved.at(9).map(person => person.name), ['Mira']);
+  assert.deepEqual(saved.at(13).map(person => person.name).sort(), ['Mira', 'Tomas']);
 });
 
 // -------------------------------------------------------- in SillyTavern --
@@ -318,6 +344,15 @@ test('Without a story update there is no bar, and your own thoughts are never li
   st.host.dispose();
 });
 
+test('A thought that lost its name to SillyTavern’s trimming is the sender’s, unless a narrator’s card sent it', async () => {
+  const mes = `She waits.${hidden(world('Mira.Mood: Warm', 'Tomas.Mood: Dry'), thinks('Tomas: Good stew.', 'He stayed.'))}`;
+  const { st, page } = await open([you('Hello.', 0), said(mes, 1), you('Hm.', 2), { ...said(mes, 3), name: 'Lantern Rest' }]);
+  await click(page.head(1));
+  assert.match(page.text(1), /Tomas ?Dry ?Good stew\. ?M ?Mira ?Warm ?He stayed\./);
+  assert.match(page.text(3), /Tomas ?Dry ?Good stew\. He stayed\./);
+  st.host.dispose();
+});
+
 test('A change saved on the Bonds page shows in the newest bar, and older bars stay as they were', async () => {
   const { st, page, state, bridge, save } = await open();
   await click(page.head(1));
@@ -329,6 +364,32 @@ test('A change saved on the Bonds page shows in the newest bar, and older bars s
   await save();
   assert.match(page.text(3), /Affection 80\/100[^]*Affection set to 80 by you/);
   assert.equal(page.text(1), older);
+  st.host.dispose();
+});
+
+test('Whatever is set by hand counts from the reply it was set at: a first number, words, a number taken away', async () => {
+  const plainReply = `She nods.${hidden(world('Mira.Mood: Calm'))}`;
+  const { st, page, state, bridge, save } = await open([you('Hello.', 0), said(`She looks up.${hidden(world('Mira.Mood: Wary'), bond('Mira.Start: Affection 38 (old friends)'))}`, 1), you('Sorry.', 2), said(plainReply, 3), you('And now?', 4)],
+    { 'blockFields.bonds': [{ label: 'Affection', type: 'meter', max: 100 }, { label: 'Trust', type: 'meter', max: 100 }, { label: 'Stance', type: 'text' }] });
+  await click(page.head(1));
+  const older = page.text(1);
+  assert.match(older, /Affection 38\/100[^]*Trust Not set/);
+  Object.defineProperty(state.host, 'bonds', { get: () => bridge.readBonds() });
+  const set = async (field, was, value) => {
+    const dialog = { querySelector: selector => selector === '[data-person]' ? { dataset: { person: 'Mira' } } : /bond-name/.test(selector) ? { value: 'Mira' } : null, querySelectorAll: () => [{ dataset: { bondField: field, was }, value }] };
+    handleBondsAction('bonds:person-save', { dataset: {}, closest: () => dialog }, { state, changed() {}, render() {}, closeModal() {}, toast() {} });
+    await save();
+  };
+  await set('Affection', '38', '60'); await set('Trust', '', '50'); await set('Stance', '', 'Curious');
+  assert.match(page.text(3), /Curious[^]*Affection 60\/100[^]*Trust 50\/100[^]*Trust set to 50 by you[^]*Stance set to Curious by you/);
+  assert.equal(page.text(1), older);
+  await set('Trust', '50', '');
+  assert.match(page.text(3), /Trust Not set[^]*Trust cleared by you/);
+  assert.equal(page.text(1), older);
+  // With the reply it was set at gone, it is still what you set, and no message is named that is not there.
+  st.chat.length = 2; await st.emit('MESSAGE_DELETED', 2); await settle();
+  assert.match(page.text(1), /Affection 60\/100[^]*Affection set to 60 by you/);
+  assert.doesNotMatch(page.text(1), /Message 4/);
   st.host.dispose();
 });
 

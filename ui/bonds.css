@@ -1,4 +1,4 @@
-/* Bonds page, the Bonds field editor's pace column, and the Bonds reply panel. */
+/* Bonds page, the tracker editor, and the Bonds reply panel. */
 .b-people{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr));gap:14px}
 .b-person{display:flex;flex-direction:column;gap:14px;border:1px solid var(--border);border-radius:10px;background:var(--surface2);padding:16px 18px;min-width:0}
 .b-person>header{display:flex;align-items:center;gap:11px;min-width:0}
@@ -26,19 +26,25 @@
 .b-held{color:var(--amber);font-size:.75rem}
 .b-quiet{margin:0;font-size:.8125rem;color:var(--subtle)}
 .b-person>.w-actions{margin-top:auto}
-.b-paces{display:grid;gap:10px}
-.b-pace-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 18px;border:1px solid var(--border-subtle);border-radius:8px;background:var(--surface2);padding:11px 14px}
-.b-pace-row>div:first-child{display:grid;gap:3px;flex:1;min-width:min(260px,100%)}
-.b-pace-row strong{font-size:.875rem;color:var(--text)}
-.b-pace-row span{font-size:.8125rem;color:var(--muted);line-height:1.55}
-.b-pace-choice{display:inline-flex;border:1px solid var(--border);border-radius:8px;overflow:hidden;flex-shrink:0}
-.b-pace-button{min-height:34px;padding:6px 12px;font-size:.8125rem;color:var(--muted);background:transparent;border:0;border-right:1px solid var(--border);cursor:pointer}
-.b-pace-button:last-child{border-right:0}
-.b-pace-button:hover{color:var(--text);background:var(--surface3)}
-.b-pace-button.is-on{color:var(--accent-bright,var(--accent));background:var(--accent-soft);font-weight:600}
-.b-pace-button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
-/* The Bonds field editor adds a Pace column. */
-.s-stat-edit-row.has-pace,.s-stat-labels.has-pace{grid-template-columns:minmax(85px,1.3fr) minmax(70px,1fr) 56px 58px minmax(74px,.9fr) 28px}
+.b-meter-head .b-unset{font-size:.75rem;color:var(--subtle);font-weight:500}
+.b-trackers{display:grid;gap:1px;border:1px solid var(--border-subtle);border-radius:8px;background:var(--border-subtle);overflow:hidden}
+.b-tracker{display:grid;grid-template-columns:minmax(110px,180px) 76px minmax(0,1fr);gap:4px 14px;align-items:baseline;background:var(--surface2);padding:10px 14px;font-size:.8125rem;line-height:1.55}
+.b-tracker strong{font-size:.875rem;color:var(--text);overflow-wrap:anywhere}
+.b-tracker small{font-size:.75rem;color:var(--subtle)}
+.b-tracker span{color:var(--muted);overflow-wrap:anywhere}
+.b-tracker span::first-letter{text-transform:uppercase}
+.b-tracker .b-unclear{color:var(--amber)}
+.b-trackers~.w-hint{margin-top:12px}
+/* The tracker editor: name, type and maximum, and what it measures on the line below. */
+.b-tracker-labels,.b-tracker-row{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(90px,1fr) 84px 32px;gap:4px 8px;align-items:center}
+.b-tracker-labels{font-size:.75rem;color:var(--subtle);margin-bottom:8px;padding:0 1px}
+.b-tracker-list{display:grid;gap:10px;margin-bottom:14px}
+.b-tracker-row{padding-bottom:8px;border-bottom:1px solid var(--border-subtle)}
+.b-tracker-row input,.b-tracker-row select{min-width:0;width:100%}
+.b-tracker-row .b-tracker-about{grid-column:1/-1;font-size:.8125rem;padding:5px 12px}
+.b-tracker-row .b-tracker-about:not(.is-needed):not(:hover):not(:focus):not([aria-invalid]){background:transparent;border-color:transparent}
+.b-tracker-row:not(:has(option[value="meter"]:checked)) [name="tracker-max"]{visibility:hidden}
+.b-tracker-row [aria-invalid="true"]{border-color:var(--amber)}
 /* Bonds reply panel. */
 .rp-bonds{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:12px}
 .rp-bond{border:1px solid #dce6ef22;border-radius:9px;background:linear-gradient(150deg,#dce9ef05,transparent),#0c1a26;min-width:0;padding:0 0 14px}
@@ -54,4 +60,3 @@
 .rp-bond-last span{overflow-wrap:anywhere}
 .rp-bond-last.is-quiet{color:#8fa6b7}
 .rp-bond-last small{color:#e7c47a;font-size:.75rem}
-.b-paces+.w-hint{margin-top:12px}

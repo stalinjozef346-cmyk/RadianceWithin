@@ -28,7 +28,7 @@ import { attachCharacterState } from './host-character-state.js';
 import { freshChatState, normalizeState } from './ui/workspace-state.js';
 import { dockSettings } from './ui/world-dock.js';
 import { isStoryReply, replyStamps, stamp } from './ui/reply-blocks.js';
-import { PREFERENCES_KEY, keepOwnSettings, preferencesKey, preferencesOf, sameSettings, shareSettings, withPreferences } from './preferences.js';
+import { PREFERENCES_KEY, keepOwnSettings, keepStarts, preferencesKey, preferencesOf, sameSettings, shareSettings, withPreferences, withStarts } from './preferences.js';
 import { branchValues } from './chat-branch.js';
 import { createPublicContext } from './story-runtime-context.js';
 import { createHostVersionStore, frameStatus, installFrame } from './engine-versions.js';
@@ -179,7 +179,7 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
     if (parts && typeof parent === 'string' && parent && parent !== parts[3]) {
       try {
         const raw = storage.getItem(keyFromParts([...parts.slice(0, 3), parent, parts[4]]));
-        if (raw !== null) { prefs = preferencesOf(raw) ?? prefs; parentValues = JSON.parse(raw)?.values ?? null; }
+        if (raw !== null) { prefs = preferencesOf(raw) ?? prefs; parentValues = JSON.parse(raw)?.values ?? null; if (parentValues) keepStarts(parentValues, sharing() && own ? JSON.parse(own) : {}); }
       } catch { parentValues = null; }
     }
     const build = (base, names) => {
@@ -240,7 +240,7 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
     setItem: (key, value) => {
       const prefs = preferencesOf(value), own = ownPreferencesKey(key);
       if (isHome(key)) {
-        if (prefs && own) storage.setItem(own, prefs);
+        if (prefs && own) storage.setItem(own, sharing() ? withStarts(prefs, storage.getItem(own)) : prefs);
         homeText = value; homeFrom = ownPreferences(key);
         freshTexts = new Map();
         return;
@@ -248,15 +248,15 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
       if (prefs && own && sharing()) {
         // Every chat reads these, so the chat is saved only once they are. What was changed is
         // everyone's: the chat's own settings stay in its save as they were.
-        const before = storage.getItem(own), kept = keepOwnSettings(value, settingsOf(storage.getItem(key) ?? freshState(key)));
-        storage.setItem(own, prefs);
+        const before = storage.getItem(own), shared = withStarts(prefs, before), kept = keepOwnSettings(value, settingsOf(storage.getItem(key) ?? freshState(key)));
+        storage.setItem(own, shared);
         try { storage.setItem(key, kept); } catch (error) {
           if (before !== null) try { storage.setItem(own, before); } catch { /* The newer settings stay. */ }
           throw error;
         }
         freshTexts = new Map();
         // Read back as it was saved, so the open workspace knows it.
-        sharedTexts.set(key, {from: kept, prefs, text: value});
+        sharedTexts.set(key, {from: kept, prefs: shared, text: value});
         return;
       }
       // Only a changed setting reaches new chats: opening a page in an older chat saves it too.

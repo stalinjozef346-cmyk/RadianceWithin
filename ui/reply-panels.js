@@ -178,11 +178,14 @@ const nameLike = (text, known = []) => titled(text.replace(/\s*[(（][^()（）]
 const isPlayer = (name, players) => { const said = name.replace(/\s*[(（][^()（）]*[)）]$/, ''); return isPlayerName(said, players) || players.some(own => { const { how, weak, marked } = compareNames(said, own); return !!how && !weak && !marked; }); };
 // Who thinks what in a reply. A line without a name goes on with the thought above it.
 // players: what your character is called, whose thoughts are yours.
-export function parseChatter(body, players = []) {
-  const result = [];
+// speaker: who sends the reply, when that is somebody of the story. SillyTavern takes their own "Name:" off the
+// start of every line, so while no line names them, one without a name is theirs.
+export function parseChatter(body, players = [], speaker = '') {
+  const result = [], all = lines(body), said = speaker ? all.map(line => split(line)?.label).filter(label => label && nameLike(label)) : [];
+  if (said.some(label => compareNames(label, speaker).how)) speaker = '';
   let waiting = '';
-  for (const line of lines(body)) {
-    const cut = split(line), name = cut && nameLike(cut.label, result.map(item => item.name)) ? cut.label : '', text = squash(name ? cut.value : line.replace(BULLET, ''));
+  for (const line of all) {
+    const cut = split(line), name = cut && nameLike(cut.label, result.map(item => item.name)) ? cut.label : waiting || BULLET.test(line) ? '' : speaker, text = squash(name && name === cut?.label ? cut.value : line.replace(BULLET, ''));
     if (name && !text) { waiting = saysNothing(name) ? '' : name; continue; }
     if (saysNothing(text) || (name && saysNothing(name))) { waiting = ''; continue; }
     if (!name && !waiting && result.length) { result.at(-1).text = clip(`${result.at(-1).text} ${text}`); continue; }
@@ -244,9 +247,9 @@ function readCustom(chat, block, latest, skip, names) {
   return rows.length || own ? { at, rows, text: null } : null;
 }
 // The thoughts one reply wrote, for the bar under it.
-export function replyThoughts(message, players = []) {
+export function replyThoughts(message, players = [], speaker = '') {
   const body = storyReply(message) ? tagIn(message, PANEL_TAGS.chatter) : null;
-  return body === null ? [] : parseChatter(body, players).filter(item => item.text);
+  return body === null ? [] : parseChatter(body, players, speaker).filter(item => item.text);
 }
 // Each panel as the story left it. Character thoughts belong to the latest reply
 // only; a custom block keeps what it said until a reply writes it again.
@@ -272,9 +275,9 @@ export function panelPrompt(blocks, { user = '', char = '', previous = null, not
     if (block.id === 'chatter') {
       // A preset with Inner Chatter text of its own says how the thoughts are written.
       const own = clipLines(plainWords(filled(chatter, names), PANEL_TAGS.chatter), LIMITS.template);
-      skeleton.push('<NPC_Inner_Chatter>', own || `[Name]: [what they really think, or say behind ${who}'s back]`, '</NPC_Inner_Chatter>');
-      if (own) rules.push(`Character thoughts (<NPC_Inner_Chatter>): fill it in as it says, one line for each. Never ${who}'s own thoughts, and nobody acts on these thoughts as if ${who} had heard them. Call everyone what the lists above call them, never by a name ${who} has not learned.${notebook ? ' The player reads them too: never let one tell a truth the Author\'s Notebook still hides.' : ''}`);
-      else rules.push(`Character thoughts (<NPC_Inner_Chatter>): what the characters in the scene really think, which ${who} never hears. With two or more present, a few lines they trade behind ${who}'s back with their public face dropped: what they really think, want, side with or hold against someone. With one, a stray thought in their own head: a feeling, a regret, a judgment, a memory. 30 words at most each, one line each, honest and unguarded, and different from what they show. Never ${who}'s own thoughts. Nobody acts on these thoughts as if ${who} had heard them. Call everyone what the lists above call them, never by a name ${who} has not learned.${notebook ? ' The player reads them too: never let one tell a truth the Author\'s Notebook still hides.' : ''}`);
+      skeleton.push('<NPC_Inner_Chatter>', own || `- [Name]: [what they really think, or say behind ${who}'s back]`, '</NPC_Inner_Chatter>');
+      if (own) rules.push(`Character thoughts (<NPC_Inner_Chatter>): fill it in as it says, one line for each, and start every line with "- ". Never ${who}'s own thoughts, and nobody acts on these thoughts as if ${who} had heard them. Call everyone what the lists above call them, never by a name ${who} has not learned.${notebook ? ' The player reads them too: never let one tell a truth the Author\'s Notebook still hides.' : ''}`);
+      else rules.push(`Character thoughts (<NPC_Inner_Chatter>): what the characters in the scene really think, which ${who} never hears. With two or more present, a few lines they trade behind ${who}'s back with their public face dropped: what they really think, want, side with or hold against someone. With one, a stray thought in their own head: a feeling, a regret, a judgment, a memory. 30 words at most each, one line each that starts with "- ", honest and unguarded, and different from what they show. Never ${who}'s own thoughts. Nobody acts on these thoughts as if ${who} had heard them. Call everyone what the lists above call them, never by a name ${who} has not learned.${notebook ? ' The player reads them too: never let one tell a truth the Author\'s Notebook still hides.' : ''}`);
       const last = previous?.chatter;
       if (Array.isArray(last) && last.length) rules.push(`The thoughts from the last reply, for continuity only; write new ones, never copy or repeat them: ${last.map(item => item.name ? `${item.name}: ${item.text}` : item.text).join(' | ')}`);
     } else if (block.custom) {

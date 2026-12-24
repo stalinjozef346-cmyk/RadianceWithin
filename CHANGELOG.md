@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.0 (2026-12-24)
+
+- Bonds: the three packs are gone. You add and remove trackers yourself, one at a time, and adding one never removes another. Each has a field, a type and a max.
+- Bonds: the AI is told what every tracker measures. About 90 feelings are known by name ("Jealousy", "Grudge", "Loyalty"); for a name of your own that is not clear, you write in one line what it measures. A name that is no feeling, such as "Green", is pointed out.
+- Bonds: "Pace" is gone. All trackers move by the same rule and only by what happens in the story.
+- Bonds: "Start" is gone. Each character starts at their own numbers, which the AI gives with a reason when they first meet you. Chats begun before this version keep the numbers they have.
+- Bonds: the page opens without an active chat, so you can set your trackers first.
+- Bonds: renaming a tracker or a person, or changing Max, no longer upsets the numbers when you swipe or delete a reply. "Lena Hale" and "Hale's father" are not taken for "Hale". Tracker names in every script work.
+- Character State: changing Bonds by hand no longer changes the bars under older replies, and thoughts keep their owner's name.
+
+All tests passed on this version. One real story reply was tried on it in SillyTavern with two new characters: both got their own first numbers with reasons, and the bar showed them rightly. Known smaller problems: when all chats share their settings, a changed Max does not rescale the numbers in other chats; feelings named in other languages than English need the line that says what they measure; after you delete several replies at once following a change by hand, only the newest one's changes are taken back.
+
+If you find a mistake, please open an issue and say what the reply contained and what the extension showed.
+
 ## 0.4.2 (2026-12-24)
 
 - After you change something on a page yourself, swiping, regenerating or deleting the last reply takes back what that reply had changed, and the new reply counts. Your own change stays. This goes for Body State, Abilities, Bonds, Quests, Fame, Rivals and Planted Seeds. Before, old wounds and bond changes stayed and new ones were missed.

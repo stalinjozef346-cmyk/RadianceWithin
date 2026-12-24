@@ -1,21 +1,23 @@
 // Bonds: how each other character feels about the player. The story reports
-// a change and its reason in a hidden <Bonds_Update> block; the extension
-// decides how much of it counts, so feelings grow at a believable pace: a
-// per-reply step for each field's pace, a budget over about ten replies,
-// smaller rises near the top, larger drops than rises, rare turning points,
-// and no change without a reason.
+// a change and its reason in a hidden <Bonds_Update> block; every character
+// starts at numbers of their own, and every tracker moves by the same rule: a
+// step per reply, a budget over about ten replies, smaller rises near the top,
+// rare turning points, and no change without a reason.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  BONDS_WINDOW, PACES, bondFields, bondsPrompt, bondsReplyEntries, pacedChange, parseBondsReply, projectBonds, storedBonds,
+  BONDS_WINDOW, STEPS, bondFields, bondsHistory, bondsPrompt, bondsReplyEntries, countedChange, parseBondsReply, projectBonds, storedBonds,
 } from '../extension/ui/bonds-model.js';
 import { attachBonds, bondsTracked, createBondsReader } from '../extension/native-bonds.js';
 import { storyDefaults, renderStory, handleStoryAction } from '../extension/ui/story-panels.js';
 import { handleBondsAction, bondsView as bondsNow } from '../extension/ui/bonds-panels.js';
 import { validateValues, freshChatState, TAB_IDS } from '../extension/ui/workspace-state.js';
 import { withoutHiddenBlocks } from '../extension/ui/reply-blocks.js';
+import { meaningFor, meaningOf, nameProblem } from '../extension/ui/bond-trackers.js';
 
 const FIELDS = storyDefaults['blockFields.bonds'];
+// A chat from before 0.5.0 keeps the values everybody started at.
+const BASE = { Affection: 20, Trust: 30, Desire: 0, Tension: 10 };
 const block = lines => `Mira smiles at you across the table.\n\n<!--\n<Bonds_Update>\n${lines}\n</Bonds_Update>\n-->`;
 // One story reply every other message, as in a chat with the player's turns between.
 function replies(lines, count, from = 0) {
@@ -26,7 +28,7 @@ function replies(lines, count, from = 0) {
   }
   return list;
 }
-const project = (list, stored = { people: [] }, options = {}) => projectBonds(stored, list, { fields: FIELDS, ...options });
+const project = (list, stored = { people: [] }, options = {}) => projectBonds({ base: BASE, ...stored }, list, { fields: FIELDS, ...options });
 
 test('Bonds updates are read with their reasons, in either line form, and template lines change nothing', () => {
   const parsed = parseBondsReply(block([
@@ -56,46 +58,80 @@ test('Bonds updates are read with their reasons, in either line form, and templa
   assert.equal(parseBondsReply('No update here.'), null);
 });
 
-test('A change counts only at its field’s pace: a step per reply, a budget over ten replies, less near the top', () => {
-  const field = bondFields(FIELDS).find(item => item.label === 'Affection');
-  assert.deepEqual([field.pace, PACES.slow.rise, PACES.slow.riseBudget], ['slow', 2, 6]);
-  // The original suite allowed up to 10 in one reply; a slow field moves 2.
-  assert.deepEqual(pacedChange({ field, current: 20, requested: 10, log: [], at: 3 }), { applied: 2, limit: 'cap', major: false });
+test('Every tracker moves by the same rule: a step per reply, a budget over ten replies, less near the top', () => {
+  const [field] = bondFields(FIELDS), log = [{ at: 3, kind: 'change', field: 'Affection', applied: 5 }, { at: 5, kind: 'change', field: 'Affection', applied: 5 }, { at: 7, kind: 'change', field: 'Affection', applied: 2 }];
+  assert.deepEqual([STEPS.reply, STEPS.budget, STEPS.major], [5, 12, 15]);
+  for (const label of ['Affection', 'Tension', 'Jealousy', 'Courage']) for (const sign of [1, -1]) {
+    assert.deepEqual(countedChange({ field: { ...field, label }, current: 40, requested: sign * 10, log: [], at: 3 }), { applied: sign * 5, limit: 'cap', major: false }, label);
+  }
   // The budget over the last ten replies is shared by every reply in it.
-  const log = [{ at: 3, kind: 'change', field: 'Affection', applied: 2 }, { at: 5, kind: 'change', field: 'Affection', applied: 2 }, { at: 7, kind: 'change', field: 'Affection', applied: 2 }];
-  assert.deepEqual(pacedChange({ field, current: 26, requested: 2, log, at: 9 }), { applied: 0, limit: 'budget', major: false });
-  assert.equal(pacedChange({ field, current: 26, requested: 2, log, at: 3 + BONDS_WINDOW }).applied, 2);
+  assert.deepEqual(countedChange({ field, current: 26, requested: 2, log, at: 9 }), { applied: 0, limit: 'budget', major: false });
+  assert.equal(countedChange({ field, current: 26, requested: 2, log, at: 7 + BONDS_WINDOW }).applied, 2);
   // Rises count for less once a meter is high.
-  assert.deepEqual(pacedChange({ field, current: 90, requested: 2, log: [], at: 3 }), { applied: 0.6, limit: 'top', major: false });
-  // Drops are larger than rises, and a turning point goes further once in a while.
-  assert.equal(pacedChange({ field, current: 50, requested: -30, log: [], at: 3 }).applied, -5);
-  const betrayal = pacedChange({ field, current: 50, requested: -30, major: true, log: [], at: 3 });
+  assert.deepEqual(countedChange({ field, current: 90, requested: 2, log: [], at: 3 }), { applied: 0.6, limit: 'top', major: false });
+  // A turning point goes further once in a while.
+  const betrayal = countedChange({ field, current: 50, requested: -30, major: true, log: [], at: 3 });
   assert.deepEqual([betrayal.applied, betrayal.major], [-15, true]);
   const earlier = [{ at: 3, kind: 'change', field: 'Affection', applied: -15, major: true }];
-  // Soon after, the drop budget is already spent; later, another turning point counts as an ordinary step.
-  assert.deepEqual(pacedChange({ field, current: 35, requested: -30, major: true, log: earlier, at: 9 }), { applied: 0, limit: 'budget', major: false });
-  const again = pacedChange({ field, current: 35, requested: -30, major: true, log: earlier, at: 3 + BONDS_WINDOW + 5 });
+  // Soon after, the budget is already spent; later, another turning point counts as an ordinary step.
+  assert.deepEqual(countedChange({ field, current: 35, requested: -30, major: true, log: earlier, at: 9 }), { applied: 0, limit: 'budget', major: false });
+  const again = countedChange({ field, current: 35, requested: -30, major: true, log: earlier, at: 3 + BONDS_WINDOW + 5 });
   assert.deepEqual([again.applied, again.limit], [-5, 'cooldown']);
-  // A meter with another maximum scales its pace; a meter never leaves its range.
-  const big = bondFields([{ label: 'Favour', type: 'meter', max: 200, start: 0, pace: 'steady' }])[0];
-  assert.equal(pacedChange({ field: big, current: 10, requested: 50, log: [], at: 1 }).applied, 6);
-  assert.deepEqual(pacedChange({ field, current: 2, requested: -5, log: [], at: 1 }), { applied: -2, limit: 'range', major: false });
+  // A meter with another maximum scales the rule; a meter never leaves its range.
+  const [big] = bondFields([{ label: 'Favour', type: 'meter', max: 200 }]);
+  assert.equal(countedChange({ field: big, current: 10, requested: 50, log: [], at: 1 }).applied, 10);
+  assert.deepEqual(countedChange({ field, current: 2, requested: -5, log: [], at: 1 }), { applied: -2, limit: 'range', major: false });
 });
 
-test('Thirty warm replies in a row no longer turn a stranger into a devoted friend', () => {
+test('Thirty warm replies in a row do not turn a stranger into a devoted friend', () => {
   // Every reply asks for +5 Affection and +3 Trust; the original 10-a-reply rule reached 100 within ten replies.
   const warm = replies('Mira.Affection: +5 (a warm conversation)\nMira.Trust: +3 (she relied on you)', 30);
   const view = project(warm);
   const mira = view.people[0];
-  assert.ok(mira.values.Affection <= 40 && mira.values.Affection > 20, `Affection ${mira.values.Affection}`);
-  assert.ok(mira.values.Trust <= 50, `Trust ${mira.values.Trust}`);
+  assert.ok(mira.values.Affection <= 60 && mira.values.Affection > 40, `Affection ${mira.values.Affection}`);
+  assert.ok(mira.values.Trust <= 70, `Trust ${mira.values.Trust}`);
   assert.ok(view.limited > 30);
   // Changes that counted nothing stay out of the history, which keeps its reasons.
   assert.ok(mira.log.every(entry => entry.applied !== 0 && entry.reason));
   assert.equal(view.held.at(-1).limit, 'budget');
-  // A slow climb still gets there over a long story, more slowly near the top.
-  const long = project(replies('Mira.Affection: +5 (a warm conversation)', 120)).people[0].values.Affection;
-  assert.ok(long > 70 && long < 95, `Affection ${long}`);
+});
+
+test('Each character starts at numbers of their own, which the story gives them once', () => {
+  const none = (...told) => projectBonds({ people: [] }, told.flatMap((lines, n) => replies(lines, 1, n)), { fields: [...FIELDS, { label: 'Jealousy', type: 'meter', max: 10 }] });
+  const guard = 'The guard.Start: Affection 4, Trust 2, Desire 0, Tension 35, Jealousy 0 (a tired sentry who takes every stranger for a thief)', child = 'Pim.Start: Affection 30, Trust 25, Desire 0, Tension 0, Jealousy 1 (a curious child who has never met an adventurer)';
+  let view = none(`${guard}\n${child}`);
+  assert.deepEqual(view.people.map(person => person.values), [{ Affection: 4, Trust: 2, Desire: 0, Tension: 35, Jealousy: 0 }, { Affection: 30, Trust: 25, Desire: 0, Tension: 0, Jealousy: 1 }]);
+  assert.deepEqual(view.people[0].log.map(entry => [entry.kind, entry.text, entry.reason]), [['known', 'Affection 4, Trust 2, Desire 0, Tension 35, Jealousy 0', 'a tired sentry who takes every stranger for a thief']]);
+  // What the same reply changed counts from there, wherever it wrote the Start line.
+  view = none(`Pim.Trust: +2 (you shared your bread)\n${child}`);
+  assert.equal(view.people[0].values.Trust, 27);
+  // Once: a second Start line changes nothing. A tracker without a number still gets its first one.
+  view = none('Pim.Start: Affection 30, Trust 25 (a curious child)', 'Pim.Start: Affection 90, Jealousy 3 (your other friend is here)', 'Pim.Start: Affection 70 (he loves you)');
+  assert.deepEqual([view.people[0].values, view.events.map(event => event.at)], [{ Affection: 30, Trust: 25, Jealousy: 3 }, [6]]);
+  // The first total for a tracker is where it starts, a change without one counts from nothing, and 0 alone says nothing.
+  view = none('Pim.Trust: 18 (you look honest to him)\nPim.Affection: +2 (you smiled at him)\nPim.Tension: 0 (nothing happened)');
+  assert.deepEqual(view.people[0].values, { Trust: 18, Affection: 2 });
+  // The AI sees what is still missing, and nobody new is given a number that is not theirs.
+  const prompt = bondsPrompt(view, { user: 'Kai', present: ['Pim', 'The guard'] });
+  assert.match(prompt, /\nPim: Affection 2\/100 \(first number not set\), Trust 18\/100, Desire not set, Tension not set, Jealousy not set\n/);
+  assert.match(prompt, /\nThe guard: in the scene, no numbers yet\n/);
+  // A chat from before 0.5.0 counts on from the values everybody started at then.
+  const old = { 'blockFields.bonds': FIELDS.map((field, n) => ({ ...field, start: [20, 30, 0, 10][n], pace: 'slow' })), 'bonds.people': [] };
+  assert.deepEqual(projectBonds(storedBonds(old), replies('Mira.Trust: +2 (you helped)', 1), { fields: old['blockFields.bonds'] }).people[0].values, { Trust: 32 });
+  const clean = validateValues(old, { strict: true });
+  assert.deepEqual([clean['bonds.base'], clean['blockFields.bonds']], [BASE, FIELDS]);
+  assert.deepEqual([storedBonds(clean).base, freshChatState().values['bonds.base']], [BASE, {}]);
+});
+
+test('The AI is told what each tracker measures, and a name that says nothing needs its meaning', () => {
+  const said = field => /^- [^\n]*$/m.exec(bondsPrompt(projectBonds({ people: [] }, [], { fields: [{ type: 'meter', max: 100, ...field }] }), { user: 'Kai' }))[0];
+  assert.equal(said({ label: 'Jealousy' }), '- Jealousy: how jealous they are of whoever has Kai’s attention');
+  assert.equal(said({ label: 'Secret grudge' }), '- Secret grudge: how strong their secret grudge toward Kai is');
+  assert.equal(said({ label: 'Green', about: 'how envious of my luck you make them, {{user}}.' }), '- Green: how envious of Kai’s luck Kai make them, Kai');
+  assert.equal(said({ label: 'Green' }), '- Green: how strong their “Green” toward Kai is');
+  assert.deepEqual([meaningOf('Green'), !!meaningOf('Reputation'), !!meaningOf('Fear'), !!meaningOf('romantic interest')], ['', true, true, true]);
+  assert.deepEqual(['Jealousy', 'Zazdrość', 'Self-worth', '好感度'].map(nameProblem), ['', '', '', '']);
+  for (const label of ['Trust.', 'Love/Hate', 'Start', 'HP: 1', '7th']) assert.ok(nameProblem(label), label);
 });
 
 test('Reasons, people, starting numbers, swipes and edits are handled the way the story means them', () => {
@@ -107,7 +143,7 @@ test('Reasons, people, starting numbers, swipes and edits are handled the way th
   assert.deepEqual(view.people[0].values, { Affection: 60, Trust: 55 });
   assert.deepEqual(view.events.map(event => event.kind), ['known-late']);
   // A first name finds the person; a text field is set as written.
-  view = project(replies('Tomas.Status: like family (after the fire)', 1), { people: [{ name: 'Old Tomas', values: { Affection: 60 } }] }, { fields: [...FIELDS, { label: 'Status', type: 'text', start: '' }] });
+  view = project(replies('Tomas.Status: like family (after the fire)', 1), { people: [{ name: 'Old Tomas', values: { Affection: 60 } }] }, { fields: [...FIELDS, { label: 'Status', type: 'text' }] });
   assert.equal(view.people[0].values.Status, 'like family');
   // Taken in by the author: not counted again; a new version of the last one taken in is not counted either.
   const first = replies('Mira.Affection: +2 (she liked the gift)', 1);
@@ -119,19 +155,22 @@ test('Reasons, people, starting numbers, swipes and edits are handled the way th
 });
 
 test('The AI receives everyone’s bonds with recent reasons, people in the scene first, and the pacing rules', () => {
-  const view = project(replies('Mira.Affection: +2 (you defended her brother)\nThe ferryman.Trust: -3 (you skipped the fare)', 1), storedBonds({ 'bonds.people': [] }));
+  const view = project(replies('Mira.Affection: +2 (you defended her brother)\nThe ferryman.Trust: -3 (you skipped the fare)', 1), { people: [] });
   const prompt = bondsPrompt(view, { user: 'Kai', present: ['The ferryman'] });
   assert.match(prompt, /<Current_Bonds>\nThe ferryman: Affection 20\/100, Trust 27\/100, Desire 0\/100, Tension 10\/100\n- Recent: reply 2 Trust −3 \(you skipped the fare\)\nMira: Affection 22\/100/);
-  assert.match(prompt, /Fields and pace: Affection \(slow\), Trust \(slow\), Desire \(steady\), Tension \(quick\)\. Someone new starts at Affection 20, Trust 30, Desire 0, Tension 10\./);
-  // Someone in the scene with no bond yet is listed at the starting values, once.
+  assert.match(prompt, /What each tracker measures[^\n]*\n- Affection: how fond they are of Kai\n- Trust: how far they rely on Kai and take Kai’s word\n- Desire: [^\n]+\n- Tension: how strained things are between them and Kai\n/);
+  // Someone in the scene with no bond yet is listed without numbers, once.
   const meeting = bondsPrompt(view, { user: 'Kai', present: ['The ferryman', 'Rem'] });
-  assert.match(meeting, /\nRem: Affection 20\/100, Trust 30\/100, Desire 0\/100, Tension 10\/100 \(in the scene, no first impression recorded yet\)\n<\/Current_Bonds>/);
+  assert.match(meeting, /\nRem: in the scene, no numbers yet\n<\/Current_Bonds>/);
   assert.equal(meeting.match(/^The ferryman:/gm).length, 1);
+  assert.match(prompt, /the same way for every tracker/);
+  assert.match(prompt, /No two characters start alike/);
   assert.match(prompt, /Every reply, check each character who dealt with Kai/);
-  assert.match(prompt, /First impression: when someone marked as having none first deals with Kai/);
-  assert.match(prompt, /Small talk, a compliment, one favour or a shared meal is worth \+1, at most \+2\./);
-  assert.match(prompt, /The extension limits every change as well/);
-  assert.match(prompt, /<!--\n<Bonds_Update>\nName\.Field: \+1/);
+  assert.match(prompt, /Small talk, a compliment, one favour or a shared meal is worth 1, at most 2\./);
+  assert.doesNotMatch(prompt, /pace|out of 100/i);
+  // The example lines change nothing when a reply only copies them.
+  assert.equal(projectBonds({ people: [] }, bondsReplyEntries({ mes: prompt }, parseBondsReply(prompt.slice(prompt.indexOf('<!--'))) ?? { blocks: [] }, 1), { fields: FIELDS }).people.length, 0);
+  assert.match(prompt, /<!--\n<Bonds_Update>\nName\.Start: Affection \[number\], Trust \[number\], Desire \[number\], Tension \[number\] \([^\n]+\nName\.Field: \+1/);
   assert.equal(bondsPrompt({ ...view, fields: [] }, {}), '');
 });
 
@@ -165,7 +204,7 @@ test('Each story reply receives Bonds while the block is in the stack with field
   f.ctx.chat.push({ is_user: true, mes: 'I hand her the lantern.' }, { is_user: false, send_date: 'r1', swipe_id: 0, mes: block('Mira.Trust: +2 (you returned her lantern)') });
   assert.deepEqual(bonds.read().replies.map(reply => reply.index), [1]);
   await f.emit('GENERATION_STARTED', 'normal', {}, false);
-  assert.match(f.slot.at(-1)[1], /^Mira: Affection 20\/100, Trust 32\/100/m);
+  assert.match(f.slot.at(-1)[1], /^Mira: Affection not set, Trust 2\/100/m);
   await f.emit('GENERATION_STARTED', 'swipe', {}, false);
   assert.match(f.slot.at(-1)[1], /No one yet\./);
   bonds.dispose();
@@ -197,24 +236,21 @@ function dialog(fields, marker = {}) {
 }
 
 test('The Bonds page shows each person, their recent reasons and what was held back, and edits take the story in once', () => {
-  const story = replies('The archive keeper.Affection: +6 (you found her mentor’s letters)', 1, 10);
+  const story = replies('The archive keeper.Affection: +9 (you found her mentor’s letters)', 1, 20);
   const { state, api, toasts, modals } = ui({}, story);
   let html = renderStory('bonds', state);
   assert.match(html, /How the people in your story feel about you/);
-  assert.match(html, /Affection \+2 of \+6 asked/);
+  assert.match(html, /Affection \+5 of \+9 asked/);
   assert.match(html, /Held back: more than one reply can move it\./);
   assert.match(html, /you found her mentor’s letters/);
-  assert.match(html, /Built over many scenes: at most \+2 a reply and \+6 over about ten replies; drops up to −5 a reply\./);
-  // Pace is chosen per field.
-  handleBondsAction('bonds:pace', { dataset: { field: 'Affection', pace: 'quick' } }, api);
-  assert.equal(state.values['blockFields.bonds'][0].pace, 'quick');
+  assert.match(html, /<strong>Trust<\/strong><small>0 to 100<\/small><span>how far they rely on you and take your word<\/span>/);
   // Editing a person takes the story in, keeps the reasons, and records the author's own change.
   handleBondsAction('bonds:person-save', dialog({ 'bond-name': 'The archive keeper', 'field:Affection': 40, 'field:Trust': 34, 'field:Desire': 0, 'field:Tension': 16 }, { person: 'The archive keeper' }), api);
   const keeper = state.values['bonds.people'].find(person => person.name === 'The archive keeper');
   assert.equal(keeper.values.Affection, 40);
   assert.ok(keeper.log.some(entry => entry.reason === 'you found her mentor’s letters'));
   assert.ok(keeper.log.some(entry => entry.kind === 'edit' && entry.to === 40));
-  assert.deepEqual([state.values['bonds.absorbed'], state.values['bonds.tailIndex']], [story.map(entry => entry.key), 21]);
+  assert.deepEqual([state.values['bonds.absorbed'], state.values['bonds.tailIndex']], [story.map(entry => entry.key), 41]);
   // Bad numbers and near-duplicate names are refused; removing asks first.
   handleBondsAction('bonds:person-save', dialog({ 'bond-name': 'Mira', 'field:Affection': 140 }, { person: '' }), api);
   assert.match(toasts.at(-1), /Enter Affection from 0 to 100/);
@@ -227,31 +263,52 @@ test('The Bonds page shows each person, their recent reasons and what was held b
   handleBondsAction('bonds:prompt', { dataset: {} }, api);
   assert.match(modals.at(-1).body, /&lt;Current_Bonds&gt;/);
   html = renderStory('bonds', { ...state, values: { ...state.values, 'blockFields.bonds': [] } });
-  assert.match(html, /Bonds has no fields yet/);
+  assert.match(html, /Bonds has no trackers yet/);
 });
 
-test('The Bonds field editor keeps each field’s pace', () => {
-  const { state, api } = ui({});
-  // The pace column survives a save of the field editor.
-  const rows = [['Affection', 'meter', '100', '20', 'slow'], ['Tension', 'meter', '100', '10', 'quick'], ['Status', 'text', '', 'strangers', 'quick']].map(([label, type, max, start, pace]) => ({
-    querySelector: selector => ({ value: { 'stat-label': label, 'stat-type': type, 'stat-max': max, 'stat-start': start, 'stat-pace': pace }[/name="([^"]+)"/.exec(selector)[1]] }),
-  }));
-  const d = { querySelector: selector => selector === '[data-stat-block]' ? { dataset: { statBlock: 'bonds' } } : null, querySelectorAll: () => rows };
-  handleStoryAction('story:stat-save', { closest: () => d, dataset: {} }, api);
-  assert.deepEqual(state.values['blockFields.bonds'], [
-    { label: 'Affection', type: 'meter', max: 100, start: 20, pace: 'slow' },
-    { label: 'Tension', type: 'meter', max: 100, start: 10, pace: 'quick' },
-    { label: 'Status', type: 'text', start: 'strangers' },
-  ]);
+// The tracker editor's rows: [name as it was, name now, type, maximum, meaning].
+function trackers(rows) {
+  const list = rows.map(([was, label, type = 'meter', max = 100, about = '']) => ({ querySelector: selector => ({ value: String({ 'tracker-label': label, 'tracker-type': type, 'tracker-max': max, 'tracker-about': about }[/name="([^"]+)"/.exec(selector)[1]]), defaultValue: was }) }));
+  return { closest: () => ({ querySelectorAll: () => list }), dataset: {} };
+}
+
+test('A new tracker is saved beside the others, and one nobody could track is asked about', () => {
+  const { state, api, toasts, modals } = ui({}), now = () => state.values['blockFields.bonds'], old = FIELDS.map(field => [field.label, field.label]);
+  handleBondsAction('bonds:trackers', { dataset: {} }, api);
+  assert.match(modals.at(-1).body, /placeholder="how fond they are of you"/);
+  assert.doesNotMatch(modals.at(-1).body, /pack|Pace|Start/);
+  handleBondsAction('bonds:trackers-save', trackers([...old, ['', 'Jealousy'], ['', 'Fear', 'meter', 10]]), api);
+  assert.deepEqual(now(), [...FIELDS, { label: 'Jealousy', type: 'meter', max: 100 }, { label: 'Fear', type: 'meter', max: 10 }]);
+  assert.match(toasts.at(-1), /first number for Jealousy and Fear/);
+  const saved = now();
+  for (const [row, why] of [[['', 'Green'], /Say what Green measures/], [['', 'trust'], /trust is there twice/], [['', 'Love/Hate'], /letters only/], [['', 'Known'], /already means something else/], [['', 'Respect', 'meter', 0], /maximum of 1 or more/], [['', '', 'meter', 100, 'how proud they are'], /a name/]]) {
+    handleBondsAction('bonds:trackers-save', trackers([...old, row]), api);
+    assert.match(toasts.at(-1), why);
+    assert.equal(now(), saved, 'nothing was saved');
+  }
+  handleBondsAction('bonds:trackers-save', trackers([...old, ['', 'Green', 'meter', 100, 'how envious of you they are'], ['', 'Nickname', 'text', 100, 'what they call me'], ['', '']]), api);
+  assert.deepEqual(now().slice(4), [{ label: 'Green', type: 'meter', max: 100, about: 'how envious of you they are' }, { label: 'Nickname', type: 'text', about: 'what they call me' }]);
+  assert.doesNotThrow(() => validateValues(state.values, { strict: true }));
+  assert.match(bondsPrompt(bondsNow(state), { user: 'Kai' }), /\n- Green: how envious of Kai they are\n- Nickname \(a few words\): what they call Kai\n/);
+});
+
+test('Without a chat the Bonds page sets up the trackers', () => {
+  const { state, api } = ui({ 'bonds.people': [] }, []);
+  Object.assign(state.host, { hasChat: false, sharing: true });
+  const html = renderStory('bonds', state);
+  assert.match(html, /These trackers are used with every bot and chat/);
+  assert.match(html, /data-action="bonds:trackers"/);
+  assert.doesNotMatch(html, /Add a person|People ·/);
+  handleBondsAction('bonds:trackers-save', trackers([['Trust', 'Trust'], ['', 'Respect']]), api);
+  assert.deepEqual(state.values['blockFields.bonds'].map(field => field.label), ['Trust', 'Respect']);
 });
 
 test('Bonds arrive in older workspaces without taking a custom block’s tag, and a new chat starts with fields but no one', () => {
   const clean = validateValues({ 'blockStack.custom': [{ id: 'mine', label: 'Mine', tag: 'Bonds_Update', kind: 'text', content: 'x', visibility: 'open' }], 'blockStack.order': ['cyoa', 'mine', 'bonds'] }, { strict: false });
   assert.equal(clean['blockStack.custom'][0].tag, 'Bonds_Update_Custom');
   assert.deepEqual(clean['bonds.people'], storyDefaults['bonds.people'].map(person => ({ ...person, log: person.log })));
-  assert.throws(() => validateValues({ 'blockFields.bonds': [{ label: 'Affection', type: 'meter', max: 100, start: 20, pace: 'sometimes' }] }, { strict: true }), /pace/);
   const chat = freshChatState().values;
-  assert.deepEqual([chat['bonds.people'], chat['bonds.tailIndex'], chat['blockFields.bonds'].map(field => field.pace)], [[], -1, ['slow', 'slow', 'steady', 'quick']]);
+  assert.deepEqual([chat['bonds.people'], chat['bonds.tailIndex'], chat['blockFields.bonds']], [[], -1, FIELDS]);
   assert.ok(TAB_IDS.includes('bonds'));
 });
 
@@ -280,7 +337,7 @@ test('A change with its reason is read whichever way it is written', () => {
   assert.deepEqual(parseBondsReply(block('Mira:\n- Known: Affection 60, Trust 55 (childhood friends)')).ops.map(op => [op.op, op.name, op.values.length]), [['known', 'Mira', 2]]);
   // Without a reason there is still no change, and a text field keeps its words.
   assert.equal(tell([], 'Mira.Trust: +2 points').people.length, 0);
-  const view = project(replies('Mira.Wounds: 3 to 5 scars', 1), { people: [] }, { fields: [...FIELDS, { label: 'Wounds', type: 'text', start: '' }] });
+  const view = project(replies('Mira.Wounds: 3 to 5 scars', 1), { people: [] }, { fields: [...FIELDS, { label: 'Wounds', type: 'text' }] });
   assert.equal(view.people[0].values.Wounds, '3 to 5 scars');
 });
 
@@ -303,36 +360,124 @@ test('One person has one entry, whether a reply says the short name or the long 
     assert.deepEqual(numbers(tell([], `${short}.Trust: +1 (you helped)`, `${long}.Trust: +1 (you helped again)`)), [`${short} Trust 32`], long);
     assert.deepEqual(numbers(tell([], `${long}.Trust: +1 (you helped)`, `${short}.Trust: +1 (you helped again)`)), [`${long} Trust 32`], long);
     const view = tell([], `${short}.Trust: +1 (you helped)`), prompt = bondsPrompt(view, { user: 'Kai', present: [long] });
-    assert.doesNotMatch(prompt, /no first impression recorded yet/, long);
+    assert.doesNotMatch(prompt, /in the scene, no numbers yet/, long);
   }
   // Somebody else stays somebody else.
   for (const [one, other] of [['Mira', 'Mira’s mother'], ['Mira', 'Mother of Mira'], ['Hale', 'Hale Junior'], ['Hale', 'Lena Hale'], ['Captain Hale', 'Lieutenant Hale']]) {
     assert.equal(tell([], `${one}.Trust: +1 (you helped)`, `${other}.Trust: +1 (you helped too)`).people.length, 2, other);
-    assert.match(bondsPrompt(tell([], `${one}.Trust: +1 (you helped)`), { user: 'Kai', present: [other] }), /no first impression recorded yet/, other);
+    assert.match(bondsPrompt(tell([], `${one}.Trust: +1 (you helped)`), { user: 'Kai', present: [other] }), /in the scene, no numbers yet/, other);
   }
   // "Mira" may be either of two.
   assert.equal(tell([{ name: 'Mira', values: {} }, { name: 'Holt', values: {} }], 'Mira Holt.Trust: +1 (you helped)').people.length, 2);
 });
 
-test('A new pace, or a field under a new name, leaves the numbers and their history as they are', () => {
-  const story = replies('Mira.Trust: +6 (you kept your word)', 2);
-  const now = state => { const person = bondsNow(state).people[0]; return [person.values, person.log.map(entry => entry.field)]; };
+test('A tracker under a new name, or with a new maximum, keeps everybody’s numbers and history', () => {
+  const story = replies('Mira.Start: Trust 30, Tension 12 (a neighbour)\nMira.Trust: +3 (you kept your word)', 1);
+  const now = state => { const person = bondsNow(state).people[0]; return [person.values, person.log.map(entry => entry.text ?? `${entry.field} ${entry.applied}`)]; };
   const { state, api } = ui({ 'bonds.people': [] }, story);
-  handleBondsAction('bonds:pace', { dataset: { field: 'Trust', pace: 'slow' } }, api);
-  assert.equal(state.values['bonds.people'].length, 0, 'the pace it already has changes nothing');
-  handleBondsAction('bonds:pace', { dataset: { field: 'Trust', pace: 'quick' } }, api);
-  assert.deepEqual(now(state), [{ Trust: 34 }, ['Trust', 'Trust']]);
-  // What comes next moves at the new pace.
-  state.host.bonds.replies = [...story, ...replies('Mira.Trust: +6 (you came back)', 1, 2)];
-  assert.deepEqual(now(state)[0], { Trust: 40 });
-  // The field editor: Trust becomes Faith, and Desire goes.
-  const rows = state.values['blockFields.bonds'].filter(field => field.label !== 'Desire').map(field => ({ querySelector: selector => {
-    const name = /name="([^"]+)"/.exec(selector)[1], value = { 'stat-label': field.label, 'stat-type': field.type, 'stat-max': field.max, 'stat-start': field.start, 'stat-pace': field.pace }[name];
-    return { value: String(name === 'stat-label' && value === 'Trust' ? 'Faith' : value), defaultValue: String(value) };
-  } }));
-  const d = { querySelector: selector => selector === '[data-stat-block]' ? { dataset: { statBlock: 'bonds' } } : null, querySelectorAll: () => rows };
-  handleStoryAction('story:stat-save', { closest: () => d, dataset: {} }, api);
+  assert.deepEqual(now(state), [{ Trust: 33, Tension: 12 }, ['Trust 30, Tension 12', 'Trust 3']]);
+  // Trust becomes Faith out of 10, and Desire goes.
+  handleBondsAction('bonds:trackers-save', trackers([['Affection', 'Affection'], ['Trust', 'Faith', 'meter', 10], ['Tension', 'Tension']]), api);
   assert.deepEqual(state.values['blockFields.bonds'].map(field => field.label), ['Affection', 'Faith', 'Tension']);
-  assert.deepEqual(now(state), [{ Faith: 40 }, ['Faith', 'Faith', 'Faith']]);
-  assert.match(renderStory('bonds', state), /you came back/);
+  // Another chat with these settings still tells of it under the old name, until that is a tracker of its own.
+  assert.deepEqual(state.values['blockFields.bonds'][1].was, ['Trust']);
+  assert.deepEqual(projectBonds({ people: [] }, story, { fields: [{ ...state.values['blockFields.bonds'][1], max: 100 }] }).people[0].values, { Faith: 33 });
+  assert.deepEqual(now(state), [{ Faith: 3.3, Tension: 12 }, ['Faith 3, Tension 12', 'Faith 0.3']]);
+  assert.match(renderStory('bonds', state), /you kept your word/);
+});
+
+test('First numbers are read whichever way they are written, for a tracker with any name', () => {
+  const first = (lines, labels = ['Affection', 'Trust']) => { const view = projectBonds({ people: [] }, replies(lines, 1), { fields: labels.map(label => ({ label, type: 'meter', max: 100 })) }); return view.people.map(person => [person.name, Object.values(person.values), person.log[0].reason]); };
+  const both = [['Mira', [12, 6], 'a wary guard']];
+  for (const line of ['Affection 12, Trust 6 (a wary guard)', 'Affection +12, Trust +6 (a wary guard)', 'Affection [12], Trust [6] (a wary guard)', 'Affection: 12/100 | Trust: 6/100 (a wary guard)', 'Affection 12 and Trust 6 (a wary guard)', 'Affection 12, Trust 6 — a wary guard', 'Affection 12 (a wary guard), Trust 6'])
+    assert.deepEqual(first(`Mira.Start: ${line}`), both, line);
+  // On lines of their own, below "Mira.Start:" or "Start:"; a change there stays a change.
+  assert.deepEqual(first('Mira.Start:\n- Affection: 12 (a wary guard)\n- Trust: 6'), both);
+  assert.deepEqual(first('Mira.Start:\nAffection 12, Trust 6 (a wary guard)\nTomas.Trust: +2 (you helped him)'), [...both, ['Tomas', [2], 'you helped him']]);
+  assert.deepEqual(first('Mira:\nStart:\nAffection: 12 (a wary guard)\nTrust: 6\nAffection: +2 (he smiled)'), [['Mira', [14, 6], 'a wary guard']]);
+  assert.deepEqual(first('Mira.Start: Affection 12 (a wary guard)\nMira.Start: Trust 6 (new here)'), [['Mira', [12, 6], 'a wary guard; new here']]);
+  for (const label of ['विश्वास', 'ความไว้ใจ', '信頼', 'Trust/Faith', 'Phase 2', 'Trust (romantic)']) assert.deepEqual(first(`Mira.Start: ${label} 20 (a wary guard)\nMira.${label}: +2 (he smiled)`, [label]), [['Mira', [22], 'a wary guard']], label);
+  // Two dozen trackers with long names keep their whole first impression.
+  const many = Array.from({ length: 24 }, (_, n) => `Long tracker name ${String.fromCharCode(97 + n)}`), view = projectBonds({ people: [] }, replies(`Mira.Start: ${many.map((label, n) => `${label} ${n + 10}`).join(', ')} (a wary guard)`, 1), { fields: many.map(label => ({ label, type: 'meter', max: 100 })) });
+  assert.match(validateValues({ 'bonds.people': view.people }, { strict: true })['bonds.people'][0].log[0].text, /name x 33$/);
+});
+
+test('A first number that comes after a change counts under it, and a second one never does', () => {
+  const tell = (...told) => projectBonds({ people: [] }, told.flatMap((lines, n) => replies(lines, 1, n)), { fields: FIELDS });
+  let view = tell('Mira.Affection: +2 (you smiled)', 'Mira.Start: Affection 20, Trust 6 (a wary guard)', 'Mira.Start: Affection 60 (a wary guard)');
+  assert.deepEqual([view.people[0].values, view.events.map(event => event.at), view.dropped], [{ Affection: 22, Trust: 6 }, [6], 0]);
+  assert.match(bondsPrompt(view, { user: 'Kai' }), /Mira: Affection 22\/100, Trust 6\/100, Desire not set/);
+  // The bar under each reply says the same once a page change has taken them in.
+  const at = (stored, told) => { const history = bondsHistory(stored, told, { fields: FIELDS, last: 5 }); return [1, 3].map(index => history.at(index)[0].values); };
+  const told = ['Mira.Affection: +2 (you smiled)', 'Mira.Start: Affection 20 (a wary guard)'].flatMap((lines, n) => replies(lines, 1, n)), counted = projectBonds({ people: [] }, told, { fields: FIELDS });
+  assert.deepEqual(at({ people: [] }, told), [{ Affection: 2 }, { Affection: 22 }]);
+  assert.deepEqual(bondsHistory(counted, told, { fields: FIELDS, last: 5, absorbed: told.map(reply => reply.key) }).at(1)[0].values, { Affection: 2 });
+  // A number of the author's own is no change of the story, so it stays.
+  view = projectBonds({ people: [{ name: 'Mira', values: { Affection: 40 }, log: [] }] }, replies('Mira.Affection: +2 (you smiled)\nMira.Start: Affection 20 (a wary guard)', 1), { fields: FIELDS });
+  assert.equal(view.people[0].values.Affection, 42);
+});
+
+test('Relatives and namesakes of somebody known get first numbers of their own', () => {
+  for (const who of ['Lena Hale', 'Hale’s father', 'the mother of Hale', 'Hale Junior']) {
+    const view = projectBonds({ people: [] }, [...replies('Hale.Start: Affection 5, Trust 5 (a cold sergeant)', 1), ...replies(`${who}.Start: Affection 40, Trust 10 (met at last)\n${who}.Trust: +2 (you helped)`, 1, 1)], { fields: FIELDS });
+    assert.deepEqual(view.people.map(person => [person.name, person.values]), [['Hale', { Affection: 5, Trust: 5 }], [who, { Affection: 40, Trust: 12 }]]);
+  }
+  // Under a first name of their own later, the numbers they had stay, also in a chat with starting values.
+  const view = project([...replies('The stranger.Affection: +3 (you helped)', 1), ...replies('Mira.Start: Affection 40 (new here)', 1, 1), ...replies('The stranger.Name: Mira', 1, 2)]);
+  assert.deepEqual(view.people.map(person => [person.name, person.values]), [['Mira', { Affection: 23 }]]);
+});
+
+test('The AI is asked for numbers only where a tracker has some, and told of no tracker that is gone', () => {
+  const words = { label: 'Status', type: 'text', about: 'what they are to me' }, fields = [FIELDS[0], words];
+  const told = replies('Mira.Start: Affection 20 (a neighbour)\nMira.Trust: +2 (you helped)', 1);
+  const prompt = bondsPrompt(projectBonds({ people: [] }, told, { fields }), { user: 'Kai', present: ['Mira', 'Tomas'] });
+  assert.match(prompt, /\nMira: Affection 20\/100, Status no words yet\n/);
+  assert.match(prompt, /What each tracker measures\. A number goes from 0/);
+  assert.match(prompt, /\n- A tracker kept in words is written once the story shows it, and again only when it changes/);
+  const gone = bondsPrompt(projectBonds({ people: [{ name: 'Mira', values: { Affection: 20, Trust: 32 }, log: [{ at: 4, kind: 'change', field: 'Trust', requested: 2, applied: 2, reason: 'you helped' }] }] }, [], { fields }), { user: 'Kai' });
+  assert.doesNotMatch(gone, /Trust/);
+  const only = bondsPrompt(projectBonds({ people: [] }, [], { fields: [words] }), { user: 'Kai', present: ['Tomas'] });
+  assert.doesNotMatch(only, /number|maximum|Start/);
+  // "me" is the player in English, and a word of its own elsewhere.
+  for (const [about, said] of [['what they are to me', 'what they are to Kai'], ['fear of my power', 'fear of Kai’s power'], ['hates me', 'hates Kai'], ['cuánto me odia', 'cuánto me odia'], ['la même colère', 'la même colère']]) assert.equal(meaningFor({ label: 'Green', about }, 'Kai'), said);
+});
+
+test('After a tracker or a person is renamed or rescaled, a swipe takes the newest reply back out', () => {
+  const chat = (last, n = 1) => [...replies('Mira.Start: Trust 30, Tension 12 (a neighbour)', 1), ...replies(last, 1, n)], old = FIELDS.map(field => [field.label, field.label]);
+  const first = chat('Mira.Trust: +3 (you kept your word)');
+  const cases = [
+    [trackers([old[0], ['Trust', 'Faith'], ...old.slice(2)]), 'bonds:trackers-save', 'Mira.Faith: +1 (you smiled)', { Faith: 31, Tension: 12 }],
+    [trackers([old[0], ['Trust', 'Trust', 'meter', 10], ...old.slice(2)]), 'bonds:trackers-save', 'Mira.Trust: +0.1 (you smiled)', { Trust: 3.1, Tension: 12 }],
+    [dialog({ 'bond-name': 'Miriam' }, { person: 'Mira' }), 'bonds:person-save', 'Miriam.Trust: +1 (you smiled)', { Trust: 31, Tension: 12 }],
+  ];
+  for (const [el, action, swiped, values] of cases) {
+    const { state, api } = ui({ 'bonds.people': [] }, first);
+    handleBondsAction(action, el, api);
+    state.host.bonds.replies = chat(swiped, 9);
+    const people = bondsNow(state).people;
+    assert.deepEqual(people.map(person => person.values), [values]);
+    assert.equal(people[0].log.length, 2, 'the replaced change left the history');
+  }
+});
+
+test('A tracker takes no number from one that was removed under its name', () => {
+  const story = replies('Mira.Start: Affection 20, Trust 30, Tension 12 (a neighbour)', 1), keep = label => [label, label];
+  let { state, api, toasts } = ui({ 'bonds.people': [] }, story);
+  handleBondsAction('bonds:trackers-save', trackers([['Affection', 'Trust'], keep('Tension')]), api);
+  assert.deepEqual(bondsNow(state).people[0].values, { Trust: 20, Tension: 12 });
+  // Added again it has its numbers back, but not those of a longer meter; only what is missing is asked for.
+  ({ state, api, toasts } = ui({ 'bonds.people': [] }, story));
+  handleBondsAction('bonds:trackers-save', trackers([keep('Affection')]), api);
+  handleBondsAction('bonds:trackers-save', trackers([keep('Affection'), ['', 'Trust'], ['', 'Tension', 'meter', 10], ['', 'Nickname', 'text', 100, 'what they call me']]), api);
+  assert.deepEqual(bondsNow(state).people[0].values, { Affection: 20, Trust: 30 });
+  assert.match(toasts.at(-1), /a first number for Tension with/);
+});
+
+test('A number the author leaves empty is the story’s to give, also in a chat with starting values', () => {
+  const { state, api } = ui({ 'bonds.people': [], 'bonds.base': BASE }, replies('Pim.Trust: +2 (you helped)', 1));
+  handleBondsAction('bonds:person-save', dialog({ 'bond-name': 'Mira', 'field:Affection': 40, 'field:Trust': '' }, { person: '' }), api);
+  assert.doesNotThrow(() => validateValues(state.values, { strict: true }));
+  assert.match(bondsPrompt(bondsNow(state), { user: 'Kai' }), /\nMira: Affection 40\/100, Trust not set, Desire 0\/100/);
+  state.host.bonds.replies = [...state.host.bonds.replies, ...replies('Mira.Start: Trust 12 (a wary guard)', 1, 1)];
+  assert.deepEqual(bondsNow(state).people.map(person => [person.name, person.values]), [['Pim', { Trust: 32 }], ['Mira', { Affection: 40, Trust: 12 }]]);
 });

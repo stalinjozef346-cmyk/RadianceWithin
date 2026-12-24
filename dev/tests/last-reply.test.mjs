@@ -36,14 +36,16 @@ test('Body: after an edit, a swipe takes the old wound back and the new version 
 
 test('Bonds: the player’s own number stays, the swiped reply’s change goes, and nothing counts twice', () => {
   const project = (v, replies) => projectBonds(storedBonds(v), replies, { fields: v['blockFields.bonds'], absorbed: v['bonds.absorbed'], tail: { index: v['bonds.tailIndex'], keys: v['bonds.tailKeys'] } });
+  // A chat from before 0.5.0, where everybody started at the same values.
   const b = tracker('bonds', project, bondsValues), say = (field, n) => parseBondsReply(`<!--\n<Bonds_Update>\nMira.${field}: ${n > 0 ? '+' : ''}${n} (because of ${field} ${n})\n</Bonds_Update>\n-->`).ops[0];
+  b.values['bonds.base'] = { Affection: 20, Trust: 30, Desire: 0, Tension: 10 };
   const one = at(1, K('b', 'a'), say('Trust', 2)), two = at(3, K('b', 'b'), say('Trust', 3), say('Affection', 1));
   const of = replies => { const mira = b.view(replies).people.find(person => person.name === 'Mira'); return [mira.values.Trust, mira.values.Affection, mira.log.length]; };
   const start = of([one, two]);
   b.edit([one, two], v => { v['bonds.people'] = v['bonds.people'].map(person => ({ ...person, values: { ...person.values, Affection: 80 } })); });
   assert.deepEqual(of([one, two]), [start[0], 80, start[2]]);
   const swiped = [one, at(3, K('b', 'c'), say('Trust', -1))];
-  assert.equal(start[0], 34);
+  assert.equal(start[0], 35);
   assert.deepEqual(of(swiped), [31, 80, 2]);
   assert.deepEqual(of([one, two]), [start[0], 80, start[2]], 'swiped back');
   // Two messages deleted, then a new reply on the same place.

@@ -223,29 +223,32 @@ function renderBonds(bonds, bondsAll) {
   const moved = people.filter(person => !here.includes(person) && person.log?.some(entry => entry.at === at && entry.kind !== 'edit'));
   const near = [...here, ...moved], away = met.length - near.length;
   const everyone = known && away > 0 && bondsAll;
+  // Later than this reply too: in a branch, or once messages were deleted, that is what you set by hand since.
+  const isNow = entry => at !== null && entry.at >= at;
   const stamp = person => person.updatedAt || person.addedAt || 0;
   const listed = known && !everyone ? near : [...met].sort((a, b) => Number(here.includes(b)) - Number(here.includes(a)) || stamp(b) - stamp(a));
   const meters = fields.filter(field => field.type === 'meter' || field.type === 'number'), words = fields.filter(field => !meters.includes(field));
   const choice = (id, label, n, on) => `<button type="button" class="${on ? 'selected' : ''}" data-rp-bonds="${id}" aria-pressed="${on}">${esc(label)} <b>${esc(n)}</b></button>`;
   // Everyone is here, or nobody knows who is: there is nothing to choose.
   const switcher = away > 0 ? `<div class="segmented" role="group" aria-label="Whose bonds are shown">${choice('here', 'In this scene', near.length, !everyone)}${choice('all', 'All characters', met.length, everyone)}</div>` : '';
-  const meter = (field, raw) => { const value = Number.isFinite(Number(raw)) ? Number(raw) : 0, max = Number(field.max) > 0 ? Number(field.max) : 100; return field.type === 'meter'
+  const meter = (field, raw) => { if (raw === null) return `<div class="rp-bond-meter is-plain"><span>${esc(field.label)}</span><strong>Not set</strong></div>`;
+    const value = Number.isFinite(Number(raw)) ? Number(raw) : 0, max = Number(field.max) > 0 ? Number(field.max) : 100; return field.type === 'meter'
     ? `<div class="rp-bond-meter"><span>${esc(field.label)}</span><strong>${esc(shown(Math.round(value * 10) / 10))}<small>/${esc(max)}</small></strong><div class="rp-meter-track" role="meter" aria-label="${esc(field.label)}" aria-valuemin="0" aria-valuemax="${esc(max)}" aria-valuenow="${esc(Math.round(value))}"><span style="width:${Math.max(0, Math.min(100, value / max * 100))}%"></span></div></div>`
     : `<div class="rp-bond-meter is-plain"><span>${esc(field.label)}</span><strong>${esc(shown(Math.round(value * 10) / 10))}</strong></div>`; };
   // How much of an ask counted, and why less, is on the Bonds page.
   const change = entry => {
-    const now = entry.at === at, moved = entry.kind === 'change' ? entry.applied : 0;
+    const now = isNow(entry), moved = entry.kind === 'change' ? entry.applied : 0;
     const said = entry.kind === 'change' ? `${entry.field} ${signed(entry.applied ?? 0)}${entry.major ? ' · turning point' : ''}` : changeText(entry);
     return `<p class="rp-bond-last${!now ? ' is-quiet' : moved > 0 ? ' is-up' : moved < 0 ? ' is-down' : ''}"><strong>${now ? '' : `Message ${esc(entry.at)} · `}${esc(said)}</strong>${entry.reason && entry.kind !== 'edit' ? `<span>${esc(entry.reason)}</span>` : ''}</p>`;
   };
   const row = person => {
-    const log = Array.isArray(person.log) ? person.log : [], now = log.filter(entry => entry.at === at), changes = now.length ? now : log.slice(-1);
+    const log = Array.isArray(person.log) ? person.log : [], now = log.filter(isNow), changes = now.length ? now : log.slice(-1);
     const mood = saidOf(bonds.moods, person.name), opinion = saidOf(bonds.opinions, person.name);
     const side = [mood ? `<div><dt>Mood</dt><dd>${esc(mood)}</dd></div>` : '', opinion ? `<div><dt>Sees you as</dt><dd>${esc(opinion)}</dd></div>` : '', ...words.map(field => { const value = valueOf(person, field); return value ? `<div><dt>${esc(field.label)}</dt><dd>${esc(value)}</dd></div>` : ''; })].join('');
     // Here or not, said while everyone is shown and of somebody who is listed only for what changed.
     const tag = everyone || moved.includes(person) ? (here.includes(person) ? '<span class="rp-character-tag">In the scene</span>' : '<span class="rp-character-tag is-away">Not here</span>') : '';
     return `<article class="rp-bond-row"><div class="rp-bond-side"><header><span class="rp-initial" aria-hidden="true">${esc(initialOf(person.name))}</span><h4>${esc(person.name)}</h4></header>${tag}${side ? `<dl class="rp-bond-words">${side}</dl>` : ''}</div>
-      <div class="rp-bond-main">${meters.length ? `<div class="rp-bond-grid">${meters.map(field => meter(field, valueOf(person, field))).join('')}</div>` : ''}${changes.map(change).join('') || (person.starting ? '<p class="rp-bond-last is-quiet"><span>Starting values. Nothing has changed how they feel about you yet.</span></p>' : '')}</div></article>`;
+      <div class="rp-bond-main">${meters.length && !person.starting ? `<div class="rp-bond-grid">${meters.map(field => meter(field, valueOf(person, field))).join('')}</div>` : ''}${changes.map(change).join('') || (person.starting ? '<p class="rp-bond-last is-quiet"><span>No first impression of you yet.</span></p>' : '')}</div></article>`;
   };
   return `<section class="rp-state-part"><header><h3>${icon('heart')}Bonds</h3><div class="rp-bonds-tools">${switcher}<button type="button" class="btn btn-sm" data-nav="bonds">${icon('pen')}Edit</button></div></header>
     ${listed.length ? `<div class="rp-bond-rows">${listed.map(row).join('')}</div>` : '<div class="rp-panel-empty">Nobody else is in this scene.</div>'}</section>`;

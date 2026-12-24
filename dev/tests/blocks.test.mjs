@@ -98,6 +98,10 @@ test('Thoughts: "None" is none, a second line goes on, and your own character th
   assert.deepEqual(parseChatter('[Rem]: "He looks tired.\nand he hides it badly: I can tell."\nThe baker: Good boy.'), [{ name: 'Rem', text: 'He looks tired. and he hides it badly: I can tell.' }, { name: 'The baker', text: 'Good boy.' }]);
   assert.deepEqual(parseChatter('Subaru: What a day.\nNatsuki Subaru: Hm.\nYou: Hm.\nRem: Dear.', ['Subaru', 'Natsuki Subaru']), [{ name: 'Rem', text: 'Dear.' }]);
   assert.deepEqual(parseChatter('She will never tell him.'), [{ name: '', text: 'She will never tell him.' }]);
+  // SillyTavern takes the sender's own "Mira:" off every line, and cuts a group's reply at another member's "Tomas:".
+  assert.deepEqual(parseChatter('Tomas: Good stew.\nHe stayed.', [], 'Mira'), [{ name: 'Tomas', text: 'Good stew.' }, { name: 'Mira', text: 'He stayed.' }]);
+  assert.deepEqual(parseChatter('- Mira: He stayed\nafter all.\n- Tomas: Good stew.', [], 'Mira'), [{ name: 'Mira', text: 'He stayed after all.' }, { name: 'Tomas', text: 'Good stew.' }]);
+  assert.deepEqual(parseChatter('None', [], 'Mira'), []);
 });
 
 test('A tag is made from any name, and none that means something else in a reply', () => {
@@ -327,4 +331,9 @@ test('While no speaker has a color, the reply is told how to give one', () => {
   const on = { 'addons.color': true, 'dialogueColors.assignments': [] }, first = palettePrompt(on, []);
   assert.match(first, /No speaker has a color yet\. Wrap every spoken quotation[^\n]*<font color="#RRGGBB">"…"<\/font>/);
   assert.doesNotMatch(palettePrompt(on, [{ name: 'Rem', color: '#75BFFF', index: 0 }]), /#RRGGBB">/);
+});
+
+test('Thoughts are asked for in lines that SillyTavern’s trimming of names leaves alone', () => {
+  assert.match(panelPrompt([{ id: 'chatter' }], { user: 'Ari' }), /<NPC_Inner_Chatter>\n- \[Name\]: [^]*starts with "- "/);
+  assert.match(panelPrompt([{ id: 'chatter' }], { user: 'Ari', chatter: 'Name: thought' }), /<NPC_Inner_Chatter>\nName: thought\n[^]*start every line with "- "/);
 });

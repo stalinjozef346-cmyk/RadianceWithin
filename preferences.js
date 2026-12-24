@@ -4,6 +4,8 @@
 // carry over to new chats. What the check ignores does not, for it names the phrasings of one
 // story, nor do the story currencies, for each world has its own money, and tracked story data
 // never does.
+import { normalizeBase, oldStarts } from './ui/bonds-model.js';
+
 export const PREFERENCES_KEY = 'radiance-within:preferences';
 // Each SillyTavern account keeps its own copy; PREFERENCES_KEY is the one earlier versions
 // shared between accounts.
@@ -65,6 +67,22 @@ function retireTags(values, before) {
   const now = new Set(blockTags(values['blockStack.custom'])), gone = before.filter(tag => !now.has(tag));
   if (gone.length) values['blockStack.oldTags'] = [...new Set([...(values['blockStack.oldTags'] ?? []), ...gone])].slice(-60);
 }
+// The starting values in the settings every chat shares, which later settings no longer hold: they
+// are kept beside them, for the chats that were counted from them.
+const startsOf = prefs => { const base = normalizeBase(prefs?.['bonds.base']); return Object.keys(base).length ? base : oldStarts(prefs?.['blockFields.bonds']); };
+export function withStarts(prefs, before) {
+  try {
+    const base = startsOf(JSON.parse(before));
+    return Object.keys(base).length ? JSON.stringify({ ...JSON.parse(prefs), 'bonds.base': base }) : prefs;
+  } catch { return prefs; }
+}
+// The starting values a chat from before 0.5.0 counted its bonds from stay with it: the shared trackers have none.
+export function keepStarts(values, prefs = {}) {
+  if (Object.hasOwn(values, 'bonds.base')) return;
+  for (const base of [startsOf(prefs), oldStarts(values['blockFields.bonds'])]) {
+    if (Object.keys(base).length) { values['bonds.base'] = base; return; }
+  }
+}
 export function shareSettings(serialized, preferences) {
   let state, prefs;
   try { state = JSON.parse(serialized); prefs = JSON.parse(preferences); } catch { return serialized; }
@@ -74,6 +92,7 @@ export function shareSettings(serialized, preferences) {
   const kind = value => Array.isArray(value) ? 'array' : value === null ? 'null' : typeof value;
   const before = blockTags(values['blockStack.custom']);
   let changed = false;
+  keepStarts(values, prefs);
   for (const key of Object.keys(values)) if (OVERRIDE.test(key) && carried(key) && !Object.hasOwn(prefs, key)) { delete values[key]; changed = true; }
   for (const [key, value] of Object.entries(prefs)) {
     if (!carried(key) || Object.hasOwn(values, key) && (same(values[key], value) || kind(values[key]) !== kind(value))) continue;
