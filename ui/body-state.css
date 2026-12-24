@@ -83,7 +83,8 @@
 .bs-workspace .bs-live-worn{display:grid;gap:8px;padding-top:12px;border-top:1px solid #bdd2df14}
 .bs-workspace .bs-live-gear .bs-equipment-top{flex-wrap:wrap;row-gap:0}
 .bs-workspace .bs-live-gear .bs-equipment-top>strong{flex-basis:100%;white-space:normal;overflow-wrap:anywhere}
-.bs-workspace .bs-live-worn dl{display:grid;gap:8px;margin:0}
+.bs-workspace .bs-live-worn dl{display:grid;gap:7px;margin:0}
+:is(.bs-workspace,#radiance-hud-window) .bs-live-worn dl>div,:is(.bs-workspace,#radiance-hud-window) .bs-live-condition{padding:6px 9px;border:1px solid #dce6ef1a;border-radius:7px;background:#c5d6e306}
 .bs-workspace .bs-live-worn dt{color:#9eb3c3;font-size:.6875rem;text-transform:uppercase;letter-spacing:.06em}
 .bs-workspace .bs-live-worn dd{margin:0;color:#e0e7eb;font-size:.8125rem;line-height:1.5;overflow-wrap:anywhere}
 .bs-workspace .bs-live-worn small{color:#7f97a8;font-size:.72rem;line-height:1.5}

@@ -69,7 +69,7 @@ test('Both pages draw the window’s own panels: the same cards, order, words an
   same(it, 'after one more reply');
   // Parts switched off leave both; so does everything when nothing is recorded.
   for (const part of ['season', 'offscreen', 'opinion', 'hands', 'atmosphere', 'threads']) it.act('world:part', { part });
-  assert.doesNotMatch(panel(it.page('world')), /Off screen|Unresolved threads|Atmosphere<|Late autumn/);
+  assert.doesNotMatch(panel(it.page('world')), /Stepped away|Unresolved threads|Atmosphere<|Late autumn/);
   same(it, 'with parts switched off');
 });
 

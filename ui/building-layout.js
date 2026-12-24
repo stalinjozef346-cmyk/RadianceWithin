@@ -1,7 +1,8 @@
 import { badge, esc, bdi, field, icon } from './ui.js';
-import { BUILDING_LIMITS, FURNITURE_TYPES, FLOOR_TYPES, ROOM_KINDS, normalizeBuildingLocations, normalizeBuildingScene, getBuildingLocations, getBuildingScene, getActiveBuilding, createBuildingLocation, makeLocationPack, readLocationPack, mergeLocationPack, levelName, levelOf, levelsOf, LEVEL_RANGE, settleOccupants, findFreeSpot, checkNewOpeningConflicts, PERSON_SPACING, placeFurniture, resizeFurniture, turnFurniture, slideOpening } from './building-model.js';
+import { BUILDING_LIMITS, FURNITURE_TYPES, FLOOR_TYPES, ROOM_KINDS, normalizeBuildingLocations, normalizeBuildingScene, getBuildingLocations, getBuildingScene, getActiveBuilding, nameFloors, createBuildingLocation, makeLocationPack, readLocationPack, mergeLocationPack, levelName, levelOf, levelsOf, LEVEL_RANGE, settleOccupants, findFreeSpot, checkNewOpeningConflicts, PERSON_SPACING, placeFurniture, resizeFurniture, turnFurniture, slideOpening } from './building-model.js';
 import { renderBuildingDiagram, markerLabels, markerInk, zoomLimit, ZOOM_OUT_FLOOR, FIT_ZOOM_FLOOR } from './building-diagram.js';
-import { trackPlaces, savedFor, savedRoomFor, sketchBuilding, sketchRoomId, addRoomTo, redrawBuilding, furnishEmptyRooms, placePeople, placeKey } from './building-track.js';
+import { trackPlaces, savedFor, savedRoomFor, sketchBuilding, sketchRoomId, addRoomTo, redrawBuilding, furnishEmptyRooms, placeKey } from './building-track.js';
+import { placePeople } from './building-people.js';
 import { roomType } from './building-furnish.js';
 import { worldPlaces } from './world-panels.js';
 import { systemOn } from './systems.js';
@@ -13,7 +14,7 @@ let savedLayoutEditor = false, drag = null, suppressClickUntil = 0;
 export function invalidateBuildingTransientState() {
   epoch++; contextVersion++; importRequest++;
   savedLayoutEditor = false; browsing = ''; picks.clear();
-  selectedRooms.clear(); zooms.clear(); floors.clear(); editing.clear(); panel = null;
+  selectedRooms.clear(); zooms.clear(); floors.clear(); editing.clear(); panel = null; nameFloors(false);
 }
 const clone = value => structuredClone(value);
 const outside = () => ({ mode: 'outside', locationId: '', roomId: '', occupants: [] });
@@ -212,7 +213,8 @@ function trackStory(state) {
   // While the World State is off it says nothing about where the story is.
   if (!world.tracking) world = { ...world, location: '', latest: null, history: [], cast: [] };
   const saved = normalizeBuildingLocations(state.values?.['buildingLayout.locations'] ?? []);
-  const { place, buildings } = trackPlaces(world, saved);
+  const { place, buildings, firstIsAbove } = trackPlaces(world, saved);
+  nameFloors(firstIsAbove);
   const plan = building => {
     if (!building) return null;
     const location = savedFor(building, saved);
@@ -232,15 +234,21 @@ function zoomControls(location) {
   return `<div class="bl-zoom" role="group" aria-label="Floor plan zoom">${button(icon('minus'), 'zoom-out', `${data(location)} aria-label="Zoom out" ${zoom <= ZOOM_OUT_FLOOR ? 'disabled' : ''}`, 'bl-square-button')}${button(Math.round(zoom * 100) + '%', 'zoom-reset', `${data(location)} aria-label="Reset plan zoom"`, 'bl-zoom-value')}${button(icon('plus'), 'zoom-in', `${data(location)} aria-label="Zoom in" ${zoom >= zoomLimit(location) ? 'disabled' : ''}`, 'bl-square-button')}${button('Fit', 'zoom-fit', `${data(location)} aria-label="Fit the whole plan in view" title="Fit the whole plan in view"`, 'bl-zoom-value bl-zoom-fit')}</div>`;
 }
 const replyLabel = index => Number.isSafeInteger(index) ? `reply ${index + 1}` : 'the World State';
-function peopleSection(world, drawn = [], left = []) {
+// in: { drawn, left, away } from placePeople, and the plan with your room on it. People who
+// are not in your room are listed on their own, with where they are.
+function peopleSection(world, { drawn = [], left = [], away = [] } = {}, location = null, roomId = '') {
   const people = drawn.length ? drawn : [{ id: 'self', name: '{user}', kind: 'user', color: '#6EA8F5' }, ...world.cast.map((person, index) => ({ id: `person_${index + 1}`, name: person.name, kind: 'known', color: '#85A7BE' }))];
-  const texts = markerLabels(people), notes = new Map(world.cast.map(person => [placeKey(person.name), person.position]));
-  const row = person => {
+  const everyone = [...people, ...left, ...away], texts = markerLabels(everyone), notes = new Map(world.cast.map(person => [placeKey(person.name), person.position]));
+  const elsewhere = person => !!location && person.roomId !== roomId, here = [...people, ...left].filter(person => !elsewhere(person)), others = [...people, ...left].filter(elsewhere);
+  const row = (person, note = '') => {
     const you = person.kind === 'user', where = you ? world.userPosition || world.user || '' : notes.get(placeKey(person.name)) || '';
-    return `<li class="bl-track-person">${marker(person, texts.get(person.id) || '?')}<span class="bl-person-copy"><strong>${esc(you ? 'You' : person.name)}</strong>${where ? `<small>${esc(where)}</small>` : ''}</span></li>`;
+    return `<li class="bl-track-person">${marker(person, texts.get(person.id) || '?')}<span class="bl-person-copy"><strong>${esc(you ? 'You' : person.name)}</strong>${where || note ? `<small>${esc([where.replace(/[\s.,;]+$/u, note ? '' : '$&'), note].filter(Boolean).join(', '))}</small>` : ''}</span></li>`;
   };
+  // A position that does not name the room as the plan does is followed by the plan's name for it.
+  const roomNote = person => { const room = roomFor(location, person.roomId), where = notes.get(placeKey(person.name)) || ''; return !room || placeKey(where).includes(placeKey(room.name)) ? '' : levelOf(room) !== levelOf(roomFor(location, roomId)) ? `${room.name}, ${levelName(levelOf(room))}` : room.name; };
   const crowded = left.length ? `<p class="bl-section-help">${esc(listNames(left.map(person => person.name)))} ${left.length === 1 ? 'is' : 'are'} here too; the room is too small on the plan to draw ${left.length === 1 ? 'them' : 'everyone'}.</p>` : '';
-  return `<section class="bl-inspector-section bl-people"><header class="bl-section-heading"><div><span class="bl-eyebrow">In the scene</span><h2>${people.length} ${people.length === 1 ? 'person' : 'people'}</h2></div></header><p class="bl-section-help">From the World State: you and everyone it lists as present.</p><ul class="bl-person-list">${people.map(row).join('')}${left.map(person => row({ ...person, color: person.color })).join('')}</ul>${crowded}</section>`;
+  const apart = others.length + away.length ? `<div class="bl-people-away"><span class="bl-eyebrow">Not in this room</span><ul class="bl-person-list">${others.map(person => row(person, roomNote(person))).join('')}${away.map(person => row(person, person.note)).join('')}</ul></div>` : '';
+  return `<section class="bl-inspector-section bl-people"><header class="bl-section-heading"><div><span class="bl-eyebrow">In the scene</span><h2>${here.length} ${here.length === 1 ? 'person' : 'people'}${apart ? ' here' : ''}</h2></div></header><p class="bl-section-help">From the World State: you and everyone it lists as present.</p><ul class="bl-person-list">${here.map(person => row(person)).join('')}</ul>${crowded}${apart}</section>`;
 }
 function roomsSection(story, building, plan, currentId, selectedId, compact = false) {
   const rows = building.rooms.slice().sort((a, b) => b.last - a.last).map(room => {
@@ -264,24 +272,25 @@ function planPanel(view, building, room, { here = true, compact = false } = {}) 
   const plan = view.story.plan(building), location = plan.location, currentId = here ? plan.roomOf(room) : '';
   // A room you picked stays picked until the story moves on.
   const pick = picks.get(location.id), selected = pick?.at === placeStamp(view.story) ? pick.roomId : '', selectedId = roomFor(location, selected) ? selected : currentId;
-  let scene = { mode: 'inside', locationId: location.id, roomId: currentId || location.rooms[0].id, occupants: [] }, drawn = [], left = [];
-  if (currentId) ({ scene, drawn, left } = placePeople(location, currentId, view.world.cast, colorLookup(view.state), { name: view.world.user, position: view.world.userPosition }));
+  let scene = { mode: 'inside', locationId: location.id, roomId: currentId || location.rooms[0].id, occupants: [] }, placed = {};
+  if (currentId) placed = placePeople(location, currentId, view.world.cast, colorLookup(view.state), { name: view.world.user, position: view.world.userPosition });
+  if (placed.scene) scene = placed.scene;
   const currentLevel = currentId ? levelOf(roomFor(location, currentId)) : here ? view.story.place.level ?? null : null, level = shownLevel(location, currentLevel ?? 1, placeStamp(view.story));
-  const diagram = renderBuildingDiagram(location, scene, { selectedRoomId: selectedId, zoom: zooms.get(location.id) || 1, idPrefix: 'story-' + location.id, moveHere: false, here: !!currentId, level });
+  const diagram = renderBuildingDiagram(location, scene, { selectedRoomId: selectedId, zoom: zooms.get(location.id) || 1, idPrefix: 'story-' + location.id, moveHere: false, here: !!currentId, level, everyone: [...placed.drawn ?? [], ...placed.left ?? [], ...placed.away ?? []] });
   const missing = here && room && !currentId;
-  if (compact) return { location, level, currentLevel, diagram, missing, people: here ? peopleSection(view.world, drawn, left) : '', rooms: roomsSection(view.story, building, plan, currentId, selectedId, true), selected: selectedId && selectedId !== currentId ? roomFor(location, selectedId) : null, saved: plan.saved };
+  if (compact) return { location, level, currentLevel, diagram, missing, people: here ? peopleSection(view.world, placed, currentId ? location : null, currentId) : '', rooms: roomsSection(view.story, building, plan, currentId, selectedId, true), selected: selectedId && selectedId !== currentId ? roomFor(location, selectedId) : null, saved: plan.saved };
   const unsaved = plan.saved ? building.rooms.filter(item => !plan.roomOf(item)) : [];
   const callout = missing ? `<div class="bl-track-callout">${icon('info')}<span><strong>${esc(room.name)}</strong> is where the story is, but it isn’t on your saved plan of ${esc(location.name)} yet.</span>${trackButton(icon('plus') + `Add ${esc(room.name)}`, 'track-add-room', view.story, `data-building="${esc(building.key)}" data-room="${esc(room.key)}"`, 'btn btn-sm btn-primary')}${unsaved.length > 1 ? trackButton(`Add all ${unsaved.length} missing rooms`, 'track-add-all', view.story, `data-building="${esc(building.key)}"`, 'btn btn-sm') : ''}</div>` : '';
   const bare = plan.saved && !missing && !location.furniture.length && !location.openings.length && !location.rooms.some(item => item.kind === 'hall');
   const flat = plan.saved && !missing && levelsOf(location).length < 2 && building.rooms.some(item => item.level !== 1);
   const plain = bare || flat ? `<div class="bl-track-callout">${icon('info')}<span>${bare ? 'This saved plan has no hallways, doors or furniture yet.' : 'This saved plan has one floor, but the story has been on more.'}</span>${trackButton('Redraw it', 'track-redraw', view.story, `data-building="${esc(building.key)}"`, 'btn btn-sm btn-primary')}</div>` : '';
-  const title = here && currentLevel !== null && level !== currentLevel ? `${levelName(level)} <span>· You are ${currentLevel < 0 ? 'in the basement' : `on the ${levelName(currentLevel)}`}</span>` : here ? (room ? `${esc(room.name)} <span>· You are here</span>` : `${esc(location.name)} <span>· Room not named</span>`) : esc(location.name);
+  const title = here && currentLevel !== null && level !== currentLevel ? `${levelName(level)} <span>· You are ${currentLevel < 0 ? 'in the basement' : `on the ${levelName(currentLevel).toLowerCase()}`}</span>` : here ? (room ? `${esc(room.name)} <span>· You are here</span>` : `${esc(location.name)} <span>· Room not named</span>`) : esc(location.name);
   const eyebrow = plan.saved ? 'Your saved floor plan' : 'Sketch from the story';
   const kind = plan.saved ? `${icon('save')}Saved layout` : `${icon('info')}A sketch: rooms appear as the story visits them. The rest of the building is a guess until you save and edit it.`;
   const selectedRoom = selectedId && selectedId !== currentId ? roomFor(location, selectedId) : null;
   const visit = selectedRoom ? building.rooms.find(item => plan.roomOf(item) === selectedRoom.id) : null;
   const inspect = selectedRoom ? `<section class="bl-inspector-section"><span class="bl-eyebrow">Selected room</span><h2>${esc(selectedRoom.unexplored ? 'Not explored yet' : selectedRoom.name)}</h2><p class="bl-section-help">${selectedRoom.unexplored ? 'The story has not been in here. It appears once it does.' : visit ? `The story was here ${visit.visits === 1 ? 'once' : `${visit.visits} times`}, last in ${esc(replyLabel(visit.last))}.` : selectedRoom.kind === 'hall' ? 'It joins the rooms on this floor.' : 'The story has not been here yet.'}</p></section>` : '';
-  return `<div class="bl-workbench"><section class="bl-plan-panel" aria-label="Floor plan of ${esc(location.name)}"><header class="bl-plan-toolbar"><div><span class="bl-eyebrow">${eyebrow}</span><h2>${title}</h2></div><div class="bl-plan-actions">${zoomControls(location)}</div></header>${callout}${plain}${floorPicker(location, level, currentLevel)}${diagram}<footer class="bl-plan-caption"><span>${roomCount(location)} · ${location.width} × ${location.height} grid units</span><span>${kind}</span></footer></section><aside class="bl-inspector" aria-label="People and rooms">${here ? peopleSection(view.world, drawn, left) : ''}${inspect}${roomsSection(view.story, building, plan, currentId, selectedId)}${here ? otherBuildings(view.story, building.key) : ''}</aside></div>`;
+  return `<div class="bl-workbench"><section class="bl-plan-panel" aria-label="Floor plan of ${esc(location.name)}"><header class="bl-plan-toolbar"><div><span class="bl-eyebrow">${eyebrow}</span><h2>${title}</h2></div><div class="bl-plan-actions">${zoomControls(location)}</div></header>${callout}${plain}${floorPicker(location, level, currentLevel)}${diagram}<footer class="bl-plan-caption"><span>${roomCount(location)} · ${location.width} × ${location.height} grid units</span><span>${kind}</span></footer></section><aside class="bl-inspector" aria-label="People and rooms">${here ? peopleSection(view.world, placed, currentId ? location : null, currentId) : ''}${inspect}${roomsSection(view.story, building, plan, currentId, selectedId)}${here ? otherBuildings(view.story, building.key) : ''}</aside></div>`;
 }
 function storyMessage(art, eyebrow, title, text, extra = '') {
   return `<section class="bl-outside bl-track-empty"><div class="bl-outside-art" aria-hidden="true">${icon(art)}</div><span class="bl-eyebrow">${esc(eyebrow)}</span><h2>${esc(title)}</h2><p>${text}</p>${extra}</section>`;

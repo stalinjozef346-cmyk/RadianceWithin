@@ -2,7 +2,8 @@
 // windows and furniture, and the drawing itself.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sketchBuilding, addRoomTo, redrawBuilding, furnishEmptyRooms, placePeople, sketchRoomId, otherRoom } from '../extension/ui/building-track.js';
+import { sketchBuilding, addRoomTo, redrawBuilding, furnishEmptyRooms, sketchRoomId } from '../extension/ui/building-track.js';
+import { placePeople, otherRoom } from '../extension/ui/building-people.js';
 import { roomType, floorFor, openingsAround, furnishRoom } from '../extension/ui/building-furnish.js';
 import { FURNITURE_TYPES, FLOOR_TYPES, normalizeBuildingLocations, levelOf, levelsOf, levelName } from '../extension/ui/building-model.js';
 import { readFloor, assignFloors, blueprintFor } from '../extension/ui/building-floors.js';
@@ -175,7 +176,7 @@ test('a room too small for furniture is left empty rather than broken', () => {
 test('floors are read from the ways a story names them', () => {
   const cases = { 'upper floor': 'up', 'ground floor': 1, 'first floor': 1, '2nd floor': 2, 'second storey': 2, 'third floor': 3, 'Floor 4': 4, 'basement': -1, 'Roswaal Mansion, basement, wine cellar': -1, 'Roswaal Mansion, cellar': -1, 'downstairs': 'down', 'upstairs': 'up', 'top floor': 'top', 'Guest Room': null, 'Forbidden Library': null, 'Room 12': null };
   for (const [text, level] of Object.entries(cases)) assert.equal(readFloor(text), level, text);
-  assert.deepEqual([levelName(1), levelName(2), levelName(3), levelName(11), levelName(21), levelName(-1)].map(name => name.replace(/ floor$/, '')), ['1st', '2nd', '3rd', '11th', '21st', 'Basement']);
+  assert.deepEqual([levelName(1), levelName(2), levelName(3), levelName(11), levelName(21), levelName(-1)].map(name => name.replace(/ floor$/, '')), ['Ground', '2nd', '3rd', '11th', '21st', 'Basement']);
 });
 
 test('a mansion is a whole building: kitchen downstairs, bedrooms upstairs, the rest unexplored', () => {

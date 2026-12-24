@@ -4,7 +4,7 @@
 // player's belongings, and reports changes in a hidden <World_Update> and
 // <Inventory_Update> block. Nothing is written back here: the workspace reads
 // the active transcript, so swipes, edits and deleted replies count as shown.
-import { cardSignature, cardValue, isPlayerName, normalizeCard, parseWorldReply, partTracked, projectWorld, startingWorld, storedWorld, trackedReplies, worldPrompt, worldReplyEntries, worldValues } from './ui/world-model.js';
+import { cardSignature, cardValue, heardReply, isPlayerName, normalizeCard, parseWorldReply, partTracked, projectWorld, startingWorld, storedWorld, trackedReplies, worldPrompt, worldReplyEntries, worldValues } from './ui/world-model.js';
 import { findStatusBlock, readStatusValues } from './ui/card-status.js';
 import { messageStamp, storyClock } from './ui/world-clock.js';
 import { latestReply, worldChanges } from './ui/world-changes.js';
@@ -24,16 +24,19 @@ export function createWorldReader() {
   return function read(chat, { skip = -1 } = {}) {
     const replies = [];
     if (!Array.isArray(chat)) return replies;
+    let heard = [];
     for (let index = 0; index < chat.length; index++) {
       const message = chat[index];
       if (index === skip || !isStoryReply(message) || typeof message.mes !== 'string' || message.mes.length > 100000) continue;
       let cached = cache.get(message);
       if (!cached || cached.text !== message.mes || cached.swipe !== message.swipe_id) {
-        const parsed = /World_Update|World_State|Inventory_Update/i.test(message.mes) ? parseWorldReply(message.mes) : null;
+        const parsed = /World_Update|World_State|Inventory_Update|<Scene>/i.test(message.mes) ? parseWorldReply(message.mes) : null;
         cached = { text: message.mes, swipe: message.swipe_id, entries: parsed ? worldReplyEntries(message, parsed, 0) : [] };
         cache.set(message, cached);
       }
-      for (const entry of cached.entries) replies.push({ ...entry, index, ...hiddenMark(message) });
+      const world = cached.entries.find(entry => entry.part === 'world');
+      for (const entry of cached.entries) replies.push({ ...entry, index, ...(entry === world && heard.length ? { heard } : {}), ...hiddenMark(message) });
+      if (world) heard = []; else heard = [...heard.slice(-15), { at: index + 1, ...(cached.heard ??= heardReply(message)) }];
     }
     return replies;
   };

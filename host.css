@@ -330,7 +330,7 @@ body:has(#left-nav-panel.openDrawer) :is(#radiance-hud-window.is-docked, #radian
 #radiance-hud-window .rp-ability-known .icon { flex: none; width: 13px; height: 13px; }
 #radiance-hud-window .rp-ability-does { margin: 0; color: #e0e7eb; font-size: .875rem; line-height: 1.6; white-space: pre-line; overflow-wrap: anywhere; }
 #radiance-hud-window .rp-ability dl { display: grid; gap: 5px; margin: 0; }
-#radiance-hud-window .rp-ability dl > div { display: grid; grid-template-columns: 82px minmax(0, 1fr); gap: 10px; font-size: .8125rem; line-height: 1.55; }
+#radiance-hud-window .rp-ability dl > div { display: grid; grid-template-columns: 82px minmax(0, 1fr); gap: 10px; font-size: .8125rem; line-height: 1.55; padding: 5px 9px; border: 1px solid #dce6ef1a; border-radius: 7px; background: #c5d6e306; }
 #radiance-hud-window .rp-ability dt { margin: 0; color: #9fb3c2; font-weight: 400; }
 #radiance-hud-window .rp-ability .is-pro > dt { color: #9fdcae; }
 #radiance-hud-window .rp-ability .is-drawback > dt { color: #f0a0a0; }

@@ -21,18 +21,23 @@ const ROOM_TYPES = [
   ['storage', /\b(storage|store ?rooms?|pantry|larder|cellars?|basement|attic|warehouse|stock ?room|closets?|vaults?|shed|treasury|wine)\b/],
   ['entrance', /\b(entrance|entry|entryway|foyer|lobby|vestibule|reception|atrium|gatehouse|front hall|mudroom)\b/],
   ['stairs', /\b(stairs?|staircase|stairwell|landing)\b/],
-  ['garden', /\b(greenhouse|conservatory|orangery|solarium|garden room|winter garden)\b/],
+  ['garden', /\b(greenhouse|conservatory|orangery|solarium|garden room|winter garden|sun ?room|balcon(y|ies)|terrace|veranda|porch|patio)\b/],
   ['music', /\b(music|piano)\b/],
   ['living', /\b(living|parlou?rs?|lounge|sitting|drawing|salon|family room|day room|tea room|smoking room|recreation|rec room)\b/],
   ['nursery', /\b(nursery|playroom|children'?s room)\b/],
-  ['bedroom', /\b(bed ?rooms?|bed ?chambers?|chambers?|guest rooms?|quarters|suites?|dorm(itor(y|ies))?s?|bunk ?rooms?|cells?|sleeping|boudoir|loft)\b|\w's (room|bedroom)\b/],
+  ['bedroom', /\b(bed ?rooms?|bed ?chambers?|chambers?|guest rooms?|quarters|suites?|dorm(itor(y|ies))?s?|bunk ?rooms?|cells?|sleeping|boudoir|loft)\b|\w's (room|bedroom)\b|\b(?:your|my|our|his|her|their|hotel|motel|rented|spare) rooms?\b/],
   ['great', /\bhalls?\b/],
 ];
 const STAIRS = /\b(stairs?|staircase|stairwell|landing)\b/;
+// "Room 12" of an inn is a bedroom; of a school it is not.
+const LODGING = /\b(inn|tavern|hotel|motel|hostel|lodge|lodgings|ryokan|pub|saloon|guesthouse|dormitory|dorm)\b/;
+export const nameIn = (building, name) => /^(?:the )?rooms?(?: (?:no\.? ?|number |#)?[a-z0-9]{1,4})?$/.test(fold(name)) && LODGING.test(fold(building)) ? `Guest ${name}` : name;
 export function roomType(name, kind = '') {
   const text = fold(name);
   // A stair bay is part of the hallway it opens onto.
   if (kind === 'hall') return STAIRS.test(text) ? 'stairs' : 'hallway';
+  // An attic bedroom has a bed.
+  if (/\b(?:bed ?rooms?|bed ?chambers?)$/.test(text)) return 'bedroom';
   for (const [type, test] of ROOM_TYPES) if (test.test(text)) return type;
   return 'room';
 }
@@ -59,7 +64,7 @@ const GRAND_BUILDING = /\b(mansions?|manors?|palaces?|estates?|villas?|chateaux?
 export function floorFor(room, buildingName = '') {
   if (floorIds.has(room?.floor)) return room.floor;
   const building = fold(buildingName), stone = STONE_BUILDING.test(building), grand = GRAND_BUILDING.test(building);
-  switch (room?.kind === 'hall' ? 'hallway' : roomType(room?.name)) {
+  switch (room?.kind === 'hall' ? 'hallway' : roomType(nameIn(buildingName, room?.name))) {
     case 'hallway': case 'entrance': case 'great': return stone ? 'stone' : grand ? 'marble' : 'wood';
     case 'throne': case 'ballroom': return stone ? 'stone' : 'marble';
     case 'bath': case 'kitchen': case 'infirmary': case 'garden': return 'tile';
@@ -402,14 +407,16 @@ const FURNISH = {
     p.wall('barrel', 1.5, 1.5, 'far', .95);
   },
   tavern(p) {
-    const bar = p.wall('counter', Math.min(8, p.LW * .5), 1.8, 'far', .5, 'Bar counter');
+    // Room behind the bar for whoever serves there; against the wall where the room is shallow.
+    const long = Math.min(8, p.LW * .5), served = p.LD >= 11 && p.put('counter', long, 1.6, (p.LW - long) / 2, p.far === 'north' ? 3.2 : 2.2, 0, 'Bar counter'), bar = served || p.wall('counter', long, 1.8, 'far', .5, 'Bar counter');
     p.wall('barrel', 1.6, 1.6, 'far', .05);
     p.wall('barrel', 1.6, 1.6, 'far', .95);
-    for (const [cu, cv] of [[.25, .5], [.55, .55], [.8, .5], [.35, .8], [.7, .82]]) {
+    p.wall('fireplace', 3.4, 1.4, 'right', served ? .28 : .45);
+    const rows = served ? [[.19, .6], [.5, .6], [.81, .62], [.38, .86], [.7, .86]] : [[.25, .5], [.55, .55], [.8, .5], [.35, .8], [.7, .82]];
+    for (const [cu, cv] of rows) {
       const table = p.center('table', 2.4, 2.4, cu, cv, 0);
-      p.around(table, ['far', 'near'], 1);
+      p.around(table, served ? ['left', 'right'] : ['far', 'near'], 1);
     }
-    p.wall('fireplace', 3.4, 1.4, 'right', .45);
     if (!bar) p.center('counter', 4, 1.6, .5, .3, 0, 'Bar counter');
   },
   entrance(p) {
@@ -466,7 +473,7 @@ function doorWall(around, room) {
 // in the room's own coordinates, without ids. `limit` caps how many.
 export function furnishRoom(location, room, limit = 12) {
   if (limit <= 0 || room.width < 3 || room.height < 3) return [];
-  const around = openingsAround(location, room), type = roomType(room.name, room.kind);
+  const around = openingsAround(location, room), type = roomType(nameIn(location.name, room.name), room.kind);
   const hall = type === 'hallway', bay = type === 'stairs' && room.kind === 'hall';
   if (room.unexplored) return [];
   // A hallway's frame runs along its length; other rooms face away from the door.

@@ -13,7 +13,11 @@
 :is(#radiance-hud-window, .w-live) .rp-character-more:hover { color: #f4d391; background: #e4ecf10b; }
 :is(#radiance-hud-window, .w-live) .rp-character-more .icon { width: 14px; height: 14px; transition: transform .15s; }
 :is(#radiance-hud-window, .w-live) .rp-character.is-open .rp-character-more .icon { transform: rotate(180deg); }
-:is(#radiance-hud-window, .w-live) .rp-character.is-compact dl { gap: 7px; padding: 10px 12px 12px; }
+:is(#radiance-hud-window, .w-live) .rp-character.is-compact dl { gap: 7px; padding: 10px; }
+/* Each detail in a faint frame of its own. The clear border is its margin: a fourth line of a cut text would show in a padding. */
+:is(#radiance-hud-window, .w-live) .rp-character.is-compact dl > div { border: solid transparent; border-width: 5px 9px; border-radius: 7px; background: #c5d6e306; box-shadow: 0 0 0 1px #dce6ef1a; }
+:is(#radiance-hud-window, .w-live) .rp-you.is-compact dl > div { box-shadow: 0 0 0 1px #e5c47b24; }
+:is(#radiance-hud-window, .w-live) .rp-you.is-compact { margin-bottom: 0; }
 :is(#radiance-hud-window, .w-live) .rp-character.is-compact dl > div { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; line-height: 1.55; }
 :is(#radiance-hud-window, .w-live) .rp-character.is-compact.is-open .rp-character-mood { white-space: normal; }
 :is(#radiance-hud-window, .w-live) .rp-character.is-compact.is-open dl > div { display: block; -webkit-line-clamp: unset; line-clamp: none; overflow: visible; }
@@ -73,7 +77,8 @@
 :is(#radiance-hud-window, .w-live) .rp-away strong { color: #e2e5df; }
 :is(#radiance-hud-window, .w-live) .rp-away span { color: #c3d0da; }
 :is(#radiance-hud-window, .w-live) .rp-away small { color: #9fb3c2; font-size: .75rem; }
-:is(#radiance-hud-window, .w-live) .rp-threads { display: grid; gap: 6px; padding-left: 18px; list-style: disc; color: #d3dde3; font-size: .875rem; line-height: 1.6; }
+:is(#radiance-hud-window, .w-live) .rp-threads { display: grid; gap: 7px; padding: 0; list-style: none; color: #d3dde3; font-size: .875rem; line-height: 1.6; }
+:is(#radiance-hud-window, .w-live) .rp-threads > li { padding: 6px 11px; border: 1px solid #dce6ef1a; border-radius: 7px; background: #c5d6e306; }
 :is(#radiance-hud-window, .w-live) .rp-phase-dock { position: sticky; bottom: 0; z-index: 2; margin: 14px -22px -22px; padding: 10px 22px 12px; border-top: 1px solid #dce6ef20; background: linear-gradient(120deg, #fff5da05, transparent), #071722; }
 :is(#radiance-hud-window, .w-live) .rp-phase-dock .w-phases { grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 8px 28px; margin: 0; }
 :is(#radiance-hud-window, .w-live) .rp-phase-dock .w-phase { grid-template-columns: auto minmax(0, 1fr) minmax(90px, 150px); align-items: center; gap: 10px; padding: 0; border: 0; background: none; }

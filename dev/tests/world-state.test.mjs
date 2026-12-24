@@ -232,7 +232,7 @@ test('The pages show story changes, and the author’s first change takes them i
   assert.match(html, /Tracking this chat: last change in reply 9\./);
   assert.match(html, /1 detail was left out because it listed belongings outside the hands/);
   assert.match(html, /2 characters and you/);
-  assert.match(html, /Off screen<\/span><span class="rp-drawer-count">1 person/);
+  assert.match(html, /Stepped away<\/span><span class="rp-drawer-count">1 person/);
   assert.doesNotMatch(html, /Rope|Bread|silver/);
   html = renderStory('inventory', state);
   assert.match(html, /brass key/);

@@ -27,7 +27,13 @@ export const FLOOR_TYPES = metadata([
 export const LEVEL_RANGE = Object.freeze({ lowest: -5, highest: 60 });
 export const levelOf = room => Number.isInteger(room?.level) && room.level !== 0 ? room.level : 1;
 export const levelsOf = location => [...new Set((location?.rooms || []).map(levelOf))].sort((a, b) => a - b);
-export function levelName(level) {
+// "Ground floor" is what the World State's location line calls the first one. A story that
+// has a first floor above it (trackPlaces finds out) counts the others from there.
+let countedFromAbove = false;
+export const nameFloors = fromAbove => { countedFromAbove = !!fromAbove; };
+export function levelName(floor) {
+  if (floor === 1) return 'Ground floor';
+  const level = countedFromAbove && floor > 1 ? floor - 1 : floor;
   if (level < 0) return level === -1 ? 'Basement' : `Basement ${-level}`;
   const tens = level % 100, ending = tens >= 11 && tens <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][level % 10] || 'th';
   return `${level}${ending} floor`;

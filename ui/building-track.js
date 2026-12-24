@@ -7,8 +7,8 @@
 // The reader finds the building and the room in any of these, and a later
 // line that names only a room ("Kitchen") stays in the same building.
 // Nothing here writes: the page draws what this returns.
-import { BUILDING_LIMITS, WALKABLE_FURNITURE, findFreeSpot, levelOf, levelsOf, normalizeBuildingLocations, normalizeBuildingScene, settleOccupants } from './building-model.js';
-import { roomType, roomSize, typeSize, windowsFor, furnishRoom, openingsAround } from './building-furnish.js';
+import { BUILDING_LIMITS, levelOf, levelsOf, normalizeBuildingLocations } from './building-model.js';
+import { nameIn, roomType, roomSize, typeSize, windowsFor, furnishRoom, openingsAround } from './building-furnish.js';
 import { assignFloors, blueprintFor, floorsAgree, moreRooms, readFloor } from './building-floors.js';
 
 const words = list => list.trim().split(/\s*\|\s*/u);
@@ -34,7 +34,9 @@ const ROOM = new Set(words(`room | rooms | bedroom | bedchamber | guestroom | ki
   | balcony | terrace | veranda | porch | conservatory | greenhouse | solar | scullery | larder | buttery | sickroom | classroom
   | taproom | kitchenette | armory | armoury | ballroom | boudoir | cabin | garret | alcove | nook | hall | library | chapel
   | gallery | infirmary | studio | bar | crypt | dungeon | dormitory | dorm | bedside | sitting-room | dining-room | washhouse
-  | laundry | kennel | cloister | refectory | dining | throne | cafeteria | canteen | gym | gymnasium | auditorium | garage | battlements`));
+  | laundry | kennel | cloister | refectory | dining | throne | cafeteria | canteen | gym | gymnasium | auditorium | garage | battlements
+  | treasury | sunroom | playroom | tearoom | cloakroom | strongroom | showroom | reception | atrium | passage | passageway | patio
+  | dungeons | kitchens | undercroft | catacombs`));
 // The open air: no floor plan is drawn for these.
 const OUTDOOR = new Set(words(`outside | outdoors | garden | gardens | courtyard | yard | backyard | grounds | lawn | street | streets
   | road | path | trail | forest | woods | wood | field | fields | meadow | plaza | square | market | marketplace | park | rooftop
@@ -48,6 +50,8 @@ const TOWN = new Set(words('village | town | city | capital'));
 const LAND = new Set(words(`forest | woods | wood | meadow | lake | river | hill | hills | mountain
   | mountains | cliff | cliffs | wilderness | plains | harbor | harbour | docks | camp | campsite | ruins | sea | ocean | desert | swamp`));
 const ROADS = new Set(words('street | streets | road | highway | plaza | square | market | marketplace | park | bridge | alley | pier | dock | beach | shore'));
+// Shared with building-people.js, which reads where each person is.
+export const isBuildingWord = word => BUILDING.has(word), isRoomWord = word => ROOM.has(word), isOutdoorWord = word => OUTDOOR.has(word);
 // Parts of a building that are neither (the east wing, the second floor).
 const ZONE = /\b(?:wing|deck|floor|storey|story|level|side|section|area|part)$/iu;
 
@@ -62,9 +66,20 @@ export const placeKey = text => article(squash(text).toLocaleLowerCase('en-US'))
 const tokens = text => placeKey(text).replace(/'s\b/gu, '').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 const lastWord = text => { const list = tokens(text).filter(word => !/^(?:\d{1,4}[a-z]?|[ivx]{1,4}|[a-z])$/u.test(word)); return list.at(-1) || ''; };
 // "Room 12", "Cell B" and "Hall of Mirrors" count as rooms too.
-const roomStart = /^(?:class\s+\d{1,2}(?:[\s-]?[a-z])?|(?:room|chamber|chambers|hall|cell|suite|ward)\s+(?:\d{1,4}[a-z]?|[a-z]|[ivx]{1,4}|of\b.+))$/iu;
+const roomStart = /^(?:(?:shop|sales|dance|factory|gaming|casino|trading)\s+floor|class\s+\d{1,2}(?:[\s-]?[a-z])?|(?:room|chamber|chambers|hall|cell|suite|ward)\s+(?:\d{1,4}[a-z]?|[a-z]|[ivx]{1,4}|of\b.+))$/iu;
 const clip = (text, max = 80) => text.length > max ? text.slice(0, max - 1).trimEnd() + '…' : text;
 const display = text => { const kept = clip(article(squash(text)).replace(/[.!?]+$/u, '').trim()); return kept.charAt(0).toLocaleUpperCase() + kept.slice(1); };
+
+// "Burnt kitchen" and "candle-lit kitchen" are the kitchen: how a room is just now is no
+// part of its name. "Cold storage" and "Dark Tower" stay whole.
+const STATE = /^(?:(?:half|badly|still|now|once|newly|partly|dimly|softly|barely|faintly|brightly|blood|smoke|snow|dust|water|candle|fire|moon|sun|torch|lamp|lantern|star)[\s-]*)?(?:burn(?:t|ed|ing)|scorched|charred|smoldering|smouldering|ruined|destroyed|wrecked|ransacked|trashed|damaged|collapsed|crumbling|flooded|lit|stained|soaked|filled|covered|darkened|dark|dim|gloomy|shadowy|quiet|silent|hushed|empty|deserted|abandoned|bloody|smoky|dusty|messy|tidy|cluttered|crowded|bustling|busy|noisy|locked|barricaded|steamy|freezing|frozen|chilly|overgrown|repaired|rebuilt)(?:-(?:out|up))?[\s,]+(?=\S)/iu;
+const STATE_AFTER = /\s+(?:(?:now\s+)?(?:in (?:ruins|flames|darkness|disarray|shambles)|on fire|ablaze)|at (?:night|dawn|dusk|midnight|noon|sunset|sunrise))(?=$|\s*[,;(|/>–—-])/giu;
+function withoutState(name) {
+  let text = name;
+  for (let n = 0; n < 3 && STATE.test(text); n++) { const rest = text.replace(STATE, ''); if (!ROOM.has(lastWord(rest)) && !roomStart.test(rest) || /^(?:rooms?|chambers?|places?)$/iu.test(rest)) break; text = rest; }
+  return text;
+}
+const roomKey = name => placeKey(withoutState(squash(name)));
 
 // Saved buildings and rooms are found by name, or by every word of a longer name.
 function byName(list, name, nameOf = item => item.name) {
@@ -138,7 +153,7 @@ function withoutFloor(text, saved) {
 }
 // One part of a location line may hold both: "the kitchen of Alder Inn",
 // "Alder Inn's kitchen", "Roswaal Mansion Guest Room".
-const PART_OF = /^(?:the\s+)?(?:(?:north|south|east|west|old|main|round|bell|clock|watch|royal)(?:ern)?[\s-]+)*(?:tower|stables?|barn|barracks|forge|smithy|keep)$/iu;
+const PART_OF = /^(?:the\s+)?(?:(?:north|south|east|west|old|main|round|bell|clock|watch|royal)(?:ern)?[\s-]+)*(?:tower|stables?|barn|barracks|forge|smithy|keep)$|^(?:the\s+)?(?:(?:upstairs|downstairs|upper|lower|back|small|private|attic|basement|garden|rooftop)\s+)?(?:apartment|flat|penthouse)(?:\s+(?:no\.?\s*|#)?\w{1,4})?$/iu;
 function splitPart(part, saved, guess = true) {
   const text = squash(part).replace(/^(?:(?:you(?:'re| are)|we(?:'re| are)|currently|now)\s+)?(?:inside|in|at|within|into)\s+/iu, '');
   // "on the second floor" and "in the east wing" only say where in the building.
@@ -164,7 +179,7 @@ function splitPart(part, saved, guess = true) {
   const list = bare.split(/\s+/u);
   for (let i = 2; i < list.length; i++) {
     const left = list.slice(0, i).join(' '), right = list.slice(i).join(' ');
-    if (BUILDING.has(lastWord(left)) && !EITHER.has(lastWord(left)) && isRoom(right) && !/^rooms?$/iu.test(right)) return [classify(right, saved), classify(left, saved)];
+    if (BUILDING.has(lastWord(left)) && !EITHER.has(lastWord(left)) && isRoom(right) && !/^rooms?$/iu.test(right)) return [classify(right, saved), { ...classify(left, saved), plain: !/\s\p{Lu}/u.test(left) }];
     if (BUILDING.has(lastWord(left)) && !EITHER.has(lastWord(left)) && classify(right, saved).zone) return [classify(left, saved)];
   }
   return [{ ...classify(withoutSpot(bare, saved), saved), whole: bare }];
@@ -178,15 +193,17 @@ const SEPARATORS = /\s*(?:[,;|>»→⟶⇒•·]|->|=>|\/|\s[-–—]\s|[–—]
 //   elsewhere a place that is neither (a city, a ship, a region)
 //   none      no location at all
 // others: with no building named, the names in the line that are no known kind of place.
-const BELOW = /^(?:the\s+)?(?:basement|cellars?|underground)(?:\s+(?:floor|level))?$/iu;
+const BELOW = /^(?:the\s+)?(?:basement|cellars?|underground|dungeons?)(?:\s+(?:floor|level))?$/iu;
 export function readPlace(value, saved = []) {
-  const line = squash(value).replace(/^(?:current\s+)?(?:location|loc|place)\s*:\s*/iu, '').replace(/[.!?]+$/u, '');
+  const line = squash(value).replace(STATE_AFTER, '').replace(/^(?:current\s+)?(?:location|loc|place)\s*:\s*/iu, '').replace(/[.!?]+$/u, '');
   if (!line || /^(?:unknown|none|n\/a|-+)$/iu.test(line)) return { status: 'none', text: line };
   // Parentheses are one more part: "Guest Room (Roswaal Mansion)".
   const flat = line.replace(/\s*\(([^()]*)\)/gu, ', $1').replace(/\s*\[([^[\]]*)\]/gu, ', $1');
   const cuts = flat.split(SEPARATORS).map(part => part.trim()).filter(Boolean).slice(0, 12);
   let parts = cuts.flatMap(part => splitPart(part, saved));
   if (parts.some(part => part.building && !part.guessed)) parts = cuts.flatMap(part => splitPart(part, saved, false));
+  // "Empty tavern common room, Red Fox Inn": the tavern is what the inn is.
+  if (parts.some(part => part.building && !part.plain)) parts = parts.filter(part => !part.plain || part.savedBuilding);
   // "Bedchamber, east tower, Royal Castle": a plain tower or stable beside a building is a part of it.
   if (parts.some(part => part.building && !PART_OF.test(part.text))) parts = parts.map(part => part.building && !part.savedBuilding && !part.outsideOf && PART_OF.test(part.text) ? { ...part, building: false, zone: true, room: !parts.some(other => other.room) } : part);
   const result = { status: 'elsewhere', text: line, building: '', room: '', near: '', single: parts.length === 1, others: [], savedBuilding: null };
@@ -216,7 +233,7 @@ export function readPlace(value, saved = []) {
     if (!parts.some(part => part.outdoor && !standsIn(part.text, true))) result.others = parts.filter(part => !part.room && !part.outdoor && !part.zone).map(part => display(part.text));
     const each = parts.filter(part => part.room), rooms = each.some(part => !BELOW.test(part.text)) ? each.filter(part => !BELOW.test(part.text)) : each;
     // "Town Hall" alone may be a building; the tracker decides from where the story was.
-    if (rooms.length) return { ...result, status: 'room', room: display(rooms.at(-1).text), either: rooms.length === 1 && rooms[0].either };
+    if (rooms.length) return { ...result, status: 'room', room: display(withoutState(rooms.at(-1).text)), either: rooms.length === 1 && rooms[0].either };
     if (parts.some(part => part.outdoor)) return { ...result, status: 'outside' };
     return result;
   }
@@ -230,6 +247,7 @@ export function readPlace(value, saved = []) {
   // The room is the named room nearest the building; a tie goes to the later part.
   const near = parts.map((part, index) => ({ part, index })).filter(({ part, index }) => index !== at && !named.has(part) && (part.room || part.outdoor && !standsIn(part.text, index > at) || savedRoom(building.savedBuilding, part.text)))
     .sort((a, b) => Math.abs(a.index - at) - Math.abs(b.index - at) || a.index - b.index);
+  if (named.size) result.below = true;
   const inner = near.find(({ part }) => !part.outdoor || part.room);
   const open = near.find(({ part }) => part.outdoor && !part.room);
   if (open && (!inner || Math.abs(open.index - at) < Math.abs(inner.index - at))) return { ...result, status: 'outside', near: result.building, building: '' };
@@ -237,7 +255,7 @@ export function readPlace(value, saved = []) {
     // A room saved under the longer name ("Hallway outside the kitchen") is still found by it.
     const named = building.savedBuilding?.rooms?.filter(room => inner.part.whole && placeKey(room.name) === placeKey(inner.part.whole)) ?? [];
     const match = named.length === 1 ? named[0] : savedRoom(building.savedBuilding, inner.part.text);
-    result.room = display(match?.name || inner.part.text);
+    result.room = display(match?.name || withoutState(inner.part.text));
   }
   return { ...result, status: 'inside' };
 }
@@ -246,7 +264,7 @@ export function readPlace(value, saved = []) {
 function savedRoom(location, name) {
   if (!location) return null;
   const rooms = location.rooms.filter(room => !room.unexplored);
-  return rooms.find(room => placeKey(room.name) === placeKey(name)) ?? byName(rooms, name);
+  return rooms.find(room => placeKey(room.name) === placeKey(name)) ?? rooms.find(room => roomKey(room.name) === roomKey(name)) ?? byName(rooms, name);
 }
 // A building has several of these, so one on another floor is another room.
 const REPEATED = new Set(['hallway', 'stairs', 'bath', 'bedroom', 'storage', 'room']);
@@ -278,6 +296,11 @@ export function trackPlaces({ history = [], location = '', latest = null } = {},
     .slice(-600);
   const now = typeof location === 'string' ? location.trim() : '';
   if (now && (!lines.length || squash(lines.at(-1).value) !== squash(now))) lines.push({ index: Number.isSafeInteger(latest) ? latest : null, value: now });
+  // "Ground floor" and "first floor" for different rooms are two floors, the first one up;
+  // for the same room they are one.
+  const onFloor = test => new Set(lines.filter(line => test.test(line.value)).map(line => line.value)), roomsOn = values => new Set([...values].map(value => placeKey(readPlace(value, known).room)).filter(Boolean));
+  const ground = onFloor(/\bground[\s-]+(?:floor|level)\b/iu), first = ground.size ? onFloor(/\b(?:first|1st)[\s-]+(?:floor|storey)\b/iu) : new Set();
+  const grounds = first.size ? roomsOn(ground) : null, up = !!grounds && ![...roomsOn(first)].some(room => grounds.has(room));
   const buildings = [];
   let inside = null, place = { status: 'none', text: '', index: null };
   const findBuilding = (name, savedBuilding) => {
@@ -292,7 +315,7 @@ export function trackPlaces({ history = [], location = '', latest = null } = {},
     return found;
   };
   for (const line of lines) {
-    const read = readPlace(line.value, known), floor = readFloor(line.value);
+    const read = readPlace(line.value, known), floor = readFloor(line.value, up) ?? (read.below ? -1 : null);
     let building = null, inferred = false;
     if (read.status === 'inside') building = findBuilding(read.building, read.savedBuilding);
     // "Common room, Copper Lantern" is in the Copper Lantern inn of an earlier line.
@@ -326,7 +349,7 @@ export function trackPlaces({ history = [], location = '', latest = null } = {},
     const highest = Math.max(2, ...place.building.rooms.map(room => room.level));
     place.level = place.room?.level ?? (Number.isInteger(place.floor) ? place.floor : { up: 2, top: highest, down: 1 }[place.floor] ?? null);
   }
-  return { place, buildings: buildings.slice(-BUILDING_LIMITS.locations) };
+  return { place, buildings: buildings.slice(-BUILDING_LIMITS.locations), firstIsAbove: up };
 }
 
 // The saved building for a tracked one, if it still exists.
@@ -340,7 +363,7 @@ const isPassage = name => /^(?:main\s+)?(?:hallway|corridor|passage(?:way)?)(?:\
 export function savedRoomFor(location, room) {
   if (!location || !room) return null;
   const rooms = location.rooms.filter(item => !item.unexplored), key = placeKey(clip(room.name));
-  const same = rooms.filter(item => placeKey(item.name) === key), here = same.find(item => levelOf(item) === room.level);
+  const named = rooms.filter(item => placeKey(item.name) === key), same = named.length ? named : rooms.filter(item => roomKey(item.name) === roomKey(key)), here = same.find(item => levelOf(item) === room.level);
   if (here) return here;
   const passage = isPassage(room.name) && rooms.find(item => levelOf(item) === room.level && isPassage(item.name));
   if (passage) return passage;
@@ -366,31 +389,40 @@ function bandLayout(specs, scale) {
   const bands = [];
   for (let index = 0; index < specs.length; index += PER_BAND) bands.push(specs.slice(index, index + PER_BAND));
   if (!bands.length) bands.push([]);
-  const spine = bands.length > 1 ? HALL : 0, size = spec => ({ w: Math.max(5, Math.round(spec.width * scale)), h: Math.max(5, Math.round(spec.height * scale)) });
+  const spine = bands.length > 1 ? HALL : 0, high = spec => Math.max(5, Math.round(spec.height * scale));
+  // A closet or a bathroom as deep as the hall beside it stays narrow, so it is not as big as one.
+  const small = spec => spec.type === 'storage' || spec.type === 'bath', wide = (spec, deep) => { const w = Math.max(5, Math.round(spec.width * scale)); return small(spec) ? Math.min(w, Math.max(6, Math.round(w * high(spec) * 1.25 / deep))) : w; };
   const rooms = [], halls = [];
   let y = 0, width = 0;
-  bands.forEach(list => {
+  bands.forEach(band => {
+    const list = band.filter(spec => !spec.extra);
     const top = list.filter((_, index) => index % 2 === 0), bottom = list.filter((_, index) => index % 2 === 1);
-    const sum = side => side.reduce((total, spec) => total + size(spec).w, 0), depth = side => side.length ? Math.max(...side.map(spec => size(spec).h)) : 0;
+    const depth = side => side.length ? Math.max(...side.map(high)) : 0, sum = side => side.reduce((total, spec) => total + wide(spec, depth(side)), 0);
     const length = Math.max(12, sum(top), sum(bottom));
     // The shorter side's rooms widen a little; past that the hallway runs on
     // beside open ground, unless only a sliver would be left.
     const place = (side, y0, deep, row) => {
-      const total = sum(side), stretch = Math.min(1.3, length / Math.max(1, total));
+      const kept = side.filter(small).reduce((total, spec) => total + wide(spec, deep), 0), stretch = Math.min(1.3, (length - kept) / Math.max(1, sum(side) - kept));
       let x = spine;
       side.forEach((spec, index) => {
-        let w = Math.round(size(spec).w * stretch);
+        let w = small(spec) ? wide(spec, deep) : Math.round(wide(spec, deep) * stretch);
         if (index === side.length - 1 && spine + length - (x + w) < 4) w = spine + length - x;
         rooms.push({ spec, x, y: y0, width: w, height: deep, row });
         x += w;
       });
+      return x;
     };
-    place(top, y, depth(top), 'top');
-    const hallY = y + depth(top);
-    halls.push({ x: spine, y: hallY, width: length, height: HALL });
-    place(bottom, hallY + HALL, depth(bottom), 'bottom');
+    const hallY = y + depth(top), rows = [{ row: 'top', y: y, deep: depth(top), end: place(top, y, depth(top), 'top') }, { row: 'bottom', y: hallY + HALL, deep: depth(bottom), end: place(bottom, hallY + HALL, depth(bottom), 'bottom') }];
+    // A room the building was not expected to have goes at the end of a side, so the others stay where they are.
+    for (const spec of band.filter(item => item.extra)) {
+      const side = rows.filter(item => item.deep).sort((a, b) => a.end - b.end)[0], w = Math.max(6, small(spec) ? wide(spec, side.deep) : Math.round(wide(spec, side.deep) * high(spec) / side.deep));
+      rooms.push({ spec, x: side.end, y: side.y, width: w, height: side.deep, row: side.row });
+      side.end += w;
+    }
+    const long = Math.max(spine + length, ...rows.map(item => item.end));
+    halls.push({ x: spine, y: hallY, width: long - spine, height: HALL });
     y = hallY + HALL + depth(bottom);
-    width = Math.max(width, spine + length);
+    width = Math.max(width, long);
   });
   if (spine) halls.push({ x: 0, y: halls[0].y, width: HALL, height: halls.at(-1).y + HALL - halls[0].y, spine: true });
   return { width, height: y, rooms, halls };
@@ -432,7 +464,8 @@ const doorTo = (room, wall) => {
 // The free place that suits a room: one meant for its kind, then a plain one,
 // then the nearest in size.
 function placeFor(slots, size) {
-  const open = slots.filter(slot => !slot.name), area = slot => Math.abs(slot.width * slot.height - size.width * size.height);
+  // The room behind the front door stays an entrance hall.
+  const open = slots.filter(slot => !slot.name && (slot.type !== 'entrance' || size.type === 'entrance')), area = slot => Math.abs(slot.width * slot.height - size.width * size.height);
   return open.find(slot => slot.type === size.type) ?? open.find(slot => slot.type === 'room') ?? open.sort((a, b) => area(a) - area(b))[0] ?? null;
 }
 // Each floor of the building: { level, slots, halls, stairs }, where a slot
@@ -445,10 +478,13 @@ function floorsOf(name, visited) {
   for (const [level, types] of blueprintFor(name, visited)) floor(level, types);
   floor(1);
   visited.forEach((room, order) => {
-    const at = floor(room.level, moreRooms(room.level, room.name)), size = roomSize(room.name);
+    const at = floor(room.level, moreRooms(room.level, room.name)), size = roomSize(nameIn(name, room.name));
     if (size.type === 'hallway' && at.halls.length < hallCount(at.slots)) { at.halls.push(room.name); return; }
     if (size.type === 'stairs' && !at.stairs) { at.stairs = room.name; return; }
     let slot = placeFor(at.slots, size);
+    // A chapel does not fit a closet's place, nor a pantry a kitchen's: that takes one more room.
+    const fits = slot && (slot.type === size.type || slot.width * slot.height >= size.width * size.height * .6 && slot.width * slot.height <= size.width * size.height * 2);
+    if (slot && !fits && at.slots.length < PER_BAND) at.slots.push(slot = { ...typeSize(size.type), extra: true });
     if (!slot) { at.slots.push(...[size.type, ...moreRooms(room.level, room.name).slice(1)].map(typeSize)); slot = placeFor(at.slots, size); }
     Object.assign(slot, { name: room.name, order });
   });
@@ -587,9 +623,16 @@ function sharedWall(room, other, least) {
 
 function addDoor(location, room, meet) {
   const along = meet.to - meet.from, width = Math.round(Math.min(DOOR, along - .4) * 20) / 20;
+  // Clear of what already stands on either side of the wall, where there is such a place.
+  const first = Math.floor((meet.from + Math.min(1.5, (along - width) / 2)) * 20) / 20, level = floorOf(location, levelOf(room)).rooms;
+  const pieces = location.furniture.filter(item => item.type !== 'rug' && item.type !== 'stairs').map(item => { const owner = level.find(other => other.id === item.roomId); return owner && { x: owner.x + item.x, y: owner.y + item.y, width: item.width, height: item.height }; }).filter(Boolean);
+  const flat = meet.wall === 'north' || meet.wall === 'south', line = meet.wall === 'north' ? room.y : meet.wall === 'south' ? room.y + room.height : meet.wall === 'west' ? room.x : room.x + room.width;
+  const clear = at => { const from = (flat ? room.x : room.y) + at; return pieces.every(item => { const [a, long, b, deep] = flat ? [item.x, item.width, item.y, item.height] : [item.y, item.height, item.x, item.width]; return a >= from + width || a + long <= from || b >= line + 1.6 || b + deep <= line - 1.6; }); };
+  let offset = first;
+  if (!clear(first)) for (let at = meet.from + .2; at + width <= meet.to - .2 + 1e-8; at += .25) if (clear(at)) { offset = Math.round(at * 20) / 20; break; }
   let id = `door_${room.id}`.slice(0, 74), n = 1;
   while (location.openings.some(item => item.id === id)) id = `${`door_${room.id}`.slice(0, 74)}_${++n}`;
-  location.openings.push({ id, roomId: room.id, type: 'door', wall: meet.wall, width, offset: Math.floor((meet.from + Math.min(1.5, (along - width) / 2)) * 20) / 20 });
+  location.openings.push({ id, roomId: room.id, type: 'door', wall: meet.wall, width, offset });
 }
 
 const PLAIN_HALL = /^(hallway|main hall|stairs)( \d+)?$/iu;
@@ -653,7 +696,7 @@ function brickUp(next, room) {
 // place of a room not explored yet, or goes beside a hallway, past the end of
 // one, or on any free floor. It gets a door, windows and furniture.
 export function addRoomTo(location, name, level = null) {
-  const label = clip(display(name)), size = roomSize(label), next = structuredClone(location);
+  const label = clip(display(name)), size = roomSize(nameIn(location.name, label)), next = structuredClone(location);
   const at = Number.isInteger(level) && level ? level : assignFloors(location.name, [{ name: label }])[0];
   if (!levelsOf(next).includes(at)) startFloor(next, at);
   const way = size.type === 'hallway' || size.type === 'stairs';
@@ -711,123 +754,4 @@ export function furnishEmptyRooms(location) {
   fitOut(next, new Set(empty.map(room => room.id)));
   next.revision = (location.revision || 1) + 1;
   return { location: next, rooms: empty.filter(room => next.furniture.some(item => item.roomId === room.id)).length };
-}
-
-// You and everyone the World State has in the scene, in the current room.
-export const PEOPLE_COLORS = ['#E88187', '#7FC8A9', '#E9B872', '#BB96E8', '#6FC3DF', '#F29E6D', '#D7A1C8', '#A8C97F', '#F2D16B', '#8FD3C1', '#E3A0A0'];
-// What a position in the World State can name, and the pieces it may mean.
-const THINGS = [
-  ['window', /\b(windows?|window ?sill|curtains?)\b/], ['door', /\b(doors?|doorway|threshold|entrance)\b/],
-  ['bed', /\b(bed|bedside|mattress|cot|bunk|headboard)\b/], ['sofa', /\b(sofa|couch|settee|divan|chaise)\b/, 'armchair'],
-  ['armchair', /\b(arm ?chairs?|throne)\b/, 'chair', 'sofa'], ['chair', /\b(chairs?|seat|stool)\b/, 'armchair', 'sofa', 'bench'],
-  ['desk', /\b(desk|writing table)\b/, 'table'], ['table', /\b(tables?|altar)\b/, 'desk'], ['bookshelf', /\b(book ?shel(f|ves)|bookcases?|shel(f|ves)|bookstacks?)\b/, 'cabinet'],
-  ['wardrobe', /\b(wardrobe|closet|armoire)\b/, 'cabinet'], ['cabinet', /\b(cabinets?|dresser|cupboards?|sideboard|racks?)\b/, 'wardrobe', 'counter'],
-  ['stove', /\b(stove|oven|cooker|hob|range)\b/, 'fireplace'], ['fireplace', /\b(fire ?place|hearth|fire|mantel(piece)?)\b/, 'stove'], ['sink', /\b(sink|wash ?basin|basin)\b/, 'counter'],
-  ['counter', /\b(counters?|worktop|bar)\b/, 'table'], ['bath', /\b(bath|bath ?tub|tub)\b/], ['bench', /\b(bench|pews?)\b/, 'chair'], ['piano', /\bpiano\b/],
-  ['stairs', /\b(stairs?|staircase|steps)\b/], ['barrel', /\bbarrels?\b/], ['crate', /\b(crates?|chest|trunk)\b/], ['plant', /\bplants?\b/], ['rug', /\b(rug|carpet|mat)\b/],
-];
-const SEATED = /\b(sit(s|ting)?|sat|seated|lying|lies|lay(ing)?|sleep(s|ing)?|asleep|rest(s|ing)?|reclin\w*|lounging|perched|curled|tucked|propped|slumped|soaking|bathing)\b|\bin (the |his |her |their |a )?([a-z]+ )?(bed|armchair|chair|bath|bathtub)\b/;
-const SEATS = new Set(['bed', 'sofa', 'armchair', 'chair', 'bench', 'bath']);
-// Where the World State puts someone in a room ("standing by the window",
-// "sitting in the armchair near the bookshelves"): { x, y, on } in the room's
-// own units, with `on` when they are on the piece itself; null when it does
-// not say, or the plan has no such thing.
-// near: where the person they are beside is, or null.
-export function namedSpot(location, room, position, taken = () => false, near = null) {
-  // What someone faces or looks at is not where they are.
-  const text = squash(position).toLowerCase().split(/\b(?:facing|towards?|looking|gazing|staring|watching|turned|back to|away from|across from|opposite)\b/u)[0];
-  if (!text.trim()) return null;
-  const pieces = location.furniture.filter(item => item.roomId === room.id), around = openingsAround(location, room);
-  const found = THINGS.map(([type, test, ...others]) => ({ at: text.search(test), types: [type, ...others], beside: /\bbedside\b/.test(text) })).filter(item => item.at >= 0).sort((a, b) => a.at - b.at);
-  for (const { types, beside } of found) for (const type of types) {
-    if (type === 'window' || type === 'door') {
-      const spot = around.filter(item => item.type === type).map(item => {
-        const along = item.offset + item.width / 2;
-        return item.wall === 'north' ? { x: along, y: 2.4 } : item.wall === 'south' ? { x: along, y: room.height - 1.2 } : item.wall === 'west' ? { x: 1.2, y: along } : { x: room.width - 1.2, y: along };
-      }).find(item => !taken(item));
-      if (spot) return { ...spot, on: false };
-      continue;
-    }
-    const named = pieces.filter(item => item.type === type).map(item => ({ x: item.x + item.width / 2, y: item.y + item.height / 2 }));
-    if (!named.length) continue;
-    const seat = !beside && SEATS.has(type) && SEATED.test(text) ? named.find(item => !taken(item)) : null;
-    if (seat) return { ...seat, on: true };
-    // Seated at a table or desk: on one of the chairs drawn up to it.
-    if ((type === 'table' || type === 'desk') && SEATED.test(text)) {
-      const tables = pieces.filter(item => item.type === type), to = near || named[0];
-      const chairs = pieces.filter(item => SEATS.has(item.type) && item.type !== 'bed' && tables.some(table => item.x < table.x + table.width + .8 && item.x + item.width > table.x - .8 && item.y < table.y + table.height + .8 && item.y + item.height > table.y - .8))
-        .map(item => ({ x: item.x + item.width / 2, y: item.y + item.height / 2 })).sort((a, b) => Math.hypot(a.x - to.x, a.y - to.y) - Math.hypot(b.x - to.x, b.y - to.y));
-      const chair = chairs.find(item => !taken(item));
-      if (chair) return { ...chair, on: true };
-    }
-    return { ...named[0], on: type === 'rug' };
-  }
-  return /\b(cent(er|re)|middle)\b/.test(text) ? { x: room.width / 2, y: room.height / 2, on: false } : null;
-}
-// The explored room, other than theirs, that someone's position says they are
-// in ("standing inside the guest room by the door"); null for anyone else.
-export function otherRoom(location, room, position) {
-  const text = ` ${tokens(position).join(' ')} `, says = item => { const name = tokens(item.name).join(' '); return name && new RegExp(` (?:in|inside|within) (?:(?:the|his|her|their|a|an) )?${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} `, 'u').test(text); };
-  if (!text.trim() || says(room)) return null;
-  return location.rooms.find(item => item !== room && !item.unexplored && item.kind !== 'hall' && says(item)) || null;
-}
-// you: { name, position }, from the World State.
-export function placePeople(location, roomId, people = [], colorOf = () => '', you = {}) {
-  const room = location.rooms.find(item => item.id === roomId);
-  if (!room) return { scene: null, drawn: [], left: [] };
-  const list = people.slice(0, BUILDING_LIMITS.occupants - 1);
-  const colors = new Set();
-  const occupants = [{ id: 'self', name: '{user}', kind: 'user', color: '#6EA8F5', roomId, x: room.width / 2, y: room.height / 2 },
-    ...list.map((person, index) => {
-      let color = (colorOf(person.name) || '').toUpperCase();
-      if (!/^#[0-9A-F]{6}$/u.test(color) || colors.has(color)) color = PEOPLE_COLORS.find(item => !colors.has(item)) || PEOPLE_COLORS[index % PEOPLE_COLORS.length];
-      colors.add(color);
-      return { id: `person_${index + 1}`, name: clip(person.name), kind: 'known', color, roomId, x: room.width / 2, y: room.height / 2 };
-    })];
-  const scene = normalizeBuildingScene({ mode: 'inside', locationId: location.id, roomId, occupants }, [location]);
-  // Everyone is placed fresh: well clear of furniture where the room allows it,
-  // then beside it, then wherever there is floor.
-  // The back wall's face counts as taken, so nobody hides the room's name.
-  const spaces = new Map(), spaceOf = id => {
-    if (!spaces.has(id)) {
-      const space = location.rooms.find(item => item.id === id);
-      const pieces = [...location.furniture.filter(item => item.roomId === id && !WALKABLE_FURNITURE.has(item.type) && !(space.kind === 'hall' && item.type === 'stairs')), ...(space.height >= 5 ? [{ roomId: id, type: 'wall', x: 0, y: 0, width: space.width, height: 1.4 }] : [])];
-      const roomy = { ...location, furniture: pieces.map(item => ({ ...item, x: item.x - .55, y: item.y - .55, width: item.width + 1.1, height: item.height + 1.1 })) };
-      spaces.set(id, { plans: [roomy, { ...location, furniture: pieces }], onFloor: spot => pieces.every(item => spot.x < item.x || spot.x > item.x + item.width || spot.y < item.y || spot.y > item.y + item.height) });
-    }
-    return spaces.get(id);
-  };
-  const placed = [], away = (spot, id = roomId) => placed.every(other => other.roomId !== id || Math.hypot(other.x - spot.x, other.y - spot.y) >= 1.9);
-  const settle = (person, near = person) => {
-    const { plans, onFloor } = spaceOf(person.roomId), spots = plans.map(plan => findFreeSpot(plan, person.roomId, near, placed)).filter(Boolean);
-    placed.push({ ...person, ...(spots.find(spot => onFloor(spot) && away(spot, person.roomId)) || spots.at(-1)) });
-  };
-  // People whose place the World State names go there first, then those beside
-  // someone already placed, then everyone else.
-  const position = person => (person.kind === 'user' ? you.position : list[Number(person.id.slice(7)) - 1]?.position) || '';
-  const called = person => person.kind === 'user' ? you.name : person.name;
-  const partner = (person, others) => {
-    const text = ` ${tokens(position(person)).join(' ')} `;
-    return position(person) ? others.find(other => { if (other === person || other.roomId !== person.roomId) return false; const name = tokens(called(other) || ''); return name.length && text.includes(` ${name[0]} `); }) : null;
-  };
-  const waiting = [];
-  for (const each of scene.occupants) {
-    // You are always in the current room; the story follows you.
-    const place = each.kind !== 'user' && otherRoom(location, room, position(each)) || room, person = place === room ? each : { ...each, roomId: place.id, x: place.width / 2, y: place.height / 2 };
-    const spot = position(person) ? namedSpot(location, place, position(person), at => !away(at, place.id), partner(person, placed)) : null;
-    if (!spot) waiting.push(person);
-    else if (spot.on && away(spot, place.id)) placed.push({ ...person, x: spot.x, y: spot.y });
-    else settle(person, spot);
-  }
-  // Someone named beside a person who is still waiting comes after that person.
-  while (waiting.length) {
-    const next = waiting.find(person => partner(person, placed)) || waiting.find(person => !partner(person, waiting)) || waiting[0];
-    waiting.splice(waiting.indexOf(next), 1);
-    settle(next, partner(next, placed) || next);
-  }
-  placed.sort((a, b) => scene.occupants.findIndex(item => item.id === a.id) - scene.occupants.findIndex(item => item.id === b.id));
-  const settled = settleOccupants(location, { ...scene, occupants: placed });
-  const left = new Set(settled.unplaced.map(person => person.id));
-  const drawn = settled.scene.occupants.filter(person => !left.has(person.id));
-  return { scene: { ...settled.scene, occupants: drawn }, drawn, left: settled.unplaced };
 }

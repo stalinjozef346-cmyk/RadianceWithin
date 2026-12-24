@@ -77,7 +77,7 @@ test('a <World_State> first fill is read in a hidden comment or the final Blocks
   const hidden = parseWorldReply('*The harbor is loud.*\n<!--\n<World_State>\nLoc: The harbor\nMira.Mood: Calm\n</World_State>\n-->');
   assert.equal(hidden.blocks.length, 1);
   assert.equal(hidden.blocks[0].part, 'world');
-  assert.deepEqual(hidden.ops.map(op => op.op), ['scene', 'set']);
+  assert.deepEqual(hidden.ops.map(op => op.op), ['scene', 'set', 'whole']);
   // Megumin Suite is replaced, so the preset's own envelope carries a first fill too (live finding, 2026-12-09).
   const enveloped = parseWorldReply('*The harbor is loud.*\n<Blocks>\n<World_State>\nLoc: The harbor\n</World_State>\n</Blocks>');
   assert.equal(enveloped.blocks.length, 1);

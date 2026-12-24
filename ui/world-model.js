@@ -27,7 +27,7 @@
 // story has done so far into the stored values (see absorbed keys).
 import { BLOCK_PLACEMENT, locateHiddenBlocks, replyKey, takenIn } from './reply-blocks.js';
 import { addMinutes, clockLine, clockMinutes, clockValue, dateParts, formatClock, latestOf, rollDate, splitTime, storyClock, withinPart } from './world-clock.js';
-import { nameBook, nameLine, namingRule, underName } from './story-names.js';
+import { isDescribed, nameBook, nameLine, namingRule, underName } from './story-names.js';
 
 export const WORLD_KEY = /^w[0-9a-f]{16}$/;
 export const WORLD_ABSORBED_MAX = 20000;
@@ -50,6 +50,8 @@ export const SEASON_NAMES = Object.freeze(['Early spring', 'Spring', 'Late sprin
 // each dropping out once this many messages pass without them coming back.
 export const OFFSCREEN_LIMIT = 4;
 export const OFFSCREEN_LAPSE = 16;
+// Somebody no reply spoke of for this many messages is no longer in the scene.
+const STILL_HERE = 16;
 const FIELD = {
   outfit: { id: 'outfit', line: 'Outfit', label: 'Outfit', size: 160 },
   position: { id: 'position', line: 'Position', label: 'Position', size: 160 },
@@ -260,9 +262,10 @@ export function normalizeCast(value, { strict = false } = {}) {
     seen.add(fold(name));
     const person = { name, present: item.present !== false, note: text(item, 'note', 160, path, strict) };
     for (const field of NPC_FIELDS) person[field.id] = field.id === 'hands' ? handsValue(text(item, field.id, field.size, path, strict)) : text(item, field.id, field.size, path, strict);
-    for (const key of ['addedAt', 'updatedAt']) if (Number.isSafeInteger(item[key]) && item[key] > 0) person[key] = item[key];
+    for (const key of ['addedAt', 'updatedAt', 'seenAt']) if (Number.isSafeInteger(item[key]) && item[key] > 0) person[key] = item[key];
     // When someone stepped away, counted in messages, so they drop out if they do not come back.
     if (!person.present && Number.isSafeInteger(item.awayAt) && item.awayAt > 0) person.awayAt = item.awayAt;
+    if (!person.present && typeof item.place === 'string' && item.place) person.place = clip(item.place, SIZE.location);
     result.push(person);
   }
   return result;
@@ -527,11 +530,30 @@ function offscreenEntries(value) {
   return entries;
 }
 
-function worldOps(body, dropped) {
+// "Time: Night | Loc: Tavern | Wx: Rain" is three lines; a pipe inside one value is not.
+function sceneCells(line) {
+  if (!line.includes('|')) return [line];
+  const cells = line.split(/\s*\|\s*/), labelled = cells.filter(cell => Object.hasOwn(SCENE_ALIAS, squash(/^[\s*_-]*([^:：]{1,24})[:：]/.exec(plainLine(cell))?.[1] ?? '').toLowerCase()));
+  return labelled.length > 1 && labelled.length === cells.length ? cells : [line];
+}
+// "- Mira" on a line of its own, as Megumin Suite wrote someone who left.
+const GONE_LINE = /^\s*[-–—]\s+(\p{Lu}[^:=|.]{1,60})$/u;
+const NO_THREADS = /^(?:none|nothing|no|n\/a|nil|[-–—]+|no (?:new |open |other )*threads?|none (?:new|open|yet|so far))[.!]?$/i;
+// whole: a <World_State>, where every dash is a bullet.
+function worldOps(body, dropped, whole = false) {
   const ops = [];
-  for (const line of body.split('\n')) {
+  let heading = false, listing = false;
+  for (const line of body.split('\n').flatMap(sceneCells)) {
     const clean = plainLine(line);
     if (!clean || UNCHANGED.test(clean)) continue;
+    // "Threads:" with one thread on each line below it.
+    if (/^threads:$/i.test(clean)) { heading = listing = true; continue; }
+    const under = listing ? /^\s*(?:[-–—•*]|#?\d{1,2}[.):])\s+(.+)$/.exec(line) : null;
+    if (under) { const words = plainLine(under[1]); if (!NO_THREADS.test(words)) ops.push({ op: 'thread+', text: clip(words, WORLD_LIMITS.thread) }); continue; }
+    listing = false;
+    const gone = whole || heading ? null : GONE_LINE.exec(line);
+    if (gone) { ops.push({ op: 'offscreen', name: bareName(gone[1]), note: '' }); continue; }
+    if (/^[^:=]{1,60}:$/.test(clean)) heading = true;
     const match = /^([^:=]{1,120}?)\s*[:=]\s*(.*)$/.exec(clean);
     if (!match) continue;
     const key = squash(match[1].replace(/[．＃０-９]/g, sign => narrow(sign))), value = stripQuotes(squash(match[2]));
@@ -540,6 +562,10 @@ function worldOps(body, dropped) {
     // other words are what it says now. "Thread-: #2" and "Thread-: #2, #5" close by number.
     const thread = /^threads?\s*(?:([+＋])|([-−‐‑–—－]))?\s*(?:#?\s*(\d{1,2}))?\s*([+＋])?([-−‐‑–—－])?$/iu.exec(key);
     if (thread) {
+      if (NO_THREADS.test(value)) continue;
+      // "Threads: one; another" lists several.
+      const several = /^threads$/i.test(key) && !/^#?\s*\d/.test(value) ? value.split(/;\s+/).map(squash).filter(Boolean) : [];
+      if (several.length > 1) { for (const text of several) ops.push({ op: 'thread+', text: clip(text, WORLD_LIMITS.thread) }); continue; }
       // "Thread #2: settled" closes it as well.
       const [, plus, minus, own, plusAfter, minusAfter] = thread, closes = !!(minus || minusAfter) || (!!own && !plus && !plusAfter && /^(?:done|settled|resolved|closed|completed?|finished|over|dropped|no longer matters)[.!]*$/i.test(value));
       const listed = /^((?:(?:threads?\s*)?#?\s*\d{1,2}\s*(?:,|&|\band\b|$)\s*)+)$/i.exec(narrow(value).replace(/[，、]/g, ',')), first = /^(?:#\s*(?=\d{1,2}\b)|(?=\d{1,2}\s*[.:)–—-]\s))(\d{1,2})[\s.:)–—-]*(.*)$/.exec(value.replace(/^[＃#]?\s*[０-９\d]{1,2}(?=[\s.:)–—-]|$)/, start => narrow(start)));
@@ -788,19 +814,27 @@ function inventoryOps(body, dropped) {
 // A hidden <World_State> (the preset's own first-fill form) is read as a world update.
 const WORLD_TAGS = new Set(['World_Update', 'World_State']);
 export function parseWorldReply(text) {
-  const located = locateHiddenBlocks(text);
-  const found = located?.found.filter(item => WORLD_TAGS.has(item.name) || item.name === 'Inventory_Update');
-  if (!found?.length) return null;
+  const located = locateHiddenBlocks(text), scene = sceneList(located?.source ?? text);
+  const found = located?.found.filter(item => WORLD_TAGS.has(item.name) || item.name === 'Inventory_Update') ?? [];
+  if (!found.length && !scene) return null;
   // Each block is its own entry, so a Continue that adds a block leaves the
   // earlier one, and whether the author took it in, as it was (the host keeps
   // the reply's dates from before the Continue; see replyStamps).
   const blocks = [];
   for (const block of found) {
     const dropped = { count: 0 }, part = WORLD_TAGS.has(block.name) ? 'world' : 'inventory';
-    const read = part === 'world' ? worldOps(block.body, dropped) : inventoryOps(block.body, dropped), ops = read.slice(0, WORLD_LIMITS.ops), over = read.length - ops.length;
+    const read = part === 'world' ? worldOps(block.body, dropped, block.name === 'World_State') : inventoryOps(block.body, dropped), ops = read.slice(0, WORLD_LIMITS.ops), over = read.length - ops.length;
+    // A <World_State> with the place and the people in it is the whole scene.
+    if (block.name === 'World_State' && !scene && ops.some(op => op.op === 'scene' && op.field === 'location') && ops.some(op => op.op === 'set')) ops.push({ op: 'whole' });
     if (ops.length || dropped.count) blocks.push({ part, ops, dropped: dropped.count, ...(over ? { over } : {}), raw: located.source.slice(block.start, block.end) });
   }
+  if (scene) {
+    const last = blocks.findLast(block => block.part === 'world');
+    if (last) last.ops.push(scene.op); else blocks.push({ part: 'world', ops: [scene.op], dropped: 0, raw: scene.raw });
+  }
   if (!blocks.length) return null;
+  const prose = blocks.some(block => block.part === 'world') ? proseOf(located?.source ?? text, located?.found ?? []) : '';
+  for (const block of blocks) if (block.part === 'world') block.prose = prose;
   return { blocks, ops: blocks.flatMap(block => block.ops), dropped: blocks.reduce((sum, block) => sum + block.dropped, 0), raw: blocks.map(block => block.raw).join('\n') };
 }
 
@@ -814,11 +848,103 @@ export function worldReplyEntries(message, parsed, index) {
   return (parsed?.blocks || []).map(block => {
     const n = seen.get(block.raw) || 0;
     seen.set(block.raw, n + 1);
-    return { key: worldReplyKey(message, n ? `${block.raw}#${n}` : block.raw), index, part: block.part, ops: block.ops, dropped: block.dropped, ...(block.over ? { over: block.over } : {}) };
+    return { key: worldReplyKey(message, n ? `${block.raw}#${n}` : block.raw), index, part: block.part, ops: block.ops, dropped: block.dropped, ...(block.over ? { over: block.over } : {}), ...(block.prose !== undefined ? { prose: spokenBy(message, block.prose) } : {}) };
   });
 }
 
 // ------------------------------------------------------------- projection --
+// Whether two location lines are one place, said in more or fewer words: "Common room, Copper
+// Lantern Inn" and "Copper Lantern Inn", but not its cellar, nor the street outside it.
+const PLACE_FILLER = new Set('the a an of in at on by near beside inside within and to le la der die das el'.split(' '));
+const OUTDOORS = /\b(?:outside|street|alley|road|yard|courtyard|rooftop|in front of)\b/i;
+const FLOOR = /\b(?:floor|storey|story|level)\b/i;
+// A carriage is one place, whatever road it is on.
+const RIDE = /\b(?:carriage|coach|wagon|cart|car|van|taxi|train|bus|ship|boat|airship|ferry|plane)\b/i;
+const placeWords = text => words(text).filter(word => !PLACE_FILLER.has(word));
+const holds = (a, b) => b.length > 0 && b.every(word => a.includes(word));
+export function samePlace(a, b) {
+  const [x, y] = [a, b].map(placeWords);
+  if (!x.length || !y.length) return true;
+  if (OUTDOORS.test(a) !== OUTDOORS.test(b) && !(RIDE.test(a) && RIDE.test(b))) return false;
+  if (holds(x, y) || holds(y, x)) return true;
+  let parts = [a, b].map(text => text.split(/[,;–—|、，·]|\s-\s/).filter(part => placeWords(part).length));
+  // A floor only one of them gives says nothing.
+  const floors = parts.map(list => list.filter(part => !FLOOR.test(part)));
+  if (floors.every(list => list.length) && (floors[0].length < parts[0].length) !== (floors[1].length < parts[1].length)) parts = floors;
+  const [mine, theirs] = parts.map(list => list.map(placeWords)), alike = (one, two) => holds(one, two) || holds(two, one);
+  if (RIDE.test(a) && alike(mine[0], theirs[0])) return true;
+  // One place told in more detail; with something else in each, whether the room or the town comes first, they are two.
+  const other = (list, against) => list.some(part => !against.some(item => alike(part, item)));
+  return !(other(mine, theirs) && other(theirs, mine));
+}
+// Whether a reply's own words name somebody, in any case ending ("Лену") and with whatever follows
+// the name ("Rem's", "Emilia-tan"), but not a word that only begins like it ("remember"). What a
+// reply says is read once per reply and name.
+const NAME_FILLER = new Set('the a an of and old young little big sir lord lady mr mrs ms miss dr von van de'.split(' '));
+const DROPPED_VOWEL = /[aeiouyаеёиоуыьэюяйαεηιουωσς]$/u;
+const plainWord = word => word.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+const cased = word => word.toLowerCase() !== word.toUpperCase();
+const spoken = new WeakMap();
+function tokensOf(prose) {
+  const tokens = new Map();
+  for (const token of prose.normalize('NFC').match(/[\p{L}\p{N}\p{M}]+/gu) ?? []) if (cased(token)) { const word = plainWord(token); tokens.set(word, tokens.get(word) || /^\p{Lu}/u.test(token)); }
+  return [...tokens];
+}
+function nameWords(name, playerWords) {
+  const own = squash(name).normalize('NFC').replace(/[’]/g, "'").split(/[^\p{L}\p{N}\p{M}']+/u).filter(word => /[\p{L}\p{N}]/u.test(word) && !NAME_FILLER.has(word.toLowerCase()));
+  // "Kai's mother" is a mother, whoever Kai is.
+  const free = own.filter(word => !/'s$/i.test(word) && !playerWords.has(word.toLowerCase()));
+  const kin = free.length < own.length;
+  return (free.length ? free : own.filter(word => !playerWords.has(word.toLowerCase()))).map(word => ({ word: word.replace(/'.*$/, ''), any: kin || isDescribed(name) || !/^\p{Lu}/u.test(word) })).filter(item => item.word);
+}
+function namedIn({ word, any }, reply, said) {
+  if (!cased(word)) {
+    // "山田太郎" is called 太郎, "김민지" 민지.
+    const short = /^[\p{Script=Han}\p{Script=Hangul}]{3,4}$/u.test(word) ? word.slice(-2) : word;
+    return reply.prose.normalize('NFC').includes(short);
+  }
+  const whole = plainWord(word), letters = whole.length, tail = letters < 3 ? 0 : letters === 3 ? 2 : 4;
+  const stem = letters > 3 && DROPPED_VOWEL.test(whole) ? whole.slice(0, -1) : null;
+  said.tokens ??= tokensOf(reply.prose);
+  return said.tokens.some(([token, capital]) => (any || capital) && (token === whole || (token.startsWith(whole) && token.length <= letters + tail) || (stem !== null && token.startsWith(stem) && /^[aeiouyаеиоуыьюяαεηιουω]{1,2}[jmuйюмхвν]?$/u.test(token.slice(stem.length)))));
+}
+function speaksOf(reply, person, playerWords) {
+  if (typeof reply.prose !== 'string') return true;
+  let said = spoken.get(reply.ops);
+  if (!said) spoken.set(reply.ops, said = { names: new Map(), tokens: null });
+  if (!said.names.has(person.name)) {
+    const own = nameWords(person.name, playerWords);
+    said.names.set(person.name, !own.length || own.some(word => namedIn(word, reply, said)));
+  }
+  return said.names.get(person.name);
+}
+// A reply that says the player went alone, and one that says the company came along.
+const ALONE = /\b(?:alone|by yourself|on your own|sol[oa]|seule?|allein|sozinh[oa]|sam[ao]? jeden)\b|(?<!\p{L})один(?!\p{L})|(?<!\p{L})одна(?!\p{L})|一人で|独自|獨自|혼자/iu;
+const TOGETHER = /\b(?:the others|the rest of (?:them|the)|all of you|you all|the (?:whole )?(?:group|party) (?:\p{L}+)|both of them|the (?:two|three|four|five|six) of (?:you|them))\b/iu;
+// Who is in the scene, when a reply lists it: Megumin Suite ends every reply with
+// <Scene> / Here: Lona, +Mira / Remote: Kade / </Scene>. Null without such a list.
+const SCENE_LIST = /<Scene>([\s\S]*?)<\/Scene>/gi;
+function sceneList(source) {
+  if (!/<Scene>/i.test(source)) return null;
+  const block = [...source.matchAll(SCENE_LIST)].at(-1), here = block && [...block[1].matchAll(/^[\s*_•-]*(?:here|present)[\s*_]*[:：](.*)$/gim)].filter(line => /[^\s*_]/.test(line[1]));
+  if (!here?.length || here.some(line => /^[\s*_]*\[/.test(line[1]))) return null;
+  return { raw: block[0], op: { op: 'here', names: here.flatMap(line => presentNames(line[1].replace(/(^|[\s,;])\+\s*/g, '$1'))).slice(0, WORLD_LIMITS.cast) } };
+}
+// Who a reply is by counts as its first word: in a group chat Rem's own reply rarely says "Rem".
+const spokenBy = (message, prose) => typeof message?.name === 'string' ? `${squash(message.name).slice(0, 80)}\n${prose}` : prose;
+// What a story reply without a World State block says, for the next one that has it: it may still
+// speak of people the scene keeps.
+export function heardReply(message) {
+  const located = locateHiddenBlocks(message.mes);
+  return { ops: [], prose: spokenBy(message, proseOf(located?.source ?? message.mes, located?.found ?? [])) };
+}
+// A reply's own words, without its hidden blocks and the model's reasoning.
+function proseOf(source, found) {
+  let prose = '', from = 0;
+  for (const block of [...found].sort((a, b) => a.start - b.start)) { if (block.start > from) prose += source.slice(from, block.start); from = Math.max(from, block.end); }
+  prose += source.slice(from);
+  return prose.replace(/<(think|thinking|Scene)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, ' ');
+}
 const PLAYER_WORDS = new Set(['{{user}}', '<user>', 'user', 'player', 'you', 'your', 'yourself', 'me', 'myself', 'protagonist', 'main character', 'the player', 'player character', 'pc', 'mc']);
 export function isPlayerName(name, playerNames = []) {
   const said = fold(name);
@@ -1003,7 +1129,8 @@ function applyCardGroup(view, group, { skipPart, isPlayer, room, running, dated 
         person = { ...emptyPerson(name), addedAt: group.index + 1 };
         view.cast.push(person);
       }
-      if (!person.present) { person.present = true; person.note = ''; delete person.awayAt; }
+      if (!person.present) { person.present = true; person.note = ''; delete person.awayAt; delete person.place; }
+      person.seenAt = Math.max(person.seenAt || 0, group.index + 1);
       here.add(person);
     }
     view.cast = view.cast.filter(person => !person.present || here.has(person));
@@ -1069,6 +1196,8 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
     clockIndex: null, fed: {},
   };
   const skipPart = offSet(off);
+  // The author saw these people here at their last save.
+  if (!resume && savedAt > 0) for (const person of view.cast) if (person.present) person.seenAt = Math.max(person.seenAt || 0, savedAt);
   for (const field of SCENE_FIELDS) view.scene[field.id] = typeof view.scene[field.id] === 'string' ? view.scene[field.id] : '';
   const list = Array.isArray(replies) ? replies : [];
   const skip = heldUpdates(absorbed, list);
@@ -1135,10 +1264,59 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
   // Status block readings, applied at their own message.
   const groups = cardGroups(card, { savedAt, savedCard, skipPart });
   let nextGroup = 0;
+  // Somebody who is no longer here: they step away, or with Stepped away switched off leave the World State.
+  const goes = (person, at, place = '') => {
+    if (skipPart.has('offscreen')) { view.cast.splice(view.cast.indexOf(person), 1); return; }
+    person.present = false; person.awayAt = at;
+    if (place) { person.place = clip(place, SIZE.location); person.note = clip(`at ${place}`, 160); }
+  };
+  // Who is still here once a whole reply was read. A reply that lists the scene has said so itself.
+  // Otherwise whoever it does not speak of stays behind when the story moves to another place, and
+  // has gone when no reply spoke of them for STILL_HERE messages. The last one never goes that way.
+  let turn = null;
+  const endTurn = () => {
+    if (!turn) return;
+    const { at, from, replies, listed: told } = turn;
+    turn = null;
+    if (skipPart.has('cast')) return;
+    const to = view.scene.location, moved = !skipPart.has('location') && !!from && !!to && !samePlace(from, to);
+    const spoke = person => person.updatedAt === at || replies.some(reply => speaksOf(reply, person, personaWords));
+    if (moved) {
+      // Where somebody stood in the last place says nothing about this one.
+      const placed = new Set(replies.flatMap(reply => reply.ops.filter(op => op?.op === 'set' && op.field === 'position').flatMap(op => eachName(op.who)).map(name => isPlayer(name) ? view.player : recorded(name))));
+      for (const who of [view.player, ...view.cast.filter(person => person.present)]) if (who.position && !placed.has(who)) who.position = '';
+    }
+    const before = Math.max(0, ...view.cast.map(person => person.present ? person.seenAt || 0 : 0));
+    for (const person of view.cast) if (person.present && (told || !person.seenAt || spoke(person))) person.seenAt = at;
+    if (told) return;
+    // Replies without a World State block since the one before.
+    const heard = replies.flatMap(reply => Array.isArray(reply.heard) ? reply.heard : []);
+    for (const person of view.cast) if (person.present && person.seenAt !== at) for (const past of heard) if (past?.at > person.seenAt && speaksOf(past, person, personaWords)) person.seenAt = past.at;
+    // In a group chat, whoever the story left behind and who then replies came along after all.
+    for (const { prose } of [...heard, ...replies]) {
+      const by = typeof prose === 'string' ? recorded(prose.split('\n', 1)[0]) : null;
+      if (by && !by.present && by.place && by.awayAt < at) { by.present = true; by.note = ''; by.seenAt = at; delete by.awayAt; delete by.place; }
+    }
+    if (moved) {
+      // "She takes your hand and leads you up the stairs" names nobody: whoever the story last spoke
+      // of came along, unless it says the player went alone. So did the others when it says so.
+      const present = view.cast.filter(person => person.present), prose = replies.map(reply => reply.prose ?? '').join('\n'), last = Math.max(before, ...present.map(person => person.seenAt === at ? 0 : person.seenAt));
+      if (TOGETHER.test(prose) || (!ALONE.test(prose) && !present.some(person => person.seenAt === at))) for (const person of present) if (person.seenAt === last) person.seenAt = at;
+      for (const person of view.cast.filter(person => person.present && person.seenAt !== at)) goes(person, at, from);
+      // Somebody the reply itself left there ("Offscreen: Halden = at the tavern") is found there again too.
+      for (const person of view.cast) if (!person.present && person.awayAt === at && !person.place && samePlace(person.note, from)) person.place = clip(from, SIZE.location);
+      for (const person of view.cast) if (!person.present && person.place && person.awayAt !== at && samePlace(person.place, to) && spoke(person)) { person.present = true; person.note = ''; person.seenAt = at; delete person.awayAt; delete person.place; }
+      return;
+    }
+    const here = view.cast.filter(person => person.present), quiet = here.filter(person => at - person.seenAt >= STILL_HERE);
+    if (quiet.length && quiet.length === here.length) quiet.splice(quiet.indexOf(quiet.reduce((last, person) => person.seenAt > last.seenAt ? person : last)), 1);
+    for (const person of quiet) goes(person, at);
+  };
   // Old names a reply still uses after it gave the new one.
   const book = nameBook();
   const blocksBefore = index => { while (nextGroup < groups.length && groups[nextGroup].index < index) { const group = groups[nextGroup++]; applyCardGroup(view, group, { skipPart, isPlayer, room, running, dated: groups.some(other => other.feeds === 'date' && other.index === group.index) }); } };
   for (const reply of list) {
+    if (turn && reply?.index + 1 !== turn.at) endTurn();
     if (reply && Number.isSafeInteger(reply.index)) blocksBefore(reply.index);
     if (!reply || skip.has(reply.key) || !Array.isArray(reply.ops) || !Number.isSafeInteger(reply.index) || reply.index < 0) continue;
     book.open(reply.index);
@@ -1147,6 +1325,7 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
     // Whether this reply gives a new date, wherever its Date line stands.
     const dates = givenDates(reply.ops), newDay = dates.some(date => date !== view.scene.date);
     let world = false, inventory = false;
+    if (part === 'world') { turn ??= { at, from: view.scene.location, replies: [], listed: false }; turn.replies.push(reply); }
     if (Number.isSafeInteger(reply.dropped) && reply.dropped > 0) { if (part === 'inventory') view.droppedInventory += reply.dropped; else view.droppedWorld += reply.dropped; }
     if (reply.over > 0) event(`${part}-long`, at, reply.over);
     // The same inventory block twice in one reply counts once.
@@ -1213,8 +1392,25 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
             person = { ...emptyPerson(who), addedAt: at };
             view.cast.push(person);
           }
-          person[op.field] = op.value; person.present = true; person.note = ''; delete person.awayAt; person.updatedAt = at; world = true;
+          person[op.field] = op.value; person.present = true; person.note = ''; delete person.awayAt; delete person.place; person.updatedAt = at; world = true;
         }
+      } else if (op.op === 'here' || op.op === 'whole') {
+        // Everybody the reply lists is here, and anyone else has gone.
+        if (skipPart.has('cast')) continue;
+        const here = op.op === 'whole' ? new Set(view.cast.filter(person => person.updatedAt === at)) : new Set();
+        for (const name of op.names ?? []) {
+          if (isPlayer(name)) continue;
+          let person = recorded(name);
+          if (!person) {
+            if (!room(at)) continue;
+            person = { ...emptyPerson(name), addedAt: at };
+            view.cast.push(person); world = true;
+          }
+          if (!person.present) { person.present = true; person.note = ''; delete person.awayAt; delete person.place; world = true; }
+          here.add(person);
+        }
+        for (const person of view.cast.filter(person => person.present && !here.has(person))) { goes(person, at); world = true; }
+        if (turn) turn.listed = true;
       } else if (op.op === 'offscreen') {
         if (skipPart.has('cast')) continue;
         for (const name of eachName(op.name, true)) {
@@ -1225,6 +1421,7 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
           if (skipPart.has('offscreen')) { view.cast.splice(view.cast.indexOf(person), 1); world = true; continue; }
           // "Rem in the kitchen" says where after the name.
           const where = op.name.toLowerCase().startsWith(`${name.toLowerCase()} `) ? op.name.slice(name.length).trim() : '';
+          if (person.place && op.note && !samePlace(op.note, person.place)) delete person.place;
           person.present = false; person.note = op.note || clip(where, 160) || person.note; person.awayAt = at; person.updatedAt = at; world = true;
         }
       } else if (op.op === 'forget') {
@@ -1299,6 +1496,7 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
     if (inventory) view.lastInventory = at;
     if (world || inventory) view.lastUpdate = at;
   }
+  endTurn();
   blocksBefore(Infinity);
   if (partWay) return view;
   // Off screen keeps only those coming back soon: the most recent few, and
@@ -1388,6 +1586,8 @@ export function worldPrompt(view, { user = '', world = true, inventory = true, o
         if (!known.length) lines.push(line('In the scene', person.name));
         for (const field of known) lines.push(line(`${person.name}.${field.line}`, person[field.id]));
       }
+      const told = new Set(recentlyActive(view)), others = view.cast.filter(person => person.present && !told.has(person));
+      if (others.length) lines.push(line('Also in the scene', listText(others.map(person => person.name))));
     }
     if (on('cast') && on('offscreen')) {
       const away = view.cast.filter(item => !item.present).sort((a, b) => (b.awayAt || 0) - (a.awayAt || 0)).slice(0, OFFSCREEN_LIMIT);
@@ -1473,13 +1673,15 @@ export function worldPrompt(view, { user = '', world = true, inventory = true, o
     if (on('threads') && quests) rules.push('A thread is an open question or tension; quests and tasks belong to the quest journal.');
     if (on('threads') && view.threads.length >= WORLD_LIMITS.threads) rules.push(`All ${WORLD_LIMITS.threads} open threads are taken: close the ones that are settled or no longer matter, or a new one has no place.`);
     if (on('hands') && (on('player') || on('cast'))) rules.push('Hands is only what is held in the hands right now: at most one thing per hand, or Empty. Never list pockets, bags, belts, packs or anything stowed or worn.');
-    rules.push(`Never record what anyone else owns or carries beyond their hands: other characters’ belongings stay unknown until the story shows them to ${name}.`);
+    rules.push(`Never record what anyone else owns or carries${on('hands') && on('cast') ? ' beyond their hands' : ''}: other characters’ belongings stay unknown until the story shows them to ${name}.`);
     if (on('cast') && on('opinion')) rules.push(`Opinion is how that character sees ${name} right now, in a few words, from what they have seen and heard.`);
     // known: people other trackers keep, such as somebody from Bonds who is elsewhere now.
     if (on('cast')) rules.push(namingRule([...view.cast.map(person => person.name), ...known], name));
     if (on('cast')) rules.push(empty ? 'A field line brings that person into the scene.' : on('offscreen')
       ? `A field line brings that person into the scene. Offscreen is only for someone who steps away for a short while and will be back soon, such as to fetch something or use the bathroom, and only for someone already recorded; keep at most ${OFFSCREEN_LIMIT}. Someone who leaves for a long time, or with no return in sight, such as on a long journey, is not off screen: write Left: Name, and they leave the World State until the story brings them back.`
       : 'A field line brings that person into the scene. When someone leaves the scene, write Left: Name, and they leave the World State until the story brings them back.');
+    const stayed = on('cast') ? `, a new Position for ${name} and everyone who came along, and ${on('offscreen') ? 'Offscreen or Left' : 'Left'} for whoever stayed behind` : ` and a new Position for ${name}`;
+    if (!empty && on('location') && on('position') && (on('player') || on('cast'))) rules.push(`When the scene moves to another room or place, write its Loc${stayed}.`);
   }
   if (inventory) rules.push(
     `The inventory is ${name}’s alone: every item ${name} owns and has on them, with how many, and what they left in a safe place of their own, with that place. Wealth is only the money ${name} physically carries right now; money in a bank, a house or a chest does not count.`,

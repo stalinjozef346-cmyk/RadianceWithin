@@ -26,7 +26,7 @@
 .bd-markers{pointer-events:none}
 .bd-lost-tag{font:700 9.5px var(--font);letter-spacing:.1em;fill:#E3EBF2}
 .bd-more-tag{font:600 10px var(--font);fill:#D5E1EA}
-.bd-orientation{font:500 11px var(--font);letter-spacing:.12em;fill:#7E95AC}
+.bd-orientation{font:500 20px var(--font);letter-spacing:.12em;fill:#7E95AC}
 .bd-diagram[data-layer=organs] .bd-organ-layer{opacity:1;visibility:visible;pointer-events:auto}
 .bd-diagram[data-layer=organs] .bd-bone-detail,.bd-diagram[data-layer=organs] .bd-regions .bd-severity-glow{opacity:0;visibility:hidden}
 .bd-diagram[data-layer=organs] .bd-region-surface{fill-opacity:.035;stroke-opacity:.32}

@@ -17,19 +17,38 @@ const num = value => Number.isFinite(Number(value)) ? Number(Number(value).toFix
 const bounded = (value, min, max, fallback) => Number.isFinite(Number(value)) ? Math.max(min, Math.min(max, Number(value))) : fallback;
 const safeColor = color => /^#[0-9a-f]{6}$/i.test(String(color)) ? color : '#9B8BC7';
 const attrs = (location, roomId = '', id = '') => `data-location-id="${esc(location.id)}"${roomId ? ` data-room-id="${esc(roomId)}"` : ''}${id ? ` data-id="${esc(id)}"` : ''}`;
-const letters = person => Array.from(String(person.name || '')).filter(letter => /[\p{L}\p{N}]/u.test(letter));
+// "The King" is a K.
+const letters = person => Array.from(String(person.name || '').replace(/^the\s+(?=\S)/iu, '')).filter(letter => /[\p{L}\p{N}]/u.test(letter));
 const firstLetter = person => person.kind === 'unknown' ? '?' : (letters(person)[0] || '?').toLocaleUpperCase();
 // Marker text: one letter, or two when names share a first letter (Bella "Ba", Ben "Bn").
 // The plan and the people list use the same labels.
 export function markerLabels(people) {
   const named = people.filter(person => person.kind !== 'unknown' && !(person.kind === 'user' && person.name === '{user}'));
   const result = new Map();
+  // "Guard 12" keeps its number, "Lady Beatrice" is told from "Lady Emilia" by the second
+  // name; then the second letter, and the last one.
+  const choices = person => {
+    const all = letters(person), first = firstLetter(person), number = /(?:^|\D)0*(\d{1,2})\D*$/u.exec(String(person.name))?.[1];
+    if (number && !/^\p{N}$/u.test(first)) return [first + number];
+    const parts = String(person.name).split(/[^\p{L}\p{N}']+/u).filter(Boolean), last = parts.length > 1 ? Array.from(parts.at(-1))[0] : '';
+    return [...new Set([last, all[1], all.at(-1)].filter(Boolean).map(letter => first + letter.toLocaleLowerCase()))].filter(text => Array.from(text).length > 1);
+  };
+  const clashes = new Map();
+  for (const person of named) { const first = firstLetter(person); clashes.set(first, [...clashes.get(first) ?? [], person]); }
   for (const person of people) {
-    const first = firstLetter(person), clash = named.filter(other => firstLetter(other) === first);
+    const first = firstLetter(person), clash = clashes.get(first) ?? [];
     if (person.kind === 'unknown' || !named.includes(person) || clash.length < 2) { result.set(person.id, first); continue; }
-    const pairs = [person => first + (letters(person)[1] || '').toLocaleLowerCase(), person => first + (letters(person).at(-1) || '').toLocaleLowerCase()];
-    const label = pairs.map(pair => pair(person)).find(text => text.length > 1 && clash.filter(other => pairs.some(pair => pair(other) === text)).length === 1);
-    result.set(person.id, label || first + (clash.indexOf(person) + 1));
+    const label = choices(person).find(text => clash.filter(other => choices(other).includes(text)).length === 1);
+    if (label) result.set(person.id, label);
+  }
+  // Still alike: any other letter of the name, then the first free number.
+  const used = new Set(result.values());
+  for (const person of named) {
+    if (result.has(person.id)) continue;
+    const first = firstLetter(person), own = [...choices(person), ...letters(person).slice(1).map(letter => first + letter.toLocaleLowerCase())];
+    let label = own.find(text => !used.has(text));
+    for (let number = 1; !label; number++) if (!used.has(first + number)) label = first + number;
+    used.add(label); result.set(person.id, label);
   }
   return result;
 }
@@ -264,7 +283,7 @@ function personMarker(person, room, location, spot, text, editing) {
   const x = spot.x, y = spot.y, color = safeColor(person.color);
   const title = user && person.name === '{user}' ? `You · ${room.name}` : `${person.name || (person.kind === 'unknown' ? 'Unknown' : 'Person')} · ${room.name}${user ? ' · You' : ''}`;
   const a = editing ? `role="button" tabindex="0" aria-label="${esc('Edit ' + title + '. Drag, or use the arrow keys, to move.')}" data-action="layout:person-edit" data-draggable="true" ${attrs(location, room.id, person.id)}` : `role="img" aria-label="${esc(title)}"`;
-  return `<g class="bd-person ${editing ? 'is-editable' : ''} ${user ? 'is-user' : ''}" transform="translate(${num(x)} ${num(y)})" data-person-id="${esc(person.id)}" ${a}><title>${esc(title)}</title><ellipse cx="2" cy="5" rx="${user ? 20 : 16}" ry="${user ? 18 : 14}" fill="#000000" fill-opacity=".38"/><circle class="bd-person-focus" r="${user ? 23 : 20}" fill="#FFFFFF" fill-opacity="0" stroke="#DBEFF5" stroke-width="1.5" stroke-dasharray="3 3" stroke-opacity="0"/>${user ? '<circle class="bd-you-ring" r="19.5" fill="#0C1C29" stroke="#F0C98E" stroke-width="2.4"/>' : ''}<circle r="${radius + 1.5}" fill="#0C1C29"/><circle r="${radius}" fill="${color}" stroke="#E6EFF3" stroke-opacity=".28" stroke-width="1.1"/><text y="${text.length > 1 ? 4.5 : 5}" text-anchor="middle" fill="${markerInk(color)}" font-size="${text.length > 1 ? 12 : 14}" font-weight="700" pointer-events="none">${esc(text)}</text></g>`;
+  return `<g class="bd-person ${editing ? 'is-editable' : ''} ${user ? 'is-user' : ''}" transform="translate(${num(x)} ${num(y)})" data-person-id="${esc(person.id)}" ${a}><title>${esc(title)}</title><ellipse cx="2" cy="5" rx="${user ? 20 : 16}" ry="${user ? 18 : 14}" fill="#000000" fill-opacity=".38"/><circle class="bd-person-focus" r="${user ? 23 : 20}" fill="#FFFFFF" fill-opacity="0" stroke="#DBEFF5" stroke-width="1.5" stroke-dasharray="3 3" stroke-opacity="0"/>${user ? '<circle class="bd-you-ring" r="19.5" fill="#0C1C29" stroke="#F0C98E" stroke-width="2.4"/>' : ''}<circle r="${radius + 1.5}" fill="#0C1C29"/><circle r="${radius}" fill="${color}" stroke="#E6EFF3" stroke-opacity=".28" stroke-width="1.1"/><text y="${text.length > 1 ? 4.5 : 5}" text-anchor="middle" fill="${markerInk(color)}" font-size="${text.length > 2 ? 10.5 : text.length > 1 ? 12 : 14}" font-weight="700" pointer-events="none">${esc(text)}</text></g>`;
 }
 // "Move me here" sits on the selected room when it isn't yours, clear of its label
 // and of the people in it. A room with no clear space shows it only in the details.
@@ -297,7 +316,8 @@ export function zoomLimit(location) {
 }
 // here: false draws a plan with no current room (a building seen from outside).
 // level: the floor to draw; the current room's floor when it is left out.
-export function renderBuildingDiagram(location, scene, { selectedRoomId = '', editing = false, zoom = 1, idPrefix = 'building-plan', moveHere: offerMove = true, here = true, level = null } = {}) {
+// everyone: who the list beside the plan names, so both give them the same letters.
+export function renderBuildingDiagram(location, scene, { selectedRoomId = '', editing = false, zoom = 1, idPrefix = 'building-plan', moveHere: offerMove = true, here = true, level = null, everyone = null } = {}) {
   if (!location || scene?.mode !== 'inside' || scene.locationId !== location.id) return '';
   const everyRoom = (Array.isArray(location.rooms) ? location.rooms : []).filter(validRoom), userRoom = everyRoom.find(room => room.id === scene.roomId);
   if (!here) scene = { ...scene, roomId: '', occupants: [] };
@@ -339,7 +359,7 @@ export function renderBuildingDiagram(location, scene, { selectedRoomId = '', ed
   const mood = editing || !currentRoom ? '' : rooms.filter(room => !room.unexplored).map(room => roomMood(room, scene, selectedRoomId, offsetX, offsetY, prefix)).join('');
   const openingLayer = openings.map(record => openingItem(record, location, editing, record.room.id === scene.roomId, outer(record))).join('');
   const mist = rooms.filter(room => room.unexplored).map(room => unexploredRoom(room, offsetX, offsetY, prefix)).join('');
-  const spots = spreadMarkers(people, roomsById, offsetX, offsetY), texts = markerLabels(scene.occupants.filter(person => location.rooms.some(room => room.id === person.roomId)));
+  const spots = spreadMarkers(people, roomsById, offsetX, offsetY), texts = markerLabels(everyone?.length ? everyone : scene.occupants.filter(person => location.rooms.some(room => room.id === person.roomId)));
   const labelLayer = rooms.filter(room => !room.unexplored).map(room => roomLabel(room, furniture, people, openings, offsetX, offsetY, room.id === scene.roomId, spots)).join('');
   const peopleLayer = [...people.filter(person => person.kind !== 'user'), ...people.filter(person => person.kind === 'user')].map(person => personMarker(person, roomsById.get(person.roomId), location, spots.get(person.id), texts.get(person.id), editing)).join('');
   const target = roomsById.get(selectedRoomId);

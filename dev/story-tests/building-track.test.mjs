@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { freshChatState } from '../extension/ui/workspace-state.js';
 import { buildingDefaults } from '../extension/ui/building-model.js';
-import { readPlace, trackPlaces, sketchBuilding, addRoomTo, placePeople } from '../extension/ui/building-track.js';
+import { readPlace, trackPlaces, sketchBuilding, addRoomTo } from '../extension/ui/building-track.js';
+import { placePeople } from '../extension/ui/building-people.js';
 import { renderBuildingDiagram } from '../extension/ui/building-diagram.js';
 import { handleBuildingAction, handleBuildingPanel, invalidateBuildingTransientState, renderBuildingLayout, renderBuildingPanel } from '../extension/ui/building-layout.js';
 import { renderWorldCard } from '../extension/host-world-card.js';
@@ -279,7 +280,7 @@ test('the World State pop-up has a Building Layout tab with the same plan', () =
   const html = card('layout');
   assert.deepEqual([...html.matchAll(/data-rw-tab="([^"]+)"/g)].map(match => match[1]), ['world', 'layout']);
   assert.match(html, /<svg class="bd-floorplan/);
-  assert.match(text(html), /Kitchen Roswaal Mansion · 1st floor/);
+  assert.match(text(html), /Kitchen Roswaal Mansion · Ground floor/);
   assert.match(text(html), /Rem by the stove/);
   assert.match(html, /data-nav="layout"/);
   assert.doesNotMatch(html, /track-save|track-edit|undefined|NaN/);

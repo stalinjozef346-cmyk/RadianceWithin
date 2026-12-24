@@ -108,7 +108,7 @@ test('The pop-up World State tab is the workspace reply panel, with the place, a
   assert.match(html, /<h3>Emilia<\/h3><span class="rp-character-mood" title="Wary">Wary<\/span><\/div><button type="button" class="rp-character-more" data-rp-more [^>]*aria-expanded="false"[^>]*hidden>/);
   assert.match(html, /1 character and you/);
   // Off screen, the open threads and the sealed seeds fold away, closed until opened.
-  assert.match(html, /<details class="rp-drawer" data-rp-fold="away"><summary data-focus-key="fold:away">[^]*?Off screen<\/span><span class="rp-drawer-count">1 person<\/span>[^]*?<li><strong>Kadomon<\/strong><span>At his stall<\/span><small>Opinion of you: Grumpy<\/small><\/li>/);
+  assert.match(html, /<details class="rp-drawer" data-rp-fold="away"><summary data-focus-key="fold:away">[^]*?Stepped away<\/span><span class="rp-drawer-count">1 person<\/span>[^]*?<li><strong>Kadomon<\/strong><span>At his stall<\/span><small>Opinion of you: Grumpy<\/small><\/li>/);
   assert.match(html, /data-rp-fold="threads">[^]*?Unresolved threads<\/span><span class="rp-drawer-count">1 thread<\/span>[^]*?<li>Find the insignia<\/li>/);
   assert.match(html, /data-rp-fold="seeds">[^]*?Planted seeds<\/span><span class="rp-drawer-count">Sealed<\/span>/);
   assert.doesNotMatch(html, /data-rp-fold="[a-z]+" open/);
