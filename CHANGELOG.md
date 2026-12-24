@@ -3,7 +3,7 @@
 ## 0.5.1 (2026-12-24)
 
 - World State, who is in the scene: people no longer follow you from room to room for the rest of the story. Before, only a line saying that they left took them out, so dozens of characters could end up in one bedroom. Now whoever the reply does not speak of stays behind when the story moves to another place, comes back when the story returns there and names them, and is gone when no reply speaks of them for 16 messages.
-- Chats begun with Megumin Suite: its list of who is in the scene is read, and so are its older one-line forms. This was the main cause of the crowded rooms.
+- Chats begun with Megumin Suite: its list of who is in the scene is read, and so are its older one-line forms. This was most likely the cause of the crowded rooms people reported.
 - A position belongs to its place: "seated at the tavern table" no longer stays on record when you are out in the street.
 - Building Layout, people: the marker stands where the text says, for example behind the counter, across the table, on the bed beside someone, in the corner or in the kitchen doorway. Somebody who is in another room is drawn there, or listed under "Not in this room". Similar names such as "Tomas" and "Tomas Hale" get clear markers. Room and furniture words are read in about a dozen languages.
 - Building Layout, rooms: a closet is small, inn rooms and attic bedrooms have a bed, a new door never stands behind furniture, "burnt kitchen" is the kitchen you know, and the ground floor is called the ground floor.
