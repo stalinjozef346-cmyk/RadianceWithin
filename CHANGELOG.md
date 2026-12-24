@@ -9,7 +9,7 @@
 - Quests: a goal is no longer done at its first partial count, "(Part 1)" and "(Part 2)" are two quests, an offer made again after you turned it down appears, and "at noon" is 12:00.
 - Character State: the open bar no longer pushes the reply's text out of view, and it shows bond changes of people who left the scene.
 
-All tests passed on this version. It has not been tried with a new story reply yet. Fame and Infamy, Rivals, NPC Relationships, Family Tree, Notebook and Planted Seeds have not been checked again one by one since 0.4.0. Known smaller problems: after you delete several replies at once, only the newest one's changes are taken back; armour and treatment notes typed on the Body State page are not sent to the AI; a branch made from before your last page edit can miss entries you made yourself.
+All tests passed on this version. One real story reply was tried on it in SillyTavern, and every tracker was right. Fame and Infamy, Rivals, NPC Relationships, Family Tree, Notebook and Planted Seeds have not been checked again one by one since 0.4.0. Known smaller problems: after you delete several replies at once, only the newest one's changes are taken back; armour and treatment notes typed on the Body State page are not sent to the AI; a branch made from before your last page edit can miss entries you made yourself.
 
 If you find a mistake, please open an issue and say what the reply contained and what the extension showed.
 
