@@ -34,7 +34,7 @@ const ROOM = new Set(words(`room | rooms | bedroom | bedchamber | guestroom | ki
   | balcony | terrace | veranda | porch | conservatory | greenhouse | solar | scullery | larder | buttery | sickroom | classroom
   | taproom | kitchenette | armory | armoury | ballroom | boudoir | cabin | garret | alcove | nook | hall | library | chapel
   | gallery | infirmary | studio | bar | crypt | dungeon | dormitory | dorm | bedside | sitting-room | dining-room | washhouse
-  | laundry | kennel | cloister | refectory | dining | throne`));
+  | laundry | kennel | cloister | refectory | dining | throne | cafeteria | canteen | gym | gymnasium | auditorium | garage | battlements`));
 // The open air: no floor plan is drawn for these.
 const OUTDOOR = new Set(words(`outside | outdoors | garden | gardens | courtyard | yard | backyard | grounds | lawn | street | streets
   | road | path | trail | forest | woods | wood | field | fields | meadow | plaza | square | market | marketplace | park | rooftop
@@ -49,7 +49,7 @@ const LAND = new Set(words(`forest | woods | wood | meadow | lake | river | hill
   | mountains | cliff | cliffs | wilderness | plains | harbor | harbour | docks | camp | campsite | ruins | sea | ocean | desert | swamp`));
 const ROADS = new Set(words('street | streets | road | highway | plaza | square | market | marketplace | park | bridge | alley | pier | dock | beach | shore'));
 // Parts of a building that are neither (the east wing, the second floor).
-const ZONE = /\b(?:wing|floor|storey|story|level|side|section|area|part)$/iu;
+const ZONE = /\b(?:wing|deck|floor|storey|story|level|side|section|area|part)$/iu;
 
 const standsIn = (text, after) => {
   const last = lastWord(text), proper = text.split(/\s+/u).length > 1 && /^(?:(?:the|of)\s+|\p{Lu}[\p{L}\p{N}'-]*\s*)+$/u.test(text);
@@ -62,7 +62,7 @@ export const placeKey = text => article(squash(text).toLocaleLowerCase('en-US'))
 const tokens = text => placeKey(text).replace(/'s\b/gu, '').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 const lastWord = text => { const list = tokens(text).filter(word => !/^(?:\d{1,4}[a-z]?|[ivx]{1,4}|[a-z])$/u.test(word)); return list.at(-1) || ''; };
 // "Room 12", "Cell B" and "Hall of Mirrors" count as rooms too.
-const roomStart = /^(?:room|chamber|chambers|hall|cell|suite|ward)\s+(?:\d{1,4}[a-z]?|[a-z]|[ivx]{1,4}|of\b.+)$/iu;
+const roomStart = /^(?:class\s+\d{1,2}(?:[\s-]?[a-z])?|(?:room|chamber|chambers|hall|cell|suite|ward)\s+(?:\d{1,4}[a-z]?|[a-z]|[ivx]{1,4}|of\b.+))$/iu;
 const clip = (text, max = 80) => text.length > max ? text.slice(0, max - 1).trimEnd() + '…' : text;
 const display = text => { const kept = clip(article(squash(text)).replace(/[.!?]+$/u, '').trim()); return kept.charAt(0).toLocaleUpperCase() + kept.slice(1); };
 
@@ -138,6 +138,7 @@ function withoutFloor(text, saved) {
 }
 // One part of a location line may hold both: "the kitchen of Alder Inn",
 // "Alder Inn's kitchen", "Roswaal Mansion Guest Room".
+const PART_OF = /^(?:the\s+)?(?:(?:north|south|east|west|old|main|round|bell|clock|watch|royal)(?:ern)?[\s-]+)*(?:tower|stables?|barn|barracks|forge|smithy|keep)$/iu;
 function splitPart(part, saved, guess = true) {
   const text = squash(part).replace(/^(?:(?:you(?:'re| are)|we(?:'re| are)|currently|now)\s+)?(?:inside|in|at|within|into)\s+/iu, '');
   // "on the second floor" and "in the east wing" only say where in the building.
@@ -186,20 +187,28 @@ export function readPlace(value, saved = []) {
   const cuts = flat.split(SEPARATORS).map(part => part.trim()).filter(Boolean).slice(0, 12);
   let parts = cuts.flatMap(part => splitPart(part, saved));
   if (parts.some(part => part.building && !part.guessed)) parts = cuts.flatMap(part => splitPart(part, saved, false));
+  // "Bedchamber, east tower, Royal Castle": a plain tower or stable beside a building is a part of it.
+  if (parts.some(part => part.building && !PART_OF.test(part.text))) parts = parts.map(part => part.building && !part.savedBuilding && !part.outsideOf && PART_OF.test(part.text) ? { ...part, building: false, zone: true, room: !parts.some(other => other.room) } : part);
   const result = { status: 'elsewhere', text: line, building: '', room: '', near: '', single: parts.length === 1, others: [], savedBuilding: null };
   if (!parts.length) return { ...result, status: 'none' };
   // The building: a saved one first, then a plain building word, then "hall" or
   // "library" when nothing else is the building and a room is named inside it.
   let at = parts.findIndex(part => part.savedBuilding);
+  // "Common room, The Copper Lantern, Bree": a name with "The" beside a room is its building.
+  const called = () => {
+    const places = parts.filter(part => !part.zone), beside = places.findIndex(part => part.room), named = part => part && /^the\s/iu.test(part.text) && isName(part.text, saved);
+    return beside < 0 ? -1 : parts.indexOf([places[beside + 1], places[beside - 1], places.length === 3 && beside === 2 ? places[0] : null].find(named));
+  };
   if (at < 0) at = parts.findIndex(part => part.building && !part.outsideOf);
   if (at < 0) {
     const either = parts.map((part, index) => part.either ? index : -1).filter(index => index >= 0);
     at = either.find(index => parts.some((part, other) => other !== index && part.room && !part.either)) ?? -1;
     // "Town Hall" alone is a building; "Grand Hall" after a building's room is a room there.
+    // "Captain's cabin, The Black Pearl": a cabin of no name of its own is a room there.
+    if (at < 0 && either.length === 1 && /'s\s|^\P{Lu}*$/u.test(parts[either[0]].text.replace(/^\p{Lu}/u, ''))) at = called();
     if (at < 0 && either.length === 1 && parts.length > 1 && !parts.some(part => part.room && !part.either)) at = either[0];
   }
-  // "Common room, The Copper Lantern, Bree": a name with "The" beside a room is its building.
-  if (at < 0) { const places = parts.filter(part => !part.zone), beside = places.findIndex(part => part.room); const next = [places[beside + 1], places[beside - 1]].find(part => beside >= 0 && part && /^the\s/iu.test(part.text) && isName(part.text, saved)); if (next) at = parts.indexOf(next); }
+  if (at < 0) at = called();
   const outsideOf = parts.find(part => part.outsideOf);
   if (at < 0) {
     if (outsideOf) return { ...result, status: 'outside', near: display(outsideOf.text) };

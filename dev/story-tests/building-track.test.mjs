@@ -95,6 +95,12 @@ test('a building whose name does not say what it is, and one in a town, are read
   for (const line of ['Red Lion inn, courtyard', 'Village square, Red Lion inn', 'Garden, Red Lion inn']) assert.deepEqual(pick(readPlace(line)), { status: 'outside', building: '', room: '', near: 'Red Lion inn' }, line);
   for (const line of ['Royal Capital guest room', 'East Wing guest room', 'Crimson Throne Room', 'Second Floor guest room']) assert.equal(readPlace(line).status, 'room', line);
   assert.equal(readPlace('Black Forest edge').status, 'elsewhere');
+  const parts = {
+    'Bedchamber, east tower, Royal Castle': ['Royal Castle', 'Bedchamber'], 'Stables, Roswaal Mansion': ['Roswaal Mansion', 'Stables'], "Study, Wizard's Tower, Royal Castle": ["Wizard's Tower", 'Study'],
+    "Captain's cabin, The Black Pearl": ['Black Pearl', "Captain's cabin"], 'Crew quarters, lower deck, The Black Pearl': ['Black Pearl', 'Crew quarters'], 'The Bannered Mare, Whiterun, common room': ['Bannered Mare', 'Common room'],
+    'Cafeteria, Westbrook High School': ['Westbrook High School', 'Cafeteria'], 'Class 2-B, Cedar Falls High School, Cedar Falls': ['Cedar Falls High School', 'Class 2-B'], 'Town Hall, Royal Capital': ['Town Hall', ''],
+  };
+  for (const [line, [building, room]] of Object.entries(parts)) assert.deepEqual(pick(readPlace(line)), { status: 'inside', building, room, near: '' }, line);
   assert.deepEqual(pick(readPlace('Student Council room, third floor, Westbrook High School')), { status: 'inside', building: 'Westbrook High School', room: 'Student Council room', near: '' });
   for (const line of ['Football Field, Westbrook High School', 'Grand Hotel, beach', 'Forbidden Forest, Hogwarts Castle']) assert.equal(readPlace(line).status, 'outside', line);
   assert.deepEqual(pick(readPlace("Throne room, Red Keep, King's Landing")), { status: 'inside', building: 'Red Keep', room: 'Throne room', near: '' });
