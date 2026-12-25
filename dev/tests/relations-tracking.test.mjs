@@ -124,6 +124,14 @@ test('Limits: a full journal lets go of the oldest story entry, and idle people 
   assert.ok(relationsPrompt(full, { user: 'Subaru' }).length < 6500);
 });
 
+test('With enough couples no rule asks for another one', () => {
+  const pair = (a, b) => `New: ${a} & ${b} | Dating, warm | They met at the well. | Subaru knows: no`;
+  const few = relationsPrompt(story([pair('Doran', 'Lissa')]), { user: 'Subaru' }), many = relationsPrompt(story([pair('Doran', 'Lissa'), pair('Otto', 'Garfiel'), pair('Rem', 'Ram')]), { user: 'Subaru' });
+  assert.match(few, /between two of them, or between somebody who keeps coming back and a new person/);
+  assert.match(many, /between two of them:/);
+  assert.doesNotMatch(many, /a new person they take an interest in/);
+});
+
 test('What the AI receives: truth, what the player believes, people in the scene first, and when to look again', () => {
   const prompt = (view, options) => relationsPrompt(view, { user: 'Subaru', ...options });
   const first = prompt(project([]));
@@ -137,7 +145,7 @@ test('What the AI receives: truth, what the player believes, people in the scene
   assert.match(text, /- Doran and Lissa: Dating, warm\. He walks her home\. Subaru does not know\./);
   assert.match(text, /- Otto and Garfiel: Love interest, warm\. They opened a shop in Costuul\. Subaru does not know this, only: They drink together\./);
   assert.ok(text.indexOf('- Rem') < text.indexOf('- Doran'), 'who is in the scene comes first');
-  assert.match(text, /Current_Family/);
+  assert.match(text, /belong in Family_Update/);
   assert.match(text, /kept in the notebook/);
   // Only told: no instructions to report.
   const told = prompt(view, { tracking: false });

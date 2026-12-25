@@ -6,7 +6,7 @@
 import { icon as sharedIcon, esc, card, badge, get, initialOf, switchRow } from './ui.js';
 import {
   BONDS_ABSORBED_MAX, BONDS_LIMITS, LIMIT_TEXT, STEPS, baseOf, bondFields, bondsPrompt, bondsValues, trimLog,
-  dropBondFields, isRaised, projectBonds, renameBondFields, sameOne, scaleBondFields, shown, shownFields, shownPeople, signed, startingPeople, storedBonds, valueOf,
+  dropBondFields, isRaised, leastMissed, projectBonds, renameBondFields, sameOne, scaleBondFields, setAside, shown, shownFields, shownPeople, signed, startingPeople, storedBonds, valueOf,
 } from './bonds-model.js';
 import { STANDING, STANDING_RULES, STANDING_TITLES, TITLE_MAX, normalizeStanding, renderStanding, standingOf, titleRange } from './standing.js';
 import { TRACKER_NAMES, isClear, meaningOf, meaningShown, nameProblem } from './bond-trackers.js';
@@ -15,6 +15,7 @@ import { worldView } from './world-panels.js';
 import { keepsCast } from './world-model.js';
 import { systemOn } from './systems.js';
 import { sinceLast, takeReplies } from './last-reply.js';
+import { openAskers, questsProjection, questsTracked } from './quest-tracking.js';
 
 const icon = name => sharedIcon(({ edit: 'pen', x: 'close' })[name] || name);
 const btn = (label, action, extra = '', className = 'btn') => `<button type="button" class="${esc(className)}" data-action="${esc(action)}" ${extra}>${label}</button>`;
@@ -75,6 +76,10 @@ export function presentNames(state, cast = castOf(state)) {
 export function metPeople(state, view, cast = castOf(state)) {
   try { return startingPeople(view.people, cast); } catch { return []; }
 }
+// Who is left out: people met in passing (see setAside).
+const chatAt = state => state.host?.bonds?.reply ?? null;
+const askersOf = state => () => questsTracked(state.values) ? openAskers(questsProjection(state).records) : [];
+const leftOut = (state, view, here = presentNames(state)) => setAside(view.people, view.tracked, { at: noChat(state) ? null : chatAt(state), here, askers: askersOf(state) });
 // The author's own change takes everything the story has done so far into
 // the stored values. Those replies then count once, even after a swipe.
 export function absorbBonds(api) {
@@ -99,12 +104,15 @@ const EVENT_TEXT = {
   'known-late': at => `Reply ${at} gave first numbers to someone who already has theirs, so they were left out.`,
   replaced: at => `Reply ${at} changed after your last edit. Its Bonds changes were already counted, so they are not counted again.`,
 };
-function trackingStatus(state, view) {
+const inWords = names => names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
+function trackingStatus(state, view, aside) {
   if (!view.fields.length) return note('Bonds has no trackers yet, so there is nothing to track. Add the first one with Edit trackers below.');
   if (noChat(state)) return note(state.host.sharing ? 'These trackers are used with every bot and chat. Open a chat to see how its people feel about you.' : 'Every new chat starts with these trackers. Chats you have already used keep their own.');
   if (!state.host) return note('In a chat with the Radiance Within preset selected, each story reply receives these bonds and reports what changed and why. This page shows sample people.');
-  if (state.host.releaseStatus?.state === 'not-selected') return note('Bonds is on, but the Radiance Within preset is not selected in SillyTavern, so story replies do not receive it yet.');
+  const left = aside.length ? `${aside.length} ${aside.length === 1 ? 'person' : 'people'} you only met in passing ${aside.length === 1 ? 'is' : 'are'} left out until you meet them again${aside.length <= 3 ? `: ${inWords(aside.map(person => person.name))}` : ''}.` : '';
+  if (state.host.releaseStatus?.state === 'not-selected') return note(esc(['Bonds is on, but the Radiance Within preset is not selected in SillyTavern, so story replies do not receive it yet.', left].filter(Boolean).join(' ')));
   const lines = [`Tracking this chat${view.lastUpdate != null ? `: last change in reply ${view.lastUpdate}` : ''}.`];
+  if (left) lines.push(left);
   const last = view.events.at(-1);
   if (last && EVENT_TEXT[last.kind]) lines.push(EVENT_TEXT[last.kind](last.at));
   if (view.limited) lines.push(`${view.limited} ${view.limited === 1 ? 'change was partly' : 'changes were partly'} held back, because feelings do not move that far at once.`);
@@ -125,8 +133,9 @@ function meter(field, value) {
   return `<div class="b-meter b-plain"><div class="b-meter-head"><span>${esc(field.label)}</span><strong>${esc(field.type === 'number' ? shown(Math.round(value * 10) / 10) : value || 'Not set')}</strong></div></div>`;
 }
 export function changeText(entry) {
-  if (entry.kind === 'known') return `First numbers: ${entry.text || ''}`;
+  if (entry.kind === 'known') return entry.text ? `First numbers: ${entry.text}` : 'Met you again';
   if (entry.kind === 'set') return `${entry.field} became ${entry.text || ''}`;
+  if (entry.kind === 'edit' && !entry.field) return entry.text || 'Set by you';
   if (entry.kind === 'edit') { const now = entry.text || shown(entry.to); return now ? `${entry.field} set to ${now} by you` : `${entry.field} cleared by you`; }
   const asked = Number.isFinite(entry.requested) && entry.requested !== entry.applied && !isRaised(entry) ? ` of ${signed(entry.requested)} asked` : '';
   return `${entry.field} ${signed(entry.applied ?? 0)}${asked}${entry.unforgivable ? ' · unforgivable' : entry.major ? ' · turning point' : ''}`;
@@ -145,7 +154,7 @@ function personCard(person, fields, here) {
   const recent = person.log.slice(-4).reverse(), fresh = person.starting && !recent.length, overall = fields.find(field => field.type === 'standing'), others = fields.filter(field => field !== overall);
   return `<article class="b-person"><header><span class="w-initial" aria-hidden="true">${esc(initialOf(person.name))}</span><div><h4>${esc(person.name)}</h4>${here ? '<span class="b-here">In the scene</span>' : ''}</div>${Number.isSafeInteger(person.updatedAt) ? `<span class="w-updated">${icon('spark')}Reply ${esc(person.updatedAt)}</span>` : ''}</header>
     ${fresh ? '' : `${overall ? standing(person, overall) : ''}${others.length ? `<div class="b-meters">${others.map(field => meter(field, valueOf(person, field))).join('')}</div>` : ''}`}
-    ${recent.length ? `<div class="b-recent"><span>Recent changes</span><ul>${recent.map(changeRow).join('')}</ul></div>` : `<p class="b-quiet">${fresh ? 'No first impression of you yet. The story gives them their own numbers once you deal with each other.' : 'No changes yet.'}</p>`}
+    ${recent.length ? `<div class="b-recent"><span>Recent changes</span><ul>${recent.map(changeRow).join('')}</ul></div>` : `<p class="b-quiet">${fresh ? 'No first impression of you yet. The story gives them their own numbers once something personal happens between you.' : 'No changes yet.'}</p>`}
     <div class="w-actions">${btn(`${icon('edit')} Edit`, 'bonds:person-edit', `${nameAttr(person.name)} ${focusAttr('person', person.name, 'edit')}`, 'btn small')}${person.starting ? '' : btn('Remove', 'bonds:person-remove', nameAttr(person.name), 'btn small text-danger')}</div></article>`;
 }
 const TYPE_TEXT = { number: 'a count', text: 'a few words', list: 'a list' };
@@ -167,14 +176,14 @@ function trackerCard(state, fields) {
     (titles ? `<div class="s-card-actions">${btn(`${icon('edit')} Edit titles`, 'bonds:titles', focusAttr('titles'), 'btn')}</div>` : ''));
 }
 function renderBondsPage(state) {
-  const view = bondsView(state), fields = view.fields, cast = castOf(state), here = presentNames(state, cast);
+  const view = bondsView(state), fields = view.fields, cast = castOf(state), here = presentNames(state, cast), aside = leftOut(state, view, here);
   const isHere = person => here.some(name => sameName(name, person.name) || sameOne(name, person.name));
-  const people = [...shownPeople(view), ...(fields.length ? metPeople(state, view, cast) : [])].sort((a, b) => Number(isHere(b)) - Number(isHere(a)) || (b.updatedAt || b.addedAt || 0) - (a.updatedAt || a.addedAt || 0));
+  const people = [...shownPeople({ ...view, people: view.people.filter(person => !aside.includes(person)) }), ...(fields.length ? metPeople(state, view, cast) : [])].sort((a, b) => Number(isHere(b)) - Number(isHere(a)) || (b.updatedAt || b.addedAt || 0) - (a.updatedAt || a.addedAt || 0));
   return `<div class="s-world-overview"><div class="s-world-top"><span class="eyebrow">BONDS</span>${badge(noChat(state) ? 'No chat open' : state.host ? 'Chat workspace' : 'Local preview')}</div>
     <h3>How the people in your story feel about you</h3>
     <div class="s-world-meta">${noChat(state) ? '' : `<span>${icon('users')}${people.length} ${people.length === 1 ? 'person' : 'people'}</span>`}<span>${icon('heart')}${fields.length ? esc(fields.map(field => field.label).join(' · ')) : 'No trackers yet'}</span></div>
     <p>Feelings follow what happens in the story, a little at a time. Every change keeps its reason, and the part that did not count says why.</p></div>` +
-    card('Story tracking', 'Each story reply receives how everyone feels about you, and reports a change only with its reason.', trackingStatus(state, view) + promptButton) +
+    card('Story tracking', 'Each story reply receives how everyone feels about you, and reports a change only with its reason.', trackingStatus(state, view, aside) + promptButton) +
     trackerCard(state, bondsFieldsOf(state)) +
     (noChat(state) ? '' : card(`People · ${people.length}`, 'Everyone you have met, people in the scene first.',
       (!fields.length ? '<p class="w-empty">Add trackers first, then the story can record bonds.</p>'
@@ -284,7 +293,7 @@ export function handleBondsAction(action, el, api) {
   const a = action.slice(6), name = el.dataset.name, fields = shownFields(api.state.values);
   if (a === 'prompt') {
     const view = bondsView(api.state), preview = !api.state.host || noChat(api.state);
-    const text = bondsPrompt(view, { user: userName(api.state), present: presentNames(api.state), naming: !castOn(api.state) });
+    const text = bondsPrompt(view, { user: userName(api.state), present: presentNames(api.state), naming: !castOn(api.state), at: noChat(api.state) ? null : chatAt(api.state), askers: askersOf(api.state) });
     api.modal({ title: 'What the AI receives', size: 'wide', body: `${preview ? note('In a chat, each story reply receives this text. {{user}} becomes your persona’s name.') : ''}${text ? `<pre class="s-notebook-prompt">${esc(text)}</pre>` : note('Bonds has no trackers yet, so replies receive nothing.')}`, footer: btn('Close', 'close-modal', '', 'btn secondary') });
   } else if (a === 'trackers') trackerEditor(api);
   else if (a === 'standing') {
@@ -309,7 +318,8 @@ export function handleBondsAction(action, el, api) {
   else if (a === 'trackers-save') saveTrackers(el, api);
   else if (a === 'person-new') {
     if (!fields.length) { api.toast('Add a tracker first.'); return true; }
-    if (bondsView(api.state).people.length >= BONDS_LIMITS.people) { api.toast(`Bonds keeps up to ${BONDS_LIMITS.people} people. Remove someone first.`); return true; }
+    const view = bondsView(api.state);
+    if (view.people.length >= BONDS_LIMITS.people && !leftOut(api.state, view).length) { api.toast(`Bonds keeps up to ${BONDS_LIMITS.people} people. Remove someone first.`); return true; }
     personEditor(api, null, fields);
   } else if (a === 'person-edit') {
     const view = bondsView(api.state), person = findByName([...view.people, ...metPeople(api.state, view)], name);
@@ -318,14 +328,17 @@ export function handleBondsAction(action, el, api) {
     const d = dialogOf(el), original = d.querySelector('[data-person]')?.dataset.person || '';
     const newName = read(d, 'bond-name').replace(/\s+/g, ' ').slice(0, BONDS_LIMITS.name);
     if (!newName) { api.toast('Give this person a name.', { error: true }); return true; }
-    const clash = bondsView(api.state).people.find(entry => sameName(entry.name, newName) && !(original && sameName(entry.name, original)));
-    if (clash) { api.toast(`${clash.name} already has bonds. Use another name, or edit ${clash.name}.`, { error: true }); return true; }
+    const known = bondsView(api.state), clash = known.people.find(entry => sameName(entry.name, newName) && !(original && sameName(entry.name, original)));
+    // Somebody met in passing comes back with the numbers they had, and any written here.
+    const back = !original && !!clash && leftOut(api.state, known).includes(clash);
+    if (clash && !back) { api.toast(`${clash.name} already has bonds. Use another name, or edit ${clash.name}.`, { error: true }); return true; }
     // Read and check every number before anything changes.
     const next = [];
     for (const input of d.querySelectorAll('[data-bond-field]')) {
       const field = fields.find(item => item.label === input.dataset.bondField);
       if (!field) continue;
       const raw = String(input.value ?? '').trim();
+      if (back && raw === '' && !input.validity?.badInput) continue;
       // A value left as it was shown stays exactly as stored.
       if (original && input.dataset.was !== undefined && raw === input.dataset.was) continue;
       if (field.type !== 'text' && field.type !== 'list') {
@@ -341,13 +354,16 @@ export function handleBondsAction(action, el, api) {
       } else next.push([field, raw.slice(0, 80)]);
     }
     const view = absorbBonds(api);
-    let person = original ? view.people.find(entry => sameName(entry.name, original)) : null;
+    let person = original || back ? view.people.find(entry => sameName(entry.name, original || newName)) : null;
+    const added = !person || back, renamed = !!person && person.name !== newName;
     if (!person) {
+      const room = view.people.length >= BONDS_LIMITS.people ? leastMissed(leftOut(api.state, view)) : null;
+      if (room) view.people.splice(view.people.indexOf(room), 1);
       if (view.people.length >= BONDS_LIMITS.people) { api.toast(`Bonds keeps up to ${BONDS_LIMITS.people} people. Remove someone first.`); return true; }
       person = { name: newName, values: {}, log: [] };
       view.people.push(person);
     }
-    person.name = newName;
+    if (!back) person.name = newName;
     if (original) carryLastReply(api.state.values, people => people.map(entry => sameName(entry.name, original) ? { ...entry, name: newName } : entry));
     const at = Math.max(0, ...view.people.flatMap(entry => entry.log.map(item => item.at)), view.lastUpdate || 0, api.state.host?.bonds?.reply || 0);
     for (const [field, value] of next) {
@@ -359,7 +375,9 @@ export function handleBondsAction(action, el, api) {
       person.log.push({ at, kind: 'edit', field: field.label, ...(number(before) ? { from: before } : {}), ...(number(value) ? { to: value } : value ? { text: value } : {}), reason: 'Set by you' });
       trimLog(person.log);
     }
-    save(api, view, `${newName}’s bonds are saved.`, [['person', newName, 'edit']]);
+    // By your own hand, so they count as more than somebody met in passing.
+    if ((added || renamed) && !person.log.some(entry => entry.kind === 'edit')) person.log.push({ at, kind: 'edit', field: '', text: added ? 'Added by you' : 'Renamed by you', reason: '' });
+    save(api, view, `${person.name}’s bonds are saved.`, [['person', person.name, 'edit']]);
   } else if (a === 'person-remove') {
     const person = findByName(bondsView(api.state).people, name);
     if (person) api.modal({ title: `Remove ${person.name}?`, body: `<p>${esc(person.name)}’s bonds and their history leave this chat. If the story names them again, it gives them a new first impression.</p>`, footer: footer('Remove', 'bonds:person-remove-confirm', nameAttr(person.name)) });

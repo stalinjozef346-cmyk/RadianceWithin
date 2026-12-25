@@ -14,7 +14,9 @@
 // the notebook with it. The first change the author makes takes everything
 // the story has done so far into the stored notebook (see absorbed keys).
 import { BLOCK_PLACEMENT, locateHiddenBlocks, replyKey, takenIn, withoutHiddenBlocks } from './reply-blocks.js';
+import { sinceLast, takeReplies } from './last-reply.js';
 import { findRivalByName, rivalNameWords } from './rival-model.js';
+import { namedBlocks, nameBook } from './story-names.js';
 import { isPlayerName } from './world-model.js';
 
 export const NOTEBOOK_CAP = Object.freeze({ min: 1, max: 10, fallback: 3 });
@@ -340,10 +342,10 @@ function readOps(body, setup) {
 // What a reply changed in the notebook, or null when it has no update. A Continue
 // can add a second block, so each block is told apart.
 export function parseNotebookReply(text) {
-  const located = locate(text);
-  if (!located) return null;
-  const blocks = located.found.map(block => { const read = readOps(block.body, block.kind === 'setup'); return { ops: read.ops.slice(0, LIMIT.ops), dropped: read.dropped, raw: located.source.slice(block.keyStart, block.keyEnd) }; });
-  const said = blocks.filter(block => block.ops.length || block.dropped);
+  const located = locate(text), named = namedBlocks(text);
+  if (!located && !named.length) return null;
+  const blocks = (located?.found ?? []).map(block => { const read = readOps(block.body, block.kind === 'setup'); return { ops: read.ops.slice(0, LIMIT.ops), dropped: read.dropped, raw: located.source.slice(block.keyStart, block.keyEnd) }; });
+  const said = [...named, ...blocks.filter(block => block.ops.length || block.dropped)];
   return said.length ? { blocks: said, ops: said.flatMap(block => block.ops), dropped: said.reduce((sum, block) => sum + block.dropped, 0), raw: blocks.map(block => block.raw).join('\n') } : null;
 }
 // One entry for each block a reply holds. Taken in earlier, a reply with several was known by one key for all of them.
@@ -376,7 +378,7 @@ export function projectNotebook(stored, replies, { cap, absorbed = [], nextId = 
   // What stands before the last reply taken in was there at that edit, whether or not its lines could be read then.
   const before = Math.max(-1, ...all.filter(isTaken).map(reply => reply.index));
   let floor = Math.max(Number.isSafeInteger(nextId) && nextId > 0 ? nextId : 0, ...truths.map(item => truthNumber(item.id) ?? 0), 0);
-  const events = [];
+  const events = [], book = nameBook();
   let lastUpdate = null, dropped = 0;
   const live = () => truths.filter(item => !item.past).length;
   const byNumber = id => { const number = truthNumber(id); return number === null ? null : truths.find(item => truthNumber(item.id) === number) || null; };
@@ -391,7 +393,7 @@ export function projectNotebook(stored, replies, { cap, absorbed = [], nextId = 
     const spared = new Set((op.except ?? []).map(name => matchName(names, name, players)));
     // "Everyone except" somebody who is not on the list says too little.
     if (op.except && (!op.except.length || spared.has(null))) return false;
-    const gone = new Set(op.names.includes('everyone') ? names.filter(name => !spared.has(name)) : op.names.map(name => matchName(names, name, players)).filter(Boolean));
+    const gone = new Set(op.names.includes('everyone') ? names.filter(name => !spared.has(name)) : op.names.map(name => matchName(names, book.of(name), players)).filter(Boolean));
     // What your character finds out in a reply, whoever reads that reply has found out too.
     if ([...gone].some(name => isPlayer(name, players))) for (const name of names) if (isReader(name) && !spared.has(name)) gone.add(name);
     if (!gone.size) return false;
@@ -400,10 +402,24 @@ export function projectNotebook(stored, replies, { cap, absorbed = [], nextId = 
     if (!left.length) { truth.past = true; truth.resolved = { how: 'learned', note: '', at }; }
     return true;
   };
+  // Whoever a truth is hidden from under a description stays kept from it under their name.
+  const callThem = ({ name, to }) => {
+    if (typeof name !== 'string' || typeof to !== 'string' || hiddenNames(to).length !== 1 || isPlayer(name, players) || isPlayer(to, players)) return false;
+    book.add(name, to);
+    let changed = false;
+    for (const truth of truths) {
+      const names = truth.past ? [] : hiddenNames(truth.hiddenFrom), at = names.findIndex(item => fold(item) === fold(name));
+      if (at < 0) continue;
+      names[at] = to; truth.hiddenFrom = hiddenNames(names.join(', ')).join(', '); changed = true;
+    }
+    return changed;
+  };
   for (const reply of all) {
     if (isTaken(reply) || reply.index < before) continue;
     const at = reply.index + 1;
     if (Number.isSafeInteger(reply.dropped) && reply.dropped > 0) dropped += reply.dropped;
+    book.open(reply.index);
+    for (const op of reply.ops) if (op?.op === 'named' && callThem(op)) lastUpdate = at;
     const ops = reply.ops.map((op, order) => ({ op, order })).filter(({ op }) => op && Object.hasOwn(APPLY_ORDER, op.op))
       .sort((a, b) => APPLY_ORDER[a.op.op] - APPLY_ORDER[b.op.op] || a.order - b.order).map(({ op }) => op);
     const named = new Set(ops.filter(op => op.op === 'add').map(op => truthNumber(op.id)).filter(Boolean));
@@ -416,12 +432,17 @@ export function projectNotebook(stored, replies, { cap, absorbed = [], nextId = 
         const copied = truths.find(item => sameWords(item.truth, op.truth));
         if (copied) { copyOf(copied); continue; }
         // A truth without that line is hidden from your character and the reader.
-        const hidden = op.hiddenFrom?.trim() ? hiddenNames(op.hiddenFrom) : [players[0] || '{{user}}', 'the reader'];
+        const hidden = op.hiddenFrom?.trim() ? hiddenNames(op.hiddenFrom).map(name => book.of(name)) : [players[0] || '{{user}}', 'the reader'];
         if (!hidden.length) { events.push({ kind: 'no-one', at }); continue; }
         if (live() >= limit) { events.push({ kind: 'full', at }); continue; }
         const reworded = truths.find(item => alike(item.truth, op.truth, item === same ? .7 : .85));
         if (reworded) { copyOf(reworded); events.push({ kind: 'copy', at }); continue; }
-        if (truths.length >= NOTEBOOK_MAX_TRUTHS) { events.push({ kind: 'store-full', at }); continue; }
+        // A full notebook lets go of the truth of its own that came out longest ago.
+        if (truths.length >= NOTEBOOK_MAX_TRUTHS) {
+          const oldest = truths.filter(item => item.past && item.origin === 'story').sort((a, b) => (a.resolved?.at ?? 0) - (b.resolved?.at ?? 0))[0];
+          if (!oldest) { events.push({ kind: 'store-full', at }); continue; }
+          truths.splice(truths.indexOf(oldest), 1);
+        }
         const wanted = truthNumber(op.id);
         const number = wanted && wanted > floor && wanted <= floor + NOTEBOOK_MAX_TRUTHS && !same ? wanted : nextTruthId(truths, floor).number;
         floor = Math.max(floor, number);
@@ -457,10 +478,18 @@ export function projectNotebook(stored, replies, { cap, absorbed = [], nextId = 
 }
 // Whether this chat's story keeps a notebook, and the notebook as its replies left it.
 export const notebookOn = values => !!values && typeof values === 'object' && values['notebook.tracking'] !== false;
-export function notebookOf(values, replies, { user = '' } = {}) {
-  const v = values && typeof values === 'object' ? values : {};
-  return projectNotebook(v['demo.notebook'], notebookOn(v) ? replies : [], { cap: v['notebook.maxTruths'], absorbed: v['notebook.absorbed'], nextId: v['notebook.nextId'],
+// told: the replies as the chat was read, or null when it was not.
+export function notebookOf(values, replies, { user = '', told = replies } = {}) {
+  const on = notebookOn(values), v = sinceLast(values && typeof values === 'object' ? values : {}, 'notebook', on ? told : null);
+  return projectNotebook(v['demo.notebook'], on ? replies : [], { cap: v['notebook.maxTruths'], absorbed: v['notebook.absorbed'], nextId: v['notebook.nextId'],
     playerNames: [user] });
+}
+
+// The values to save when the author changes something: the notebook as it stands, the replies in
+// it, and what the newest of them changed.
+export function notebookTakeIn(values, replies, view, { user = '' } = {}) {
+  const patch = takeReplies(values, 'notebook', replies, list => ({ 'demo.notebook': notebookOf(values, list, { user }).truths }), NOTEBOOK_ABSORBED_MAX);
+  return replies?.length ? { ...patch, 'demo.notebook': view.truths, 'notebook.nextId': view.nextId } : patch;
 }
 
 // ----------------------------------------------------------------- prompt --
@@ -500,7 +529,7 @@ export function notebookPrompt(truths, { cap, nextId = 0, user = '', latest = nu
   if (ended.length) out.push('Out already (play out what they change; never hide them again or write them as new truths):',
     ...ended.map(item => `- ${item.id}${item.resolved.at ? `, reply ${item.resolved.at}` : ''}, ${ENDED[item.resolved.how]}${item.resolved.how === 'player' ? ` ${who}` : ''}: ${clip(item.truth, 200)}${item.resolved.note ? ` (${clip(item.resolved.note, 120)})` : ''}`), '');
   if (!live.length) out.push(`${ended.length ? 'No truth is live now' : 'It is empty'}, so write ${AMOUNT(limit)} in this reply, built from the setting, the characters and their lore, and the story so far. If this story follows a known canon, draw on what that canon keeps hidden, where the story has not changed it. A good truth has not been given away on the page yet, and once it is out, earlier scenes read differently.`,
-    `Write each one like this, from ${next.id} on, one below the other, ${BLOCK_PLACEMENT}, inside an HTML comment:`, '<!--<Notebook_Update>', ...form(next.id), '</Notebook_Update>-->', '');
+    `Write each one like this, from ${next.id} on, one below the other, ${BLOCK_PLACEMENT}:`, '<!--<Notebook_Update>', ...form(next.id), '</Notebook_Update>-->', '');
   out.push('Rules:',
     `- A truth is about the world and the other characters, and it is true now: a deed, a past, a tie, a hidden motive. ${seeds ? 'Something still to come belongs in Seeds_Update, not here.' : 'Something still to come is not one.'} ${who}'s own past, thoughts and secrets belong to the player, and nothing ${who} already knows is a hidden truth.`,
     '- Keep the story consistent with every truth. Whoever knows one guards it, avoids it or acts on it; whoever it is hidden from does not know, suspect or hint at it without a cause in the story.',
@@ -508,7 +537,7 @@ export function notebookPrompt(truths, { cap, nextId = 0, user = '', latest = nu
     `- When ${who} goes where a truth is kept, asks someone who would tell, or puts the clues together, ${who} finds it. A truth is safe through where it is and who guards it, never by refusing an answer the scene gives. When one comes out, play out what it changes.`,
     '- The player can read the Character thoughts, the World State lines, the quests and the reasons in the other update blocks. While a truth is hidden from the reader, none of them gives it away; a thought may circle around it at most.');
   if (live.length) out.push(
-    `- Every reply, check: did the story show a clue, did someone on a Hidden from list find a truth out, or did one come out? If so, report it ${BLOCK_PLACEMENT}, inside an HTML comment, with only the lines that apply. Otherwise leave the block out; most replies need none.`,
+    `- Every reply, check: did the story show a clue, did someone on a Hidden from list find a truth out, or did one come out? If so, report it ${BLOCK_PLACEMENT}, with only the lines that apply. Otherwise leave the block out; most replies need none.`,
     '<!--<Notebook_Update>', `Clue ${sample}: the small thing this reply showed`, `Learned ${sample}: who on its Hidden from list found it out, only the names`, `Truth-: ${sample} player, offscreen or out (how it came out)`, ...(room > 0 ? form(next.id) : []), '</Notebook_Update>-->',
     `- Learned is for someone who found it out while others still do not know. Truth- closes it for good: player when ${who} worked it out, offscreen when it was settled out of sight, out when it came out in the story. A guess, a suspicion or a rumour is not a reveal.`,
     `- A truth never changes once written; it gains clues and comes out. ${room > 0 ? `Write a new one only when the story has grown a new secret, at most one per reply, and only while fewer than ${limit} are live.` : `No Truth+ now: ${live.length} ${live.length === 1 ? 'is' : 'are'} live and the limit is ${limit}.`}`);

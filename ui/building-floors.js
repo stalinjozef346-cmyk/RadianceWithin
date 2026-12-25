@@ -45,6 +45,9 @@ export const floorsAgree = (a, b) => a === b || a == null || b == null
 const list = text => text.split(' ');
 const GRAND = { 1: list('living entrance kitchen dining great study storage bath'), 2: list('bedroom bedroom library study bedroom bath bedroom bedroom'), '-1': list('storage storage room storage') };
 const SMALL = { 1: list('living kitchen bedroom bath') };
+// These are one room and no more, until the story names another.
+const ONE_ROOM = /\b(?:huts?|shacks?|hovels?|outhouse|boathouse|(?:wood|tool|cow)?sheds?)$/;
+export const isOneRoom = name => ONE_ROOM.test(fold(name));
 const BLUEPRINTS = [
   [/\b(castles?|palaces?|fortress|citadel|stronghold|bastion|keep)\b/, { 1: list('throne entrance dining kitchen great training chapel storage'), 2: list('bedroom library study bedroom living bath bedroom bedroom'), 3: list('bedroom study bedroom room'), '-1': list('storage storage room storage room room') }],
   [/\b(mansion|manor|manse|manorhouse|estate|villa|residence|chateau|embassy)\b/, GRAND],
@@ -59,7 +62,8 @@ const BLUEPRINTS = [
   [/\b(museum|gallery|library|theat(er|re)|opera)\b/, { 1: list('great entrance library study storage bath'), 2: list('library study room room') }],
   [/\b(shop|store|boutique|bakery|smithy|forge|cafe|restaurant|teahouse|diner|studio|bar)\b/, { 1: list('room storage kitchen study'), 2: list('living bedroom bath') }],
   [/\b(warehouse|barn|stables?|mill|arena|hall)\b/, { 1: list('storage great storage study') }],
-  [/\b(cottage|hut|shack|cabin|bungalow|flat|apartments?|penthouse|safehouse|hideout|bunker|chalet)\b/, SMALL],
+  [ONE_ROOM, { 1: list('room') }],
+  [/\b(cottage|cabin|bungalow|flat|apartments?|penthouse|safehouse|hideout|bunker|chalet)\b/, SMALL],
   [/\b(house|home|townhouse|farmhouse|homestead|longhouse|parsonage|rectory|vicarage)\b/, { 1: list('living kitchen dining storage'), 2: list('bedroom bedroom study bath') }],
 ];
 const PLAIN = { 1: list('room room room room') };

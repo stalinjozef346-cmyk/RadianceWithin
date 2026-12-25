@@ -502,7 +502,7 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
     language = attachLanguage(nativeServices);
     notebook = attachNotebook(nativeServices);
     worldState = attachWorld({ ...nativeServices, known: () => bonds?.names() });
-    bonds = attachBonds(nativeServices);
+    bonds = attachBonds({ ...nativeServices, askers: last => quests?.askers(last) ?? [] });
     abilities = attachAbilities(nativeServices);
     fame = attachReputation(nativeServices);
     seeds = attachSeeds(nativeServices);

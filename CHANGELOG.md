@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.6.1 (2026-12-25)
+
+- Bonds no longer fills up with people you only passed by. Somebody met in one or two replies, such as a shopkeeper you never visit again, is set aside after 30 messages without them: they leave the list and the AI is no longer told about them. Nothing is deleted. If you meet them again, they come back with their old numbers. Whoever gave you a quest that is still open, had a turning point with you or was edited by hand always stays. The AI is also told to give first numbers only to somebody who has a part in the story.
+- After an edit by hand, a swiped or deleted reply now takes its changes with it in the Notebook, the Family Tree and NPC Relationships as well.
+- People first known by a description, such as "the scarred merchant", keep their history once the story tells their name, now also in Rivals, the Family Tree and the Notebook. "Eris" and "Eris Boreas Greyrat" are one person in the World State and in Abilities.
+- World State: an edit by hand no longer makes everybody follow you to the next place. "A few minutes later" or "the same day" no longer replaces the date, and "the next day" moves it on by one. Details of a person written in one line are all read.
+- Quests: "Status: Completed" now closes a quest. A list that was full (80 entries) took nothing new; now the story's oldest finished entry makes room. The Notebook does the same at 100 truths.
+- Planted Seeds: an event that ended is recognized when the AI writes it in words instead of its number, and a seed written again no longer becomes a second one.
+- Fame: numbered lists are read, a bounty can be posted again after it was paid, and a price on somebody else no longer counts as one on you.
+- Abilities: learning somebody's name no longer keeps the AI from being asked for the abilities you already have.
+- The instructions for the AI were read as a whole, and eight rules that worked against each other were settled, for example twelve systems that each asked for a hidden comment of their own while the preset asks for one. They are also a little shorter.
+- Building Layout: a shed, hut or boathouse is recognized as a building and drawn as one room with a door to the open, and "inside the tavern, courtyard" is inside. Before, such a place could show as "Outdoors".
+- An update is no longer lost when the AI gives it the name of the record it was shown, now for all lists except World State and Body State.
+
+All tests passed on this version. It was also tried with three real story replies in SillyTavern (Radiance Within V1.0 Alpha): a candle seller who was visited twice got no bond at all, a shed keeper who made a deal with the player got first numbers, and the quest, an injury and its treatment, a trade and the change of day were recorded correctly. Setting people aside after 30 messages, full lists and most of the repairs above were tested with written examples only.
+
+If you find a mistake, please open an issue and say what the reply contained and what the extension showed.
+
 ## 0.6.0 (2026-12-25)
 
 - Bonds has a new part, Standing: where you stand with each character all in all, on a slider from -100 (red) to 100 (blue) beside their name in the Character State bar. Every 25 points bring a new title: Nemesis, Hateful, Distrusted, Disliked, Stranger, Familiar, Acquaintance, Trusted, Devoted. The story weighs the trackers, what happened between you, how you treated them and theirs, and how you met.

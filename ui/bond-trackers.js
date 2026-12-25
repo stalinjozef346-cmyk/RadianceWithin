@@ -33,6 +33,10 @@ export function meaningOf(label) {
   if (Object.hasOwn(MEANINGS, name)) return MEANINGS[name];
   return name.split(' ').some(word => Object.hasOwn(MEANINGS, word)) ? `how strong their ${name} toward {you} is` : '';
 }
+// A stranger may well begin high on these: they say how somebody is, what they have heard, or how a
+// first meeting feels. High on any other tracker, somebody has a past with the player.
+const AT_FIRST_SIGHT = new Set('curiosity interest amusement attraction patience tolerance openness honesty comfort confidence happiness sadness stress shyness nervousness anxiety embarrassment wariness suspicion distrust doubt irritation annoyance respect awe admiration approval reputation influence intimidation obedience submission dominance competitiveness'.split(' '));
+export const tellsPast = label => !plain(label).split(' ').some(word => AT_FIRST_SIGHT.has(word));
 // The author's own words about the player ("how envious they are of me") name the player as well.
 // "me" is a word of other languages too, there before a verb: "cuánto me odia" stays as it is.
 const ENGLISH = /(?:^|\s)(?:how|what|the|they|their|them|much|towards?|whether|with|of|is|are|for|about)(?=\s|$)/i;

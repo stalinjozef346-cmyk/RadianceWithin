@@ -27,7 +27,7 @@
 // story has done so far into the stored values (see absorbed keys).
 import { BLOCK_PLACEMENT, locateHiddenBlocks, replyKey, takenIn } from './reply-blocks.js';
 import { addMinutes, clockLine, clockMinutes, clockValue, dateParts, formatClock, latestOf, rollDate, splitTime, storyClock, withinPart } from './world-clock.js';
-import { isDescribed, nameBook, nameLine, namingRule, underName } from './story-names.js';
+import { byShorterName, isDescribed, nameBook, nameLine, namingRule, underName } from './story-names.js';
 
 export const WORLD_KEY = /^w[0-9a-f]{16}$/;
 export const WORLD_ABSORBED_MAX = 20000;
@@ -536,6 +536,39 @@ function sceneCells(line) {
   const cells = line.split(/\s*\|\s*/), labelled = cells.filter(cell => Object.hasOwn(SCENE_ALIAS, squash(/^[\s*_-]*([^:：]{1,24})[:：]/.exec(plainLine(cell))?.[1] ?? '').toLowerCase()));
   return labelled.length > 1 && labelled.length === cells.length ? cells : [line];
 }
+// One person's fields together, "Mira.Outfit: apron | Mood: calm", "Mira | Outfit: apron" or "Mira:" with
+// "- Outfit: apron" below it, are a line for each field. Loc and Mood alone may be the scene's own.
+const FIELD_CELL = /^([^:：]{1,24})[:：]\s*\S/;
+const cellField = text => { const label = squash(FIELD_CELL.exec(text)?.[1] ?? ''); return label && characterField(label) ? label : ''; };
+function personLines(lines) {
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i], cells = line.split(/\s*\|\s*/).map(plainLine).filter(Boolean);
+    if (cells.length > 1 && cells.slice(1).every(cellField)) {
+      const [, name, first] = /^([^:.]{1,80}?)\s*[:.]\s*(.+)$/.exec(cells[0]) ?? [null, cells[0].replace(/:$/, ''), ''];
+      if (first ? cellField(first) : !cellField(cells[0])) { out.push(...[first, ...cells.slice(1)].filter(Boolean).map(cell => `${name}.${cell}`)); continue; }
+    }
+    const head = /^([^:=.|]{1,80})[:：]$/.exec(plainLine(line)), listed = /^\s*[-*•–—]|^\s{2,}/, name = head && squash(head[1]);
+    if (name && !Object.hasOwn(SCENE_ALIAS, name.toLowerCase()) && !characterField(name)) {
+      const under = [], bullets = listed.test(lines[i + 1] ?? '') && !(listed.test(line) && !/^\s/.test(lines[i + 1]));
+      for (let j = i + 1; j < lines.length && cellField(plainLine(lines[j])) && (bullets ? listed.test(lines[j]) : !Object.hasOwn(SCENE_ALIAS, cellField(plainLine(lines[j])).toLowerCase())); j++) under.push(plainLine(lines[j]));
+      if (under.some(cell => !Object.hasOwn(SCENE_ALIAS, cellField(cell).toLowerCase()))) { out.push(...under.map(cell => `${name}.${cell}`)); i += under.length; continue; }
+    }
+    out.push(line);
+  }
+  return out;
+}
+// "a few minutes later", "same" or "half past nine" is no calendar date; "the next day" and "two days
+// later" move the one on record. Whatever else a Date line says stands as it is.
+const NO_DATE = new Set('a an the few couple of some several one two three four five six seven eight nine ten eleven twelve half quarter past to o clock oclock h hour hours minute minutes second seconds moment moments while later after before just shortly soon same that this still now around about circa ca at in on mid early late day days next following tomorrow today night evening morning afternoon noon midnight dawn dusk sunset sunrise tonight unknown unchanged unclear and or'.split(' '));
+const COUNTED_DAYS = { a: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+function dateSaid(text, bare = true) {
+  const said = squash(text).replace(/^still\s+(?=.*\d)/i, ''), list = said.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  if (/^(?:unchanged|same)\b/i.test(said) && !/^same (?:time|week|month|year)/i.test(said)) return {};
+  if (!list.length || /^day\s+\p{N}/iu.test(said) || !list.every(word => NO_DATE.has(word) || /^\d{1,2}$/.test(word)) || (bare && list.every(word => /^\d+$/.test(word)))) return { date: said };
+  const days = /\b(\d{1,2}|a|one|two|three|four|five|six|seven|eight|nine|ten)\s+days?\s+(?:later|after)\b/i.exec(said), count = days ? COUNTED_DAYS[days[1].toLowerCase()] ?? Number(days[1]) : /\b(?:next|following)(?:\s+(?:day|morning|afternoon|evening|night))?$|^tomorrow\b/i.test(said) ? 1 : 0;
+  return count ? { days: count } : {};
+}
 // "- Mira" on a line of its own, as Megumin Suite wrote someone who left.
 const GONE_LINE = /^\s*[-–—]\s+(\p{Lu}[^:=|.]{1,60})$/u;
 const NO_THREADS = /^(?:none|nothing|no|n\/a|nil|[-–—]+|no (?:new |open |other )*threads?|none (?:new|open|yet|so far))[.!]?$/i;
@@ -543,7 +576,7 @@ const NO_THREADS = /^(?:none|nothing|no|n\/a|nil|[-–—]+|no (?:new |open |oth
 function worldOps(body, dropped, whole = false) {
   const ops = [];
   let heading = false, listing = false;
-  for (const line of body.split('\n').flatMap(sceneCells)) {
+  for (const line of personLines(body.split('\n').flatMap(sceneCells))) {
     const clean = plainLine(line);
     if (!clean || UNCHANGED.test(clean)) continue;
     // "Threads:" with one thread on each line below it.
@@ -603,14 +636,15 @@ function worldOps(body, dropped, whole = false) {
     if (scene === 'clock') {
       // "Clock: 14:35", "Clock: 2:35 pm", or a part of the day ("Clock: evening").
       const split = splitTime(clockLine(value));
-      if (split.clock) ops.push({ op: 'scene', field: 'clock', value: split.clock, ...(split.part ? { part: split.part } : {}), ...(/\b(?:next|following) day\b/i.test(value) ? { nextDay: true } : {}) });
+      if (split.clock) ops.push({ op: 'scene', field: 'clock', value: split.clock, ...(split.part ? { part: split.part } : {}), ...(/\b(?:next|following) (?:day|morning|afternoon|evening)\b|^tomorrow\b/i.test(value) ? { nextDay: true } : {}) });
       else dropped.count++;
     } else if (scene === 'time' || scene === 'date') {
       // A Time or Date line may hold both: "Day 3, 18:10" or "Day 3 · Early evening".
       const split = splitTime(/^day$/i.test(key) && /^\d{1,7}$/.test(value) ? `Day ${value}` : scene === 'time' || /[時时點点시]/.test(value) ? clockLine(value) : latestOf(value));
       // "2 May, 14:20 → 16:45" gives the day before the arrow.
-      const date = split.date || (split.clock ? splitTime(value.replace(/\s*(?:→|➔|➜|[-=]+>).*$/, '')).date : '');
+      const { date, days } = dateSaid(split.date || (split.clock ? splitTime(value.replace(/\s*(?:→|➔|➜|[-=]+>).*$/, '')).date : ''), scene === 'date');
       if (date) ops.push({ op: 'scene', field: 'date', value: clip(date, SIZE.date) });
+      else if (days) ops.push({ op: 'days', days });
       if (split.clock) ops.push({ op: 'scene', field: 'clock', value: split.clock, ...(split.part ? { part: split.part } : {}) });
     } else ops.push({ op: 'scene', field: scene, value: clip(scene === 'location' ? value : latestOf(value), SIZE[scene]) });
   }
@@ -953,7 +987,7 @@ export function isPlayerName(name, playerNames = []) {
   return playerNames.some(item => typeof item === 'string' && item.trim() && fold(item) === said);
 }
 // Exact name first; otherwise a single person whose name contains every word
-// said ("Tomas" finds "Old Tomas"). An ambiguous name finds no one.
+// said ("Tomas" finds "Old Tomas"), or whose whole name is in what was said. An ambiguous name finds no one.
 function findPerson(cast, name) {
   const said = fold(name);
   const exact = cast.find(person => fold(person.name) === said);
@@ -961,7 +995,7 @@ function findPerson(cast, name) {
   const parts = words(name);
   if (!parts.length) return null;
   const partial = cast.filter(person => { const have = new Set(words(person.name)); return parts.every(word => have.has(word)); });
-  return partial.length === 1 ? partial[0] : null;
+  return partial.length ? partial.length === 1 ? partial[0] : null : byShorterName(cast, name);
 }
 // loose: "bread" for "loaf of fresh bread", or "tomas's key" for "key", when only one thing
 // fits. Something gained is only added to the same thing, never to one that sounds like it.
@@ -1104,7 +1138,7 @@ function applyCardGroup(view, group, { skipPart, isPlayer, room, running, dated 
   view.fed[feeds] = Math.max(view.fed[feeds] ?? -1, group.index);
   if (feeds === 'time' || feeds === 'clock' || feeds === 'date') {
     const split = splitTime(feeds === 'date' ? latestOf(value) : clockLine(value));
-    const date = feeds === 'clock' ? '' : feeds === 'date' && !split.clock ? latestOf(value) : split.date;
+    const date = feeds === 'clock' ? '' : dateSaid(feeds === 'date' && !split.clock ? latestOf(value) : split.date, feeds === 'date').date ?? '';
     const before = view.scene.date;
     if (date && !skipPart.has('date')) view.scene.date = clip(date, SIZE.date);
     // "Afternoon" while the clock already reads 15:55 leaves it running.
@@ -1196,8 +1230,8 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
     clockIndex: null, fed: {},
   };
   const skipPart = offSet(off);
-  // The author saw these people here at their last save.
-  if (!resume && savedAt > 0) for (const person of view.cast) if (person.present) person.seenAt = Math.max(person.seenAt || 0, savedAt);
+  // Whoever the author put here themselves stands with the ones the story spoke of last.
+  if (!resume && savedAt > 0) { const last = Math.max(0, ...view.cast.map(person => person.present ? person.seenAt || 0 : 0)) || savedAt; for (const person of view.cast) if (person.present) person.seenAt ||= last; }
   for (const field of SCENE_FIELDS) view.scene[field.id] = typeof view.scene[field.id] === 'string' ? view.scene[field.id] : '';
   const list = Array.isArray(replies) ? replies : [];
   const skip = heldUpdates(absorbed, list);
@@ -1308,7 +1342,8 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
       for (const person of view.cast) if (!person.present && person.place && person.awayAt !== at && samePlace(person.place, to) && spoke(person)) { person.present = true; person.note = ''; person.seenAt = at; delete person.awayAt; delete person.place; }
       return;
     }
-    const here = view.cast.filter(person => person.present), quiet = here.filter(person => at - person.seenAt >= STILL_HERE);
+    // At their last save the author saw them here.
+    const here = view.cast.filter(person => person.present), quiet = here.filter(person => at - Math.max(person.seenAt, savedAt) >= STILL_HERE);
     if (quiet.length && quiet.length === here.length) quiet.splice(quiet.indexOf(quiet.reduce((last, person) => person.seenAt > last.seenAt ? person : last)), 1);
     for (const person of quiet) goes(person, at);
   };
@@ -1323,7 +1358,7 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
     const at = reply.index + 1, part = reply.part === 'inventory' ? 'inventory' : reply.part === 'world' ? 'world' : null;
     const replacement = reply.index === replacedAt;
     // Whether this reply gives a new date, wherever its Date line stands.
-    const dates = givenDates(reply.ops), newDay = dates.some(date => date !== view.scene.date);
+    const dates = givenDates(reply.ops), daysOn = !dates.length && reply.ops.some(op => op?.op === 'days'), newDay = daysOn || dates.some(date => date !== view.scene.date);
     let world = false, inventory = false;
     if (part === 'world') { turn ??= { at, from: view.scene.location, replies: [], listed: false }; turn.replies.push(reply); }
     if (Number.isSafeInteger(reply.dropped) && reply.dropped > 0) { if (part === 'inventory') view.droppedInventory += reply.dropped; else view.droppedWorld += reply.dropped; }
@@ -1342,12 +1377,16 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
         if (op.field === 'clock') {
           // "Evening" while the clock already shows 19:40 leaves it running.
           if (op.part && withinPart(clockMinutes(view.scene.clock), op.part)) continue;
-          const step = clockStep(view, op.value, reply.index, { running: clockSet, newDay });
+          const step = clockStep(view, op.value, reply.index, { running: clockSet, newDay: newDay || op.nextDay === true });
           if (step === 'keep') continue;
-          if ((step === 'roll' || op.nextDay) && !dates.length) { view.scene.date = rollDate(view.scene.date, 1); world = true; }
+          if ((step === 'roll' || op.nextDay) && !dates.length && !daysOn) { view.scene.date = rollDate(view.scene.date, 1); world = true; }
           view.clockIndex = reply.index;
         }
         if (view.scene[op.field] !== op.value) { view.scene[op.field] = op.value; world = true; }
+      } else if (op.op === 'days') {
+        if (!daysOn || skipPart.has('date') || !view.scene.date || !Number.isSafeInteger(op.days)) continue;
+        const next = rollDate(view.scene.date, op.days);
+        if (next !== view.scene.date) { view.scene.date = next; world = true; }
       } else if ((op.op === 'thread+' || op.op === 'thread-') && skipPart.has('threads')) {
         continue;
       } else if (op.op === 'thread+') {
@@ -1674,7 +1713,7 @@ export function worldPrompt(view, { user = '', world = true, inventory = true, o
     if (on('threads') && view.threads.length >= WORLD_LIMITS.threads) rules.push(`All ${WORLD_LIMITS.threads} open threads are taken: close the ones that are settled or no longer matter, or a new one has no place.`);
     if (on('hands') && (on('player') || on('cast'))) rules.push('Hands is only what is held in the hands right now: at most one thing per hand, or Empty. Never list pockets, bags, belts, packs or anything stowed or worn.');
     rules.push(`Never record what anyone else owns or carries${on('hands') && on('cast') ? ' beyond their hands' : ''}: other characters’ belongings stay unknown until the story shows them to ${name}.`);
-    if (on('cast') && on('opinion')) rules.push(`Opinion is how that character sees ${name} right now, in a few words, from what they have seen and heard.`);
+    if (on('cast') && on('opinion')) rules.push('Opinion rests on what that character has seen and heard.');
     // known: people other trackers keep, such as somebody from Bonds who is elsewhere now.
     if (on('cast')) rules.push(namingRule([...view.cast.map(person => person.name), ...known], name));
     if (on('cast')) rules.push(empty ? 'A field line brings that person into the scene.' : on('offscreen')

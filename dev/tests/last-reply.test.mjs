@@ -5,7 +5,13 @@ import { bodyValues, projectBody, storedBody } from '../extension/ui/body-tracki
 import { bondsValues, parseBondsReply, projectBonds, storedBonds } from '../extension/ui/bonds-model.js';
 import { abilitiesValues, projectAbilities } from '../extension/ui/abilities-model.js';
 import { freshChatState, validateValues } from '../extension/ui/workspace-state.js';
+import { createFamilyReader, familyOf, withFamily } from '../extension/native-family.js';
+import { createRelationsReader, relationsOf } from '../extension/native-relations.js';
+import { familyProjection, familyTakeIn } from '../extension/ui/family-tracking.js';
+import { relationsProjection, relationsTakeIn } from '../extension/ui/relations-tracking.js';
 import { attachBody } from '../extension/native-body.js';
+import { createNotebookReader } from '../extension/native-notebook.js';
+import { notebookOf, notebookTakeIn } from '../extension/ui/notebook-model.js';
 
 const at = (index, key, ...ops) => ({ index, key, ops });
 const K = (start, letter) => start + letter.charCodeAt(0).toString(16).padStart(16, '0');
@@ -75,4 +81,64 @@ test('What the player removes leaves the note as well', () => {
   const values = { 'rivalState.data': { proposals: [], established: [] }, 'rivalState.before': { index: 1, keys: ['k'], values: { 'rivalState.data': { had: { proposals: [{ id: 'p1', name: 'Julius' }] }, was: { proposals: [] } } } } };
   assert.doesNotMatch(JSON.stringify(forget(values, 'rivalState')), /Julius/);
   assert.deepEqual(takeBack([{ id: 1, n: 1 }, { id: 2 }], [{ id: 1, n: 0 }], [{ id: 1, n: 1 }, { id: 2 }, { id: 3 }]), [{ id: 1, n: 0 }, { id: 3 }]);
+});
+
+// The two that know the last reply by its note alone, through their own pages and the host.
+const told = (body, date) => ({ is_user: false, send_date: date, swipe_id: 0, mes: `S\n<!--${body}-->` });
+const page = (values, chat) => ({ values, nativeMode: true, subtabs: {}, host: { family: { replies: createFamilyReader()(chat), user: 'Kei', aliases: [], times: {} }, relations: { replies: createRelationsReader()(chat, { names: ['kei'] }), user: 'Kei', aliases: [], times: {}, partners: [], young: [] } } });
+const save = (state, change = () => {}) => { Object.assign(state.values, familyTakeIn(state), relationsTakeIn(state)); change(state.values); state.values = structuredClone(validateValues(state.values, { nativeMode: true })); return state.values; };
+const kin = bots => bots[0].members.filter(m => m.kind !== 'user').map(m => `${m.name}${m.deceased ? ' (dead)' : ''}`).sort();
+test('Family Tree: a death and a birth in a reply that is swiped away go with it, also after an edit by hand', () => {
+  const first = told('<Family_Update>\nFamily: Eris | Wife of Kei | Kind: story\nFamily: Kenichi | Father of Kei\n</Family_Update>', 'r1');
+  const old = told('<Family_Update>\nBorn: Lina | Daughter of Kei and Eris\nDied: Kenichi (illness)\n</Family_Update>', 'r2'), next = told('<Family_Update>\nBorn: Mia | Daughter of Kei and Eris\n</Family_Update>', 'r2b');
+  const values = save(page(freshChatState().values, [first, old]), v => { v['familyTree.bots'][0].members.find(m => m.name === 'Eris').profile.age = '24'; });
+  assert.ok(!Object.hasOwn(values, 'familyTree.tailIndex'));
+  const of = chat => { const { bots } = familyProjection(page(values, chat)); assert.deepEqual(familyOf(values, createFamilyReader()(chat), { user: 'Kei' }).bots, bots); return bots; };
+  assert.deepEqual(kin(of([first, old])), ['Eris', 'Kenichi (dead)', 'Lina']);
+  assert.deepEqual(kin(of([first, next])), ['Eris', 'Kenichi', 'Mia']);
+  assert.deepEqual(kin(of([first])), ['Eris', 'Kenichi']);
+  assert.equal(of([first, next])[0].members.find(m => m.name === 'Eris').profile.age, '24', 'the own change stays');
+  assert.deepEqual(kin(withFamily(values, [], { user: 'Kei' })['familyTree.bots']), ['Eris', 'Kenichi']);
+  // A chat that could not be read takes nothing back.
+  const unread = page(values, []); unread.host.family = null;
+  assert.deepEqual(kin(familyProjection(unread).bots), ['Eris', 'Kenichi (dead)', 'Lina']);
+});
+test('NPC Relationships: a break-up and a couple of a swiped reply go with it, also after an edit by hand', () => {
+  const first = told('<Relations_Update>\nNew: Rudeus & Sylphie | Dating, warm | They met. | Kei knows: yes\n</Relations_Update>', 'r1');
+  const old = told('<Relations_Update>\nChanged: Rudeus & Sylphie | Broken up, distant | A quarrel. | Kei knows: yes\nNew: Paul & Zenith | Married, warm | For years. | Kei knows: yes\n</Relations_Update>', 'r2');
+  const next = told('<Relations_Update>\nChanged: Rudeus & Sylphie | Engaged, warm | A ring. | Kei knows: yes\n</Relations_Update>', 'r2b');
+  const values = save(page(freshChatState().values, [first, old])), pairs = data => data.connections.map(c => `${data.actors.find(a => a.id === c.aId).name}: ${[c.baseline, ...c.events].map(e => e.state.bond).join(' ')}`);
+  const of = chat => { const { data } = relationsProjection(page(values, chat)); assert.deepEqual(relationsOf(values, createRelationsReader()(chat, { names: ['kei'] }), { user: 'Kei' }).data, data); return pairs(data); };
+  assert.deepEqual(of([first, old]), ['Rudeus: courting former_partners', 'Paul: married']);
+  assert.deepEqual(of([first, next]), ['Rudeus: courting engaged']);
+  assert.deepEqual(of([first]), ['Rudeus: courting']);
+});
+test('The note on a list keeps only what changed inside it, and nothing the player removed', () => {
+  const family = (...members) => [{ id: 'b', portrait: 'P'.repeat(50), members }], me = { id: 'm', portrait: 'Q'.repeat(50), name: 'Me' };
+  const values = { 'familyTree.bots': [], 'familyTree.absorbed': [], 'familyTree.before': null };
+  const note = takeReplies(values, 'familyTree', [{ index: 1, key: 'k' }], list => ({ 'familyTree.bots': list.length ? family(me, { id: 'l', name: 'Lina' }, { id: 'd', name: 'Dad', dead: true }) : family(me, { id: 'd', name: 'Dad' }) }))['familyTree.before'];
+  assert.doesNotMatch(JSON.stringify(note), /PP|QQ/);
+  const back = now => sinceLast({ ...values, 'familyTree.bots': now, 'familyTree.before': note }, 'familyTree', [])['familyTree.bots'][0].members.map(m => m.name + (m.dead ? '!' : ''));
+  assert.deepEqual(back(family(me, { id: 'l', name: 'Lina' }, { id: 'd', name: 'Dad', dead: true }, { id: 'x', name: 'Own' })), ['Me', 'Dad', 'Own']);
+  const removed = { 'familyTree.bots': family(me, { id: 'd', name: 'Dad', dead: true }), 'familyTree.before': note };
+  assert.doesNotMatch(JSON.stringify(forget(removed, 'familyTree')), /Lina/);
+});
+
+test('Notebook: a truth the swiped reply filed away or wrote goes back, the player’s own stays', () => {
+  const values = freshChatState().values, say = (id, lines) => ({ is_user: false, mes: `Mira nods.\n<!--\n<Notebook_Update>\n${lines}\n</Notebook_Update>\n-->`, send_date: id, swipe_id: 0 }), read = createNotebookReader();
+  const first = say('a', 'Truth+: T1 The ferryman killed the clerk.\nHidden from: Kei, Mira'), old = say('b', 'Truth-: T1 player (Kei read the ledger)\nTruth+: T2 The well is poisoned.\nHidden from: Kei');
+  const user = 'Kei', view = chat => notebookOf(values, read(chat), { user }), shown = chat => view(chat).truths.map(item => `${item.truth}${item.past ? ' (filed)' : ''}`);
+  assert.deepEqual(shown([first, old]), ['The ferryman killed the clerk. (filed)', 'The well is poisoned.']);
+  const now = view([first, old]);
+  Object.assign(values, notebookTakeIn(values, read([first, old]), now, { user }));
+  values['demo.notebook'] = [...values['demo.notebook'], { ...now.truths[1], id: 'T03', truth: 'Doran is the heir.' }];
+  Object.assign(values, structuredClone(validateValues(values)));
+  assert.deepEqual(shown([first, old]), ['The ferryman killed the clerk. (filed)', 'The well is poisoned.', 'Doran is the heir.']);
+  // Swiped to a version without any of it, or deleted: the truth is live again and the other was never written.
+  assert.deepEqual(shown([first, say('c', 'Clue T1: a wet boot print')]), ['The ferryman killed the clerk.', 'Doran is the heir.']);
+  assert.deepEqual(view([first, say('c', 'Clue T1: a wet boot print')]).truths[0].clues.map(clue => clue.text), ['a wet boot print']);
+  assert.deepEqual(shown([first]), ['The ferryman killed the clerk.', 'Doran is the heir.']);
+  assert.deepEqual(shown([first, old]), ['The ferryman killed the clerk. (filed)', 'The well is poisoned.', 'Doran is the heir.']);
+  // Paused, nothing is taken back.
+  assert.equal(notebookOf({ ...values, 'notebook.tracking': false }, read([first]), { user }).truths[0].past, true);
 });

@@ -144,12 +144,14 @@ function readPart(op, raw) {
 const PART = /^(?:(?!(?:day|night|reply|message|turn|at|by|on|in|around|about)\b)[\p{L}.]{1,14}\s*)?(?:#|n[°ºo]\.?)?\s*(?:\d{1,3}|[ivx]{1,5})$|^(?:part|act|chapter|book|volume|phase|stage|round)\s+[\p{L}\d]+$|^第?[一二三四五六七八九十\d]{1,3}[部章話话回卷幕]$/iu;
 // An offer has nothing to explain yet, so a few words in brackets are its name as well: "(The Night Shift)".
 const named = (op, note) => PART.test(note) || op === 'offered' && !kindOf(note) && !/[.!?,;]/.test(note) && note.split(/\s+/).length <= 4;
+const STATUS_AFTER = /^([^|]{2,140}?)\s*(?::|\||–|—|\s-\s|→|->)\s*(accepted|completed|failed|abandoned|declined)\b\s*[:.]?\s*(.*)$/i;
 function questOps(body, dropped) {
   const ops = [];
   for (const raw of plainWidth(unmark(body)).replace(/\r\n?/g, '\n').split('\n')) {
     const line = squash(raw).replace(/^(?:[-*•]|\d{1,2}[.)])\s+/, '');
     if (!line || EMPTY_LINE.test(line)) continue;
-    const match = VERB.exec(line);
+    // "Slay the wolves: Completed (all dead)" says it the other way round.
+    const after = VERB.test(line) ? null : STATUS_AFTER.exec(line), match = VERB.exec(after && !labelOf(after[1]) ? `${after[2]}: ${after[1]} ${after[3]}` : line);
     if (!match) {
       // A field on its own line belongs to the entry above it.
       const pair = /^([^:|]{1,30}?)\s*:\s*(.*)$/.exec(line);
@@ -172,6 +174,9 @@ function questOps(body, dropped) {
     for (const part of parts) readPart(op, part);
     if (!op.title || PLACEHOLDER.test(op.title) || !/\p{L}/u.test(op.title)) { dropped.count++; continue; }
     if (op.op === 'offered' && /\b(?:accepted|active|in progress|started)\b/i.test(op.status ?? '')) op.op = 'accepted';
+    // "Updated: Slay the wolves | Status: Completed" ends it.
+    const ended = ['updated', 'progress'].includes(op.op) && /^(?:completed|failed|abandoned|declined)\b/i.exec(op.status ?? '');
+    if (ended) op.op = VERBS[ended[0].toLowerCase()] ?? op.op;
     delete op.status;
     ops.push(op);
   }
@@ -329,7 +334,13 @@ export function projectQuests(records, replies, { absorbed = [], tail = null, pl
       let next = null, reworded = false;
       if (!quest) {
         if (!defines) { view.dropped++; event('unknown', at, op.title); continue; }
-        if (view.records.length >= QUEST_LIMITS.records) { event('full', at, op.title); continue; }
+        // A full journal lets go of what the story finished longest ago; what is open and what the player wrote stays.
+        if (view.records.length >= QUEST_LIMITS.records) {
+          const ended = quest => quest.log.reduce((last, entry) => Math.max(last, entry.at ?? 0), 0);
+          const oldest = view.records.filter(quest => quest.id.startsWith('q_s') && ['completed', 'failed', 'abandoned'].includes(quest.status)).sort((a, b) => ended(a) - ended(b))[0];
+          if (!oldest) { event('full', at, op.title); continue; }
+          view.records.splice(view.records.indexOf(oldest), 1);
+        }
         const giver = giverOf(op.giver);
         const kind = op.kind || (giver.kind === 'guild' ? 'quest' : 'task');
         next = {
@@ -514,8 +525,8 @@ export function questsPrompt(view, { user = '', bonds = false, now = '' } = {}) 
     '- Write only what was said: never invent a reward, a deadline or a place. One entry per request: use a listed title exactly as written, and never list the same request twice.',
     `- When every goal is met but someone still has to hear of it, only report the goals. Completed: it is over and nothing is left to report. Failed: it can no longer be done, or its time ran out and that ends it. Abandoned: ${who} gives it up or turns it down.`,
     ...(bonds ? [`- What ${who} does for someone, or lets slide, can change how that person feels. When something asked for is completed, failed or dropped, consider the person who asked and report what moved in Bonds_Update as well, naming what was done in the reason. A chore done properly is worth about +1, more only for real effort, risk or a kept promise that mattered; letting someone down costs. A polite no usually costs nothing.`] : []),
-    '- The people in the story remember what they asked for. Let an open quest come up when it fits, without pushing it, and never as a reminder of a promise the player gave.',
-    `When the journal changes in this reply, report it ${BLOCK_PLACEMENT}, inside an HTML comment, one line for each change:`,
+    '- The people in the story remember what they asked for. Let an open quest come up when one of them would naturally mention it, never as a reminder to the player.',
+    `When the journal changes in this reply, report it ${BLOCK_PLACEMENT}, one line for each change:`,
     '<!--', '<Quests_Update>',
     'Offered: Title | Type: Quest, Task or Chore | From: who asks | Goal: what to do 0/1 | Reward: what was promised | Where: place | Due: when | About: the request in one sentence',
     `Accepted: Title (how ${who} agreed)`,
@@ -546,6 +557,8 @@ export function questsHost(state) {
   return fetched;
 }
 // null while nothing is counted: a paused tracker keeps what it has.
+// Who gave a quest that is still open: Bonds does not leave them out as met in passing.
+export const openAskers = records => records.filter(quest => ['offered', 'active', 'ready'].includes(quest.status)).map(quest => quest.giver.name);
 const questsTold = (state, replies) => questsTracked(state?.values) && questsHost(state).known ? replies : null;
 function countQuests(values, replies, told, user, times) {
   const v = sinceLast(values, 'questState', told);

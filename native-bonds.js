@@ -29,7 +29,7 @@ export function createBondsReader() {
       if (index === skip || !isStoryReply(message) || typeof message.mes !== 'string' || message.mes.length > 100000) continue;
       let cached = cache.get(message);
       if (!cached || cached.text !== message.mes || cached.swipe !== message.swipe_id) {
-        const parsed = /Bonds_Update/i.test(message.mes) || hasNamed(message.mes) ? parseBondsReply(message.mes) : null;
+        const parsed = /Bonds_Update|Current_Bonds/i.test(message.mes) || hasNamed(message.mes) ? parseBondsReply(message.mes) : null;
         cached = { text: message.mes, swipe: message.swipe_id, entries: parsed ? bondsReplyEntries(message, parsed, 0) : [] };
         cache.set(message, cached);
       }
@@ -44,7 +44,8 @@ const lastReply = chat => Array.isArray(chat) ? chat.findLastIndex(isWrittenRepl
 
 export const absorbedTail = values => ({ index: Number.isSafeInteger(values?.['bonds.tailIndex']) ? values['bonds.tailIndex'] : -1, keys: Array.isArray(values?.['bonds.tailKeys']) ? values['bonds.tailKeys'] : [] });
 
-export function attachBonds({ getContext, currentScope, storage, isReleaseSelected }) {
+// askers(last): who gave a quest that is open after a message of the chat (native-quests.js).
+export function attachBonds({ getContext, currentScope, storage, isReleaseSelected, askers = () => [] }) {
   const read = createBondsReader();
   function values(scope) {
     if (!scope || currentScope() !== scope) return null;
@@ -68,7 +69,8 @@ export function attachBonds({ getContext, currentScope, storage, isReleaseSelect
     const user = userName(), told = read(chat, { skip });
     v = sinceLast(v, 'bonds', told);
     const view = projectBonds(storedBonds(v), told, { fields: v['blockFields.bonds'], absorbed: v['bonds.absorbed'], playerNames: [user], tail: absorbedTail(v) });
-    return bondsPrompt(view, { user, present: presentNames(v, chat, skip, user), naming: !worldParts(v).world || !keepsCast(v) });
+    return bondsPrompt(view, { user, present: presentNames(v, chat, skip, user), naming: !worldParts(v).world || !keepsCast(v),
+      at: lastReply(skip < 0 ? chat : chat.slice(0, skip)) + 1, askers: () => askers(skip < 0 ? Infinity : skip - 1) });
   }
   const slot = attachStorySlot({ getContext, currentScope, isReleaseSelected, name: SLOT, isOn: tracking, write: promptFor });
   return {
@@ -80,7 +82,8 @@ export function attachBonds({ getContext, currentScope, storage, isReleaseSelect
       if (!bondsTracked(v)) return null;
       const chat = getContext().chat, told = read(chat);
       v = sinceLast(v, 'bonds', told);
-      return bondsHistory(storedBonds(v), told, { fields: v['blockFields.bonds'], absorbed: v['bonds.absorbed'], playerNames: [userName()], tail: absorbedTail(v), last: lastReply(chat) });
+      const { fields, at } = bondsHistory(storedBonds(v), told, { fields: v['blockFields.bonds'], absorbed: v['bonds.absorbed'], playerNames: [userName()], tail: absorbedTail(v), last: lastReply(chat) });
+      return { fields, at, askers };
     },
     // Everyone Bonds keeps, whoever changed last first.
     names() {

@@ -13,6 +13,7 @@ import { questsTracked } from './ui/quest-tracking.js';
 import { fameTracking } from './native-reputation.js';
 import { storyTime } from './native-story-time.js';
 import { hiddenMark, isStoryReply } from './ui/reply-blocks.js';
+import { hasNamed } from './ui/story-names.js';
 import { attachStorySlot } from './native-story-slot.js';
 
 const SLOT = 'radiance-within:rivals';
@@ -27,7 +28,7 @@ export function createRivalsReader() {
     if (!Array.isArray(chat)) return replies;
     for (let index = 0; index < chat.length; index++) {
       const message = chat[index];
-      if (index === skip || !isStoryReply(message) || typeof message.mes !== 'string' || message.mes.length > 100000 || !/Rivals_Update/i.test(message.mes)) continue;
+      if (index === skip || !isStoryReply(message) || typeof message.mes !== 'string' || message.mes.length > 100000 || (!/Rivals_Update|Current_Rivals/i.test(message.mes) && !hasNamed(message.mes))) continue;
       let cached = cache.get(message);
       if (!cached || cached.text !== message.mes || cached.swipe !== message.swipe_id) {
         const parsed = parseRivalsReply(message.mes);

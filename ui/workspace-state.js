@@ -511,7 +511,7 @@ export function validateValues(values, { strict = true, nativeMode = false } = {
   // The world without the last reply taken in, for when that reply is swiped or deleted.
   clean['world.before'] = normalizeBefore(clean['world.before'], { strict });
   // The other trackers note what that reply changed.
-  const KEYS = { bonds: BONDS_KEY, questState: QUESTS_KEY, bodyState: BODY_KEY, abilities: ABILITIES_KEY, reputation: FAME_KEY, rivalState: RIVALS_KEY, seeds: SEEDS_KEY };
+  const KEYS = { bonds: BONDS_KEY, questState: QUESTS_KEY, bodyState: BODY_KEY, abilities: ABILITIES_KEY, reputation: FAME_KEY, rivalState: RIVALS_KEY, seeds: SEEDS_KEY, familyTree: FAMILY_KEY, npcRelations: RELATIONS_KEY, notebook: NOTEBOOK_KEY };
   for (const name of LAST_REPLY_PARTS) clean[`${name}.before`] = normalizeLastReply(clean[`${name}.before`], name, KEYS[name]);
   // When the author last saved the World State: the message count then, and the time, which the story clock runs on from.
   if (!Number.isSafeInteger(clean['world.savedAt']) || clean['world.savedAt'] < -1) {

@@ -27,7 +27,7 @@ export function createAbilitiesReader() {
       if (index === skip || !isStoryReply(message) || typeof message.mes !== 'string' || message.mes.length > 100000) continue;
       let cached = cache.get(message);
       if (!cached || cached.text !== message.mes || cached.swipe !== message.swipe_id) {
-        const parsed = /Abilities_Update/i.test(message.mes) || hasNamed(message.mes) ? parseAbilitiesReply(message.mes) : null;
+        const parsed = /Abilities_Update|Player_Abilities/i.test(message.mes) || hasNamed(message.mes) ? parseAbilitiesReply(message.mes) : null;
         cached = { text: message.mes, swipe: message.swipe_id, entries: parsed ? abilitiesReplyEntries(message, parsed, 0) : [] };
         cache.set(message, cached);
       }

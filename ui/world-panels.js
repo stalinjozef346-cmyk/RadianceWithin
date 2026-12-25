@@ -591,7 +591,7 @@ export function handleWorldAction(action, el, api) {
     if (edited('name')) person.name = newName;
     if (edited('where')) person.present = read(d, 'person-where') !== 'away';
     person.note = person.present ? '' : edited('note') ? note.value : person.note;
-    if (person.present) delete person.awayAt;
+    if (person.present) { delete person.awayAt; if (wasAway) delete person.seenAt; }
     else if (!wasAway || !person.awayAt) stepAway(api, person);
     for (const field of NPC_FIELDS) if (edited(field.id)) person[field.id] = field.id === 'hands' ? hands.value : field.id === 'outfit' ? outfit.value : read(d, `person-${field.id}`).slice(0, field.size);
     save(api, view, `${person.name} is saved.` + handsNote(hands.dropped) + outfitNote(outfit.dropped + (person.present ? 0 : note.dropped)), [person.present ? ['person', person.name, 'edit'] : ['away', person.name, 'edit']]);
@@ -599,7 +599,7 @@ export function handleWorldAction(action, el, api) {
     const view = absorbWorld(api), person = findByName(view.cast, name);
     if (!person) return true;
     person.present = a === 'person-back';
-    if (person.present) { person.note = ''; delete person.awayAt; } else stepAway(api, person);
+    if (person.present) { person.note = ''; delete person.awayAt; delete person.seenAt; } else stepAway(api, person);
     save(api, view, person.present ? `${person.name} is back in the scene.` : `${person.name} stepped away. If they are not back within ${OFFSCREEN_LAPSE} messages, they leave the list.`, person.present ? [['person', person.name, 'away'], ['person-new']] : [['away', person.name, 'back'], ['person-new']]);
   } else if (a === 'person-remove') {
     const person = findByName(worldView(api.state).cast, name);

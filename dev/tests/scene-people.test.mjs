@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createWorldReader, worldProjection, createCardReader } from '../extension/native-world.js';
-import { parseWorldReply, samePlace, worldPrompt } from '../extension/ui/world-model.js';
+import { parseWorldReply, samePlace, worldPrompt, worldValues } from '../extension/ui/world-model.js';
 
 const said = mes => ({ name: 'Mira', is_user: false, mes, send_date: new Date(1.7e12).toISOString() });
 const you = { name: 'Kai', is_user: true, mes: 'I go on.' };
@@ -152,4 +152,14 @@ test('the rule about belongings speaks of hands only while hands are kept', () =
   const view = world(chatOf(reply('.', 'Loc: Hall\nMira.Mood: calm')));
   assert.match(worldPrompt(view, { user: 'Kai' }), /carries beyond their hands/);
   assert.doesNotMatch(worldPrompt(view, { user: 'Kai', off: ['hands'] }), /beyond their hands/);
+});
+
+test('a change by hand does not make everybody move on with the player', () => {
+  const chat = chatOf(reply('The guard bars the gate. Mina laughs.', 'Loc: Market\nThe guard.Position: by the gate\nMina.Mood: glad'), reply('Mina hums.', 'Mina.Mood: calm')), next = reply('You walk down to the water.', 'Loc: Pier');
+  const read = createWorldReader(), saved = { ...worldValues(world(chat)), 'world.savedAt': chat.length, 'world.absorbed': read(chat).map(entry => entry.key) };
+  const moved = [...chat, { is_user: true, mes: 'Go on.' }, { ...next, send_date: 'later' }];
+  assert.deepEqual(here(world(moved)), ['Mina']);
+  assert.deepEqual(here(world(moved, saved)), ['Mina']);
+  // Somebody the player put there themselves comes along with the one the story spoke of last.
+  assert.deepEqual(here(world(moved, { ...saved, 'world.cast': [...saved['world.cast'], { name: 'Rem', present: true }] })), ['Mina', 'Rem']);
 });

@@ -11,7 +11,7 @@
 import { BLOCK_PLACEMENT, locateHiddenBlocks, plainWidth, replyKey, takenIn } from './reply-blocks.js';
 import { validEmbeddedPortrait } from './portrait-model.js';
 import { isPlayerName, sameItem, sameName } from './world-model.js';
-import { namedBlocks } from './story-names.js';
+import { byShorterName, namedBlocks, nameBook } from './story-names.js';
 
 export const ABILITIES_KEY = /^a[0-9a-f]{16}$/;
 export const ABILITIES_ABSORBED_MAX = 20000;
@@ -429,13 +429,15 @@ export function projectAbilities(items, replies, { absorbed = [], tail = null, p
   // The player in a reveal: their name, or one word of it ("Kai" for "Kai Arden").
   const personaWords = new Set(names.flatMap(words));
   const isPlayer = who => isPlayerName(who, names) || (words(who).length > 0 && words(who).every(word => personaWords.has(word)));
-  view.started = filled === true || (filled === null && view.items.length > 0) || list.some(reply => reply && !skip.has(reply.key) && Array.isArray(reply.ops) && reply.ops.length > 0);
-  const everyday = [], used = new Map();
+  view.started = filled === true || (filled === null && view.items.length > 0) || list.some(reply => reply && !skip.has(reply.key) && Array.isArray(reply.ops) && reply.ops.some(op => op?.op !== 'named'));
+  const everyday = [], used = new Map(), book = nameBook();
   // Adds the people a line names; the player is never listed as knowing their own.
   const tell = (ability, who) => {
     const everyone = who.some(item => GROUP.test(item));
     const people = who.filter(item => !GROUP.test(item) && !/^(?:you|me|myself|yourself|the player|\{\{user\}\})$/i.test(item) && !isPlayer(item));
-    const added = people.filter(name => !ability.knownBy.some(other => sameName(other, name)));
+    // "Kadomon" is the Kadomon Risch who knows it already, and "Eris Boreas Greyrat" the Eris.
+    const knows = (list, name) => list.some(other => sameName(other, name)) || list.filter(other => byShorterName([name], other, item => item)).length === 1 || !!byShorterName(list, name, item => item);
+    const added = people.map(name => book.of(name)).reduce((list, name) => knows([...ability.knownBy, ...list], name) ? list : [...list, name], []);
     const news = everyone && !ability.everyone;
     if (news) ability.everyone = true;
     for (const name of added) if (ability.knownBy.length < ABILITY_LIMITS.known) ability.knownBy.push(clip(name, ABILITY_LIMITS.knownName));
@@ -447,11 +449,13 @@ export function projectAbilities(items, replies, { absorbed = [], tail = null, p
     if (Number.isSafeInteger(reply.dropped) && reply.dropped > 0) view.dropped += reply.dropped;
     if (reply.index === replacedAt) { if (reply.ops.some(op => !['checked', 'named'].includes(op?.op))) event('replaced', at); continue; }
     let changed = false;
+    book.open(reply.index);
     for (let op of reply.ops) {
       if (!op || typeof op.name !== 'string' || op.op === 'checked') continue;
       // Whoever knows an ability under a description knows it under their name.
       if (op.op === 'named') {
         if (typeof op.to !== 'string' || isPlayer(op.name) || isPlayer(op.to)) continue;
+        book.add(op.name, op.to);
         for (const item of view.items) {
           const n = item.knownBy.findIndex(name => sameName(name, op.name));
           if (n < 0) continue;
@@ -592,10 +596,10 @@ export function abilitiesPrompt(view, { user = '', tracking = true, body = false
   // With nothing recorded, only a short note on how to report a first ability.
   if (!items.length) {
     if (!tracking) return '';
-    if (first) return [`<Player_Abilities>`, `No abilities of ${who} are recorded yet. In this reply, ${BLOCK_PLACEMENT}, inside an HTML comment, write down every ability ${who} already has: ${has} One Learned line each:`,
+    if (first) return [`<Player_Abilities>`, `No abilities of ${who} are recorded yet. In this reply, ${BLOCK_PLACEMENT}, write down every ability ${who} already has: ${has} One Learned line each:`,
       `<!--<Abilities_Update>`, report[1], `</Abilities_Update>-->`,
       `${parts} If ${who} truly has none, write only: No abilities. ${never} Later replies report only changes.`, '</Player_Abilities>'].join('\n');
-    return [`<Player_Abilities>`, `${who} has no recorded abilities yet. Only if this reply gives ${who} a new ability (a spell, barrier, aura, blessing, sword art or other unique power), report it ${BLOCK_PLACEMENT}, inside an HTML comment:`,
+    return [`<Player_Abilities>`, `${who} has no recorded abilities yet. Only if this reply gives ${who} a new ability (a spell, barrier, aura, blessing, sword art or other unique power), report it ${BLOCK_PLACEMENT}:`,
       ...report, `</Abilities_Update>-->`, `${parts} ${never} Otherwise leave the block out.`, '</Player_Abilities>'].join('\n');
   }
   const out = [`<Player_Abilities>`, `${who}'s own abilities: spells, barriers, auras, sword arts and other unique powers. Only ${who}'s abilities are listed; other characters' abilities are not tracked here.`, ''];
@@ -616,7 +620,7 @@ export function abilitiesPrompt(view, { user = '', tracking = true, body = false
     `- ${who} uses an ability only when the player's message has ${who} use it. A lost or sealed ability cannot be used until it is regained.`,
   );
   if (tracking) out.push(
-    `- ${BLOCK_PLACEMENT[0].toUpperCase() + BLOCK_PLACEMENT.slice(1)}, inside an HTML comment, report only what happened in this reply. Leave the block out when nothing changed. Every reply, check: did ${who} use, learn, improve, lose or regain an ability, was one sealed or freed, or did someone see one, hear of it or work it out?`,
+    `- ${BLOCK_PLACEMENT[0].toUpperCase() + BLOCK_PLACEMENT.slice(1)}, report only what happened in this reply. Leave the block out when nothing changed. Every reply, check: did ${who} use, learn, improve, lose or regain an ability, was one sealed or freed, or did someone see one, hear of it or work it out?`,
     `<!--<Abilities_Update>`,
     `Used: Ability name | Why: what for and how it went`,
     `Revealed: Ability name -> Character name (how they learned of it)`,

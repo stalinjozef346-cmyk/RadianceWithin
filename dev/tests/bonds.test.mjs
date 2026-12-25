@@ -6,8 +6,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  BONDS_WINDOW, STEPS, bondFields, bondsHistory, bondsPrompt, bondsReplyEntries, countedChange, parseBondsReply, projectBonds, storedBonds,
+  BONDS_LIMITS, BONDS_WINDOW, PASSING, STEPS, bondFields, bondsHistory, bondsPrompt, bondsReplyEntries, bondsValues, countedChange, inPassing, parseBondsReply, projectBonds, setAside, storedBonds,
 } from '../extension/ui/bonds-model.js';
+import { bondsHere } from '../extension/host-world-card.js';
+import { attachQuests } from '../extension/native-quests.js';
 import { attachBonds, bondsTracked, createBondsReader } from '../extension/native-bonds.js';
 import { storyDefaults, renderStory, handleStoryAction } from '../extension/ui/story-panels.js';
 import { handleBondsAction, bondsView as bondsNow } from '../extension/ui/bonds-panels.js';
@@ -458,7 +460,7 @@ test('After a tracker or a person is renamed or rescaled, a swipe takes the newe
     state.host.bonds.replies = chat(swiped, 9);
     const people = bondsNow(state).people;
     assert.deepEqual(people.map(person => person.values), [values]);
-    assert.equal(people[0].log.length, 2, 'the replaced change left the history');
+    assert.equal(people[0].log.filter(entry => entry.kind !== 'edit').length, 2, 'the replaced change left the history');
   }
 });
 
@@ -482,4 +484,180 @@ test('A number the author leaves empty is the story’s to give, also in a chat 
   assert.match(bondsPrompt(bondsNow(state), { user: 'Kai' }), /\nMira: Affection 40\/100, Trust not set, Desire 0\/100/);
   state.host.bonds.replies = [...state.host.bonds.replies, ...replies('Mira.Start: Trust 12 (a wary guard)', 1, 1)];
   assert.deepEqual(bondsNow(state).people.map(person => [person.name, person.values]), [['Pim', { Trust: 32 }], ['Mira', { Affection: 40, Trust: 12 }]]);
+});
+
+// ------------------------------------------------------ people met in passing --
+// A chat of story replies, one every other message: { 1: 'Mira.Trust: +1 (why)' } is the bonds of its first reply.
+const told = (lines, { from = 0, ...options } = {}) => {
+  const list = Object.entries(lines).flatMap(([n, text]) => replies(text, 1, Number(n) - 1 + from)), stored = { base: {}, ...options.stored };
+  return projectBonds({ people: [], ...stored }, list, { fields: FIELDS, ...options });
+};
+const ON = storedBonds({}).standing, names = people => people.map(person => person.name);
+const OTTO = 'Otto.Start: Affection 8, Trust 12, Desire 0, Tension 5, Standing 0 (a tobacconist who likes a paying customer)';
+const passing = (view, at, options = {}) => names(setAside(view.people, view.tracked, { at, ...options }));
+
+test('Somebody met only in passing is set aside after about fifteen replies, and comes back as they were', () => {
+  const lines = { 1: OTTO, 2: 'Otto.Affection: +1 (you wished him luck)', 3: 'Mira.Start: Affection 40, Trust 60 (your sister)' }, view = told(lines, { stored: { standing: ON } });
+  assert.deepEqual([passing(view, 33), passing(view, 34), passing(view, 400)], [[], ['Otto'], ['Otto']]);
+  assert.equal(PASSING.quiet, 30);
+  // The AI is not told of him, nor of him as somebody without numbers, unless he is there now.
+  assert.match(bondsPrompt(view, { user: 'Kai', at: 33 }), /\nOtto: Affection 9\/100/);
+  assert.doesNotMatch(bondsPrompt(view, { user: 'Kai', at: 34 }), /Otto/);
+  assert.match(bondsPrompt(view, { user: 'Kai', at: 200, present: ['Otto the tobacconist'] }), /\nOtto: Affection 9\/100, Trust 12\/100, Desire 0\/100, Tension 5\/100, Standing 0 \(Stranger\)\n/);
+  // He is not lost: the people are the same, and the next reply that moves him counts on from there.
+  assert.deepEqual(names(view.people), ['Otto', 'Mira']);
+  const later = told({ ...lines, 60: 'Otto.Trust: +2 (you came back to pay your debt)' });
+  assert.deepEqual([passing(later, 120), later.people[0].values.Trust, later.people[0].values.Affection], [[], 14, 9]);
+  // A reply that was not told of him gives him first numbers anew: he is back with those he had.
+  const again = told({ ...lines, 60: 'Otto.Start: Affection 30, Trust 30 (he knows your face)' });
+  assert.deepEqual([again.people[0].values.Trust, again.events, passing(again, 149), passing(again, 150)], [12, [], [], ['Otto']]);
+  assert.match(bondsPrompt(again, { user: 'Kai', at: 120 }), /\nOtto: [^\n]+\n- Recent: [^\n]*reply 120 met again \(he knows your face\)/);
+  // Somebody shown to the AI still gets no second first numbers.
+  assert.deepEqual(told({ 1: OTTO, 3: 'Otto.Start: Trust 40 (he likes you)' }).events.map(event => event.kind), ['known-late']);
+  // Quests he gave and that are open keep him, and nobody asks for them without need.
+  assert.deepEqual(passing(view, 34, { askers: () => ['Otto the tobacconist'] }), []);
+  passing(view, 33, { askers: () => assert.fail('nobody is in question') });
+});
+
+test('Whoever mattered stays however long they are away', () => {
+  const at = 400, keeps = (lines, options) => !passing(told(lines, options), at).length;
+  // Three replies after the first numbers, an old tie, a turning point, a title away from the middle.
+  assert.ok(keeps({ 1: 'Rem.Start: Trust 20 (a maid)', 2: 'Rem.Trust: +1 (a)', 3: 'Rem.Trust: +1 (b)', 4: 'Rem.Trust: +1 (you helped)' }) === false, 'a reason of one letter counts for nothing');
+  assert.ok(keeps({ 1: 'Rem.Start: Trust 20 (a maid)', 2: 'Rem.Trust: +1 (you smiled)', 3: 'Rem.Trust: +1 (you listened)', 4: 'Rem.Trust: +1 (you helped)' }));
+  assert.ok(!keeps({ 1: 'Rem.Start: Trust 20 (a maid)\nRem.Trust: +1 (you smiled)', 2: 'Rem.Trust: +1 (you listened)', 3: 'Rem.Trust: +1 (you helped)' }), 'the change beside the first numbers is part of them');
+  assert.ok(keeps({ 1: 'Subaru.Start: Affection 45, Trust 60 (your oldest friend)' }));
+  assert.ok(keeps({ 1: 'Volk.Start: Affection 0, Tension 70 (you ruined his house)' }));
+  assert.ok(keeps({ 1: 'Lena.Start: Trust 10 (a traveller)', 2: 'Lena.Trust: +9 major (you pulled her from the river)' }));
+  assert.ok(!keeps({ 1: 'Man at the bar.Start: Affection 5, Tension 20 (a drunk)\nMan at the bar.Standing: -3 (you insulted him)' }, { stored: { standing: ON } }));
+  assert.ok(keeps({ 1: 'Man at the bar.Start: Affection 5, Standing 0 (a drunk)\nMan at the bar.Standing: -25 major (you broke his arm)' }, { stored: { standing: ON } }));
+  assert.ok(keeps({ 1: 'Heir.Start: Affection 5, Standing -40 (your families are at war)' }, { stored: { standing: ON } }));
+  // What is known of a Standing that is switched off still counts.
+  assert.ok(keeps({ 1: 'Heir.Start: Affection 5, Standing -40 (your families are at war)' }, { stored: { standing: { ...ON, on: false } } }));
+  // A tracker of another size, and one on which a stranger may begin high.
+  const own = [{ label: 'Hatred', type: 'meter', max: 10 }, { label: 'Patience', type: 'meter', max: 10 }];
+  assert.ok(keeps({ 1: 'Volk.Start: Hatred 5, Patience 1 (you ruined his house)' }, { fields: own }));
+  assert.ok(!keeps({ 1: 'Otto.Start: Hatred 0, Patience 8 (a calm man)' }, { fields: own }));
+  // Set by hand, or saved without a history that says how they met.
+  const person = (log, values = { Trust: 20 }) => ({ name: 'Otto', values, log }), entry = { at: 2, kind: 'known', field: '', text: 'Trust 20', reason: 'a shopkeeper' };
+  for (const [log, gone] of [[[entry], true], [[entry, { at: 4, kind: 'edit', field: 'Trust', from: 20, to: 22 }], false], [[entry, { at: 4, kind: 'edit', field: '' }], false], [[], false], [Array.from({ length: BONDS_LIMITS.keep }, () => ({ at: 4, kind: 'change', field: 'Trust', applied: 1, reason: 'you paid' })), false]]) {
+    assert.equal(inPassing(person(log), bondFields(FIELDS), at), gone);
+  }
+  assert.equal(inPassing(person([entry]), bondFields(FIELDS), null), false, 'outside a chat nobody is set aside');
+});
+
+test('With forty people kept, whoever was met in passing the longest ago makes room for somebody new', () => {
+  const crowd = Object.fromEntries(Array.from({ length: BONDS_LIMITS.people }, (_, n) => [n + 1, `Trader ${n + 1}.Start: Trust 10 (a trader on the road)`])), late = 'Emilia.Start: Trust 20 (she asked for your help)';
+  let view = told({ ...crowd, 60: late });
+  assert.deepEqual([view.people.length, names(view.people)[0], names(view.people).at(-1), view.events], [40, 'Trader 2', 'Emilia', []]);
+  // A line that counts for nothing takes nobody's place.
+  assert.equal(names(told({ ...crowd, 60: 'Emilia.Trust: +2' }).people)[0], 'Trader 1');
+  // Everybody was there lately, or everybody matters: refused, as before.
+  assert.deepEqual(told({ ...crowd, 41: late }).people.length, 40);
+  const friends = Object.fromEntries(Object.entries(crowd).map(([n, text]) => [n, text.replace('Trust 10', 'Trust 60')]));
+  view = told({ ...friends, 60: late });
+  assert.deepEqual([names(view.people)[0], names(view.people).includes('Emilia'), view.events.map(event => event.kind)], ['Trader 1', false, ['people-full']]);
+});
+
+test('Swipes, deleted messages, saves and earlier replies judge who was met in passing by their own time', () => {
+  const lines = { 1: `${OTTO.replace(', Standing 0', '')}\nMira.Start: Trust 60 (your sister)`, 10: 'Mira.Trust: +1 (you listened)', 20: 'Otto.Trust: +1 (you greeted him)', 40: 'Mira.Trust: +1 (you helped)' };
+  const list = Object.entries(lines).flatMap(([n, text]) => replies(text, 1, n - 1));
+  const shownAt = (history, message) => { const people = history.at(message - 1); return names(bondsHere({ view: { people, fields: history.fields } }, { off: ['cast'] }, { at: message }).people); };
+  const options = { fields: FIELDS, last: 99 };
+  const live = bondsHistory({ people: [] }, list, options), saved = bondsHistory({ people: bondsValues(projectBonds({ people: [] }, list, options))['bonds.people'] }, list, { ...options, absorbed: list.map(reply => reply.key) });
+  for (const history of [live, saved]) assert.deepEqual([2, 30, 32, 38, 40, 68, 70, 100].map(message => shownAt(history, message).includes('Otto')), [true, true, false, false, true, true, false, false]);
+  assert.ok(shownAt(live, 100).includes('Mira'));
+  // The one bar in which they were there again: the reply that moved them.
+  const scene = (cast, message) => bondsHere({ view: { people: live.at(message - 1), fields: live.fields } }, { view: { cast } }, { at: message });
+  assert.deepEqual([names(scene([{ name: 'Otto', present: true }], 36).here), names(scene([{ name: 'Mira', present: true }], 36).people)], [['Otto'], ['Mira']]);
+  // Left out does not mean met without a bond: an opinion in the World State does not list them anew.
+  assert.deepEqual(scene([{ name: 'Otto', present: false, opinion: 'a good customer' }], 36).starting, []);
+  // Without the reply that spoke to him again, he is as he was after the first.
+  const gone = bondsHistory({ people: [] }, list.filter(reply => reply.index !== 39), options);
+  assert.equal(shownAt(gone, 41).includes('Otto'), false);
+  assert.equal(shownAt(gone, 100).includes('Otto'), false);
+  assert.ok(shownAt(bondsHistory({ people: [] }, list.slice(0, 1), options), 31).includes('Otto'));
+});
+
+test('In a chat, replies and bars leave out who was met in passing, but not whoever waits for a quest', async () => {
+  const f = host({ ...freshChatState().values }), quests = attachQuests(f.config), bonds = attachBonds({ ...f.config, askers: last => quests.askers(last) });
+  const say = (n, mes = 'The road goes on.') => { for (let i = 0; i < n; i++) f.ctx.chat.push({ is_user: true, name: 'Kai', mes: 'I walk on.' }, { is_user: false, name: 'Story', send_date: `s${f.ctx.chat.length}`, swipe_id: 0, mes }); };
+  const quest = lines => `<!--\n<Quests_Update>\n${lines}\n</Quests_Update>\n-->`, prompt = async (type = 'normal') => { await f.emit('GENERATION_STARTED', type, {}, false); const text = f.slot.findLast(([name, value]) => name === 'radiance-within:bonds' && value)[1]; await f.emit('GENERATION_ENDED'); return text; };
+  say(1, block('Otto.Start: Trust 12 (a tobacconist)\nRuna.Start: Trust 15 (a herbalist)'));
+  say(1, `${quest('Offered: Moonleaf for Runa | Type: Task | From: Runa | Reward: 20 silver | Goals: Bring five moonleaves\nAccepted: Moonleaf for Runa')}`);
+  say(14);
+  // Message 32 is the thirtieth after his; written anew, it is not there yet.
+  const text = await prompt();
+  assert.doesNotMatch(text, /Otto/);
+  assert.match(text, /\nRuna: /);
+  assert.match(await prompt('swipe'), /\nOtto: /);
+  assert.deepEqual(quests.askers(), ['Runa']);
+  assert.deepEqual(quests.askers(1), []);
+  // Everything else still knows them both.
+  assert.deepEqual(bonds.names().sort(), ['Otto', 'Runa']);
+  say(1, quest('Done: Moonleaf for Runa'));
+  assert.doesNotMatch(await prompt(), /\nRuna:/);
+  // Swiped, the reply that finished it does not count yet.
+  assert.match(await prompt('swipe'), /\nRuna:/);
+  const history = bonds.history();
+  assert.deepEqual([history.askers(32), history.askers(33)].map(list => list.length), [1, 0]);
+  bonds.dispose(); quests.dispose();
+});
+
+test('The Bonds page says who is left out, and adding them by name brings them back with their numbers', () => {
+  const story = Object.entries({ 1: 'Otto.Start: Affection 8, Trust 12, Desire 0, Tension 5 (a tobacconist)', 2: 'Mira.Start: Trust 60 (your sister)' }).flatMap(([n, text]) => replies(text, 1, n - 1));
+  const { state, api, toasts } = ui({ 'bonds.people': [], 'world.cast': [] }, story), page = () => renderStory('bonds', state);
+  Object.assign(state.host.bonds, { reply: 31, latest: 32 });
+  assert.match(page(), /<h4>Otto<\/h4>/);
+  assert.doesNotMatch(page(), /in passing/);
+  state.host.bonds.reply = 33;
+  assert.match(page(), /1 person you only met in passing is left out until you meet them again: Otto\./);
+  assert.doesNotMatch(page(), /<h4>Otto<\/h4>/);
+  assert.match(page(), /People · 1</);
+  const prompt = () => { let body; handleBondsAction('bonds:prompt', { dataset: {} }, { ...api, modal: options => { body = options.body; } }); return body; };
+  assert.doesNotMatch(prompt(), /Otto/);
+  handleBondsAction('bonds:person-save', dialog({ 'bond-name': 'otto', 'field:Affection': '', 'field:Trust': 20, 'field:Desire': '', 'field:Tension': '' }, { person: '' }), api);
+  assert.match(toasts.at(-1), /Otto’s bonds are saved/);
+  const otto = () => state.values['bonds.people'].find(person => person.name === 'Otto');
+  assert.deepEqual(otto().values, { Affection: 8, Trust: 20, Desire: 0, Tension: 5 });
+  state.host.bonds.reply = 301;
+  assert.match(page(), /<h4>Otto<\/h4>/);
+  assert.doesNotMatch(page(), /in passing/);
+  assert.doesNotThrow(() => validateValues(state.values, { strict: true }));
+  // Added without a number of one's own, or only renamed: that is by hand as well.
+  handleBondsAction('bonds:person-save', dialog({ 'bond-name': 'Runa' }, { person: '' }), api);
+  handleBondsAction('bonds:person-save', dialog({ 'bond-name': 'Mira Holt' }, { person: 'Mira' }), api);
+  assert.deepEqual(state.values['bonds.people'].slice(-2).map(person => [person.name, person.log.at(-1).text]).sort(), [['Mira Holt', 'Renamed by you'], ['Runa', 'Added by you']]);
+  assert.match(page(), /<strong>Added by you<\/strong>/);
+  // More than three are only counted; a full list has room for somebody added by hand.
+  const crowd = ui({ 'bonds.people': [] }, Array.from({ length: BONDS_LIMITS.people }, (_, n) => replies(`Trader ${n + 1}.Start: Trust 10 (a trader on the road)`, 1, n)).flat());
+  crowd.state.host.bonds.reply = 201;
+  assert.match(renderStory('bonds', crowd.state), /40 people you only met in passing are left out until you meet them again\./);
+  handleBondsAction('bonds:person-new', { dataset: {} }, crowd.api);
+  assert.equal(crowd.modals.at(-1).title, 'Add a person');
+  handleBondsAction('bonds:person-save', dialog({ 'bond-name': 'Emilia', 'field:Trust': 30 }, { person: '' }), crowd.api);
+  const kept = names(crowd.state.values['bonds.people']);
+  assert.deepEqual([kept.length, kept.includes('Emilia'), kept.includes('Trader 1')], [40, true, false]);
+});
+
+test('The AI gives first numbers to whoever has a part in the story, not to everybody who does their job', () => {
+  const prompt = bondsPrompt(projectBonds({ people: [] }, [], { fields: FIELDS }), { user: 'Kai', present: ['Rem'] });
+  assert.match(prompt, /- First numbers: a character with no numbers yet gets them in the reply where something personal first passes between them and Kai, such as help, an insult, a personal talk or a shared danger, or at once when the two have a past or meet again\./);
+  assert.match(prompt, /only does their job for a moment[^.]*gets none yet\./);
+  assert.match(prompt, /Leave Bonds_Update out only when nobody’s feelings moved and no first numbers are due\./);
+  assert.doesNotMatch(prompt, /first deals with|needs first numbers/);
+});
+
+test('A long story keeps its companions before the AI, not its sixty shopkeepers', () => {
+  const friends = ['Emilia', 'Rem', 'Otto', 'Garfiel', 'Beatrice'], lines = {};
+  for (let n = 1; n <= 150; n++) {
+    const own = n <= 5 ? `${friends[n - 1]}.Start: Affection 30, Trust 35 (they travel with you)` : n % 3 ? '' : `${friends[n / 3 % 5]}.Trust: +1 (you kept watch that night)`;
+    const trader = n > 5 && n % 2 && n < 126 ? `Trader ${n}.Start: Affection 8, Trust 12 (sells you wares on the road)\nTrader ${n}.Affection: +1 (you paid the asked price)` : '';
+    if (own || trader) lines[n] = [own, trader].filter(Boolean).join('\n');
+  }
+  const view = told(lines), prompt = at => bondsPrompt(view, { user: 'Kai', present: ['Emilia', 'Rem'], at });
+  assert.deepEqual([Object.values(lines).filter(text => /Trader/.test(text)).length, view.people.length, view.events], [60, 40, []]);
+  assert.deepEqual(names(view.people).filter(name => friends.includes(name)).sort(), [...friends].sort());
+  assert.doesNotMatch(prompt(300), /Trader/);
+  for (const name of friends) assert.match(prompt(300), new RegExp(`\n${name}: `));
+  assert.ok(prompt(300).length < prompt(null).length - 500, 'the AI reads less');
 });

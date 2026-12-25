@@ -320,7 +320,7 @@ export function bodyPrompt(view, { user = '', tracking = true } = {}) {
   ];
   if (!tracking) return lines.join('\n');
   lines.push(
-    `When this reply changes ${who}'s body (a blow or wound that lands, a burn, a fall, a treatment, healing over time${trackers.length ? ', a resource spent or recovered' : ''}), add this ${BLOCK_PLACEMENT}, inside an HTML comment the reader never sees, one line for each part${trackers.length ? ' or resource' : ''} that changed, with its complete new state:`,
+    `When this reply changes ${who}'s body (a blow or wound that lands, a burn, a fall, a treatment, healing over time${trackers.length ? ', a resource spent or recovered' : ''}), add this ${BLOCK_PLACEMENT}, one line for each part${trackers.length ? ' or resource' : ''} that changed, with its complete new state:`,
     '<!--',
     '<Body_Update>',
     'Part: level | conditions | what it looks like now',

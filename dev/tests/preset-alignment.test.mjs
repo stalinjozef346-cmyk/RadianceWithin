@@ -22,7 +22,8 @@ const OLD_PLACEMENT = /very end|after everything else/i;
 
 test('every tracker asks for its hidden block after the story and before the final Blocks envelope', () => {
   assert.match(BLOCK_PLACEMENT, /before the final <Blocks> envelope/);
-  assert.match(BLOCK_PLACEMENT, /nothing may follow that envelope/);
+  // The preset wants every hidden update in one comment, so no system may ask for one of its own.
+  assert.match(BLOCK_PLACEMENT, /in the one HTML comment all updates share$/);
   const world = worldPrompt(projectWorld(storedWorld({}), []), { user: 'Kai' });
   const inventoryOnly = worldPrompt(projectWorld(storedWorld({}), []), { user: 'Kai', world: false });
   const notebook = notebookPrompt([], { cap: 3 });

@@ -88,10 +88,11 @@ function forgetOtherChat() {
   if (!nativeMode) return;
   for (const [part, name] of STORY_PARTS) {
     const taken = state.values[`${name}.absorbed`];
-    if (!Object.hasOwn(state.values, `${name}.tailIndex`) || !(state.values[`${name}.tailIndex`] >= 0)) continue;
+    const tailed = Object.hasOwn(state.values, `${name}.tailIndex`);
+    if (!(tailed && state.values[`${name}.tailIndex`] >= 0) && !state.values[`${name}.before`]) continue;
     const here = new Set(replyKeys(part));
     if (Array.isArray(taken) && taken.some(key => here.has(key))) continue;
-    state.values[`${name}.tailIndex`] = -1; state.values[`${name}.tailKeys`] = [];
+    if (tailed) { state.values[`${name}.tailIndex`] = -1; state.values[`${name}.tailKeys`] = []; }
     if (state.values[`${name}.before`]) state.values[`${name}.before`] = null;
   }
 }

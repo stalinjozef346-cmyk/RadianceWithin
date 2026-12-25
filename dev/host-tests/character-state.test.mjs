@@ -319,6 +319,21 @@ test('Everyone can be shown instead of the scene, in every bar', async () => {
   st.host.dispose();
 });
 
+test('Whoever was met in passing leaves the full list after a while, unless they wait for a quest, and older bars keep them', async () => {
+  const start = `She points at the stall.${hidden(world('Mira.Mood: Wary'), bond('Mira.Known: Affection 38, Trust 52 (old friends)', 'Otto.Start: Trust 12 (a tobacconist)', 'Runa.Start: Trust 15 (a herbalist)'), '<Quests_Update>\nOffered: Moonleaf for Runa | Type: Task | From: Runa | Reward: 20 silver | Goals: Bring five moonleaves\n</Quests_Update>')}`;
+  const chat = Array.from({ length: 32 }, (_, n) => n % 2 ? said(n === 1 ? start : next(n), n) : you('I walk on.', n));
+  const { page, says } = await open(chat), listed = index => ['Mira', 'Otto', 'Runa'].filter(name => new RegExp(`${name} (?:In the scene|Not here)`).test(page.text(index)));
+  await click(page.bar(31).querySelector('[data-rp-bonds="all"]'));
+  assert.deepEqual(listed(31), ['Mira', 'Runa']);
+  assert.match(page.text(31), /All characters2/);
+  await click(page.head(29));
+  assert.deepEqual(listed(29), ['Mira', 'Otto', 'Runa']);
+  // The reply that comes back to them has them with their numbers.
+  await says(`He waves.${hidden(bond('Otto.Trust: +1 (you came back)'))}`);
+  assert.deepEqual(listed(33), ['Mira', 'Otto', 'Runa']);
+  assert.match(page.text(33), /Trust 13\/100/);
+});
+
 test('Switched off or hidden, each part leaves the bar, and without both there are no bars', async () => {
   const { st, page, state, save } = await open();
   const titles = () => page.bar(3)?.querySelectorAll('h3').map(node => node.textContent.trim()) ?? [];

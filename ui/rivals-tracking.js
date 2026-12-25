@@ -10,9 +10,10 @@
 // rival-model.js. Nothing here touches the DOM, so the same code runs in the
 // workspace and in the host.
 import { BLOCK_PLACEMENT, locateHiddenBlocks, replyKey, takenIn } from './reply-blocks.js';
-import { RIVAL_LIMITS, findRivalByName, isRivalPartner, makeEventRoom, normalizeRivalData, rivalNameWords, rivalPlayerPartners, rivalView } from './rival-model.js';
+import { RIVAL_LIMITS, dismissStoryMarks, findRivalByName, isRivalPartner, makeEventRoom, normalizeRivalData, rivalNameWords, rivalPlayerPartners, rivalView } from './rival-model.js';
 import { isPlayerName } from './world-model.js';
 import { sinceLast } from './last-reply.js';
+import { nameBook, namedBlocks, oldNames } from './story-names.js';
 
 export const RIVALS_KEY = /^r[0-9a-f]{16}$/;
 export const RIVALS_ABSORBED_MAX = 20000;
@@ -205,9 +206,8 @@ function rivalOps(body, dropped) {
 export function parseRivalsReply(text) {
   const located = locateHiddenBlocks(text);
   const found = located?.found.filter(item => item.name === 'Rivals_Update');
-  if (!found?.length) return null;
-  const blocks = [];
-  for (const block of found) {
+  const blocks = namedBlocks(text);
+  for (const block of found ?? []) {
     const dropped = { count: 0 };
     const ops = rivalOps(block.body, dropped).slice(0, TRACKING_LIMITS.ops);
     if (ops.length || dropped.count) blocks.push({ ops, dropped: dropped.count, raw: located.source.slice(block.start, block.end) });
@@ -272,6 +272,22 @@ export function projectRivals(stored, replies, { absorbed = [], tail = null, pla
   const isPlayer = name => isPlayerName(name, names) || names.some(own => { const said = fold(name).split(' '), mine = fold(own).split(' '); return said.every(word => mine.includes(word)) || mine.every(word => said.includes(word)); });
   const when = (read, index, name) => { try { return typeof read === 'function' ? clip(read(index, name) || '', RIVAL_LIMITS.storyTime) : ''; } catch { return ''; } };
 
+  // Somebody known by a description got a name: they are the same rival, the same
+  // proposal, or the same person you declined.
+  function callThem({ name, to }) {
+    if (typeof name !== 'string' || typeof to !== 'string' || isPlayer(name) || isPlayer(to)) return false;
+    const called = rivalNameWords(name).join(' '), said = clip(to, TRACKING_LIMITS.name), is = item => rivalNameWords(item.profile.name).join(' ') === called;
+    if (data.dismissedTriggers.includes(storyTrigger(name))) data.dismissedTriggers = dismissStoryMarks(data, storyMarks(said)).dismissedTriggers;
+    const rival = data.established.find(is), waiting = rival ? null : data.proposals.find(is), person = rival ?? waiting;
+    // A longer form of the name leads to them already.
+    if (!person || findRivalByName([person], said)) return false;
+    const twin = findRivalByName(data.proposals.filter(item => item !== person && item.origin === 'story'), said);
+    if (findRivalByName(data.established, said) || (twin && waiting)) { if (waiting) data.proposals.splice(data.proposals.indexOf(waiting), 1); return !!waiting; }
+    if (twin) data.proposals.splice(data.proposals.indexOf(twin), 1);
+    person.profile = { ...person.profile, name: said };
+    return true;
+  }
+  const book = nameBook(), old = oldNames(all, skip);
   function propose(op, reply, at) {
     const name = clip(op.name, TRACKING_LIMITS.name);
     if (!name || isPlayer(name)) { view.dropped++; return false; }
@@ -323,16 +339,18 @@ export function projectRivals(stored, replies, { absorbed = [], tail = null, pla
     return named.length === 1 ? named[0] : (op.op !== 'event' || /^(?:he|she|they|his|her|their)\b/i.test(op.value)) && data.established.length === 1 ? data.established[0] : null;
   }
   for (const reply of all) {
-    if (!reply || skip.has(reply.key) || !Array.isArray(reply.ops) || !Number.isSafeInteger(reply.index) || reply.index < 0) continue;
+    if (!reply || skip.has(reply.key) || !Array.isArray(reply.ops) || !Number.isSafeInteger(reply.index) || reply.index < 0 || old(reply)) continue;
     const at = reply.index + 1;
     if (Number.isSafeInteger(reply.dropped) && reply.dropped > 0) view.dropped += reply.dropped;
-    if (reply.index === replacedAt) { if (reply.ops.length) event('replaced', at); continue; }
+    if (reply.index === replacedAt) { if (reply.ops.some(op => op?.op !== 'named')) event('replaced', at); continue; }
     let changed = false;
     // One entry for each thing that happened with a rival in this reply, with what it changed.
     const entries = new Map();
+    book.open(reply.index);
     for (const raw of reply.ops) {
       if (!raw || typeof raw.op !== 'string') continue;
-      const op = { ...raw, name: typeof raw.name === 'string' ? raw.name : '', value: typeof raw.value === 'string' ? raw.value : '', reason: typeof raw.reason === 'string' ? raw.reason : '', fields: raw.fields && typeof raw.fields === 'object' ? raw.fields : {} };
+      if (raw.op === 'named') { if (callThem(raw)) { changed = true; book.add(raw.name, raw.to); } continue; }
+      const op = { ...raw, name: typeof raw.name === 'string' ? book.of(raw.name) : '', value: typeof raw.value === 'string' ? raw.value : '', reason: typeof raw.reason === 'string' ? raw.reason : '', fields: raw.fields && typeof raw.fields === 'object' ? raw.fields : {} };
       if (op.op === 'new') { if (propose(op, reply, at)) changed = true; continue; }
       const rival = whose(op);
       if (!rival) {
@@ -419,7 +437,7 @@ export function rivalsPrompt(view, { user = '', tracking = true, bonds = false, 
   const strict = `New is only for someone who in earnest sets out to rival ${who}: a challenge, a vow to outdo ${who}, envy of what ${who} achieved, a grudge, or going after the same goal against ${who}. Teasing, scolding, flirting, a game for fun, a nameless attacker or a romantic partner is no rival. The player decides afterwards, so treat nobody as an accepted rival before they are listed.${waiting.length ? ` Do not report New again: ${waiting.map(name => clip(name, 60)).join(', ')}.` : ''}`;
   if (!rivals.length) {
     if (!tracking) return '';
-    return ['<Current_Rivals>', `${who} has no rival, and most scenes need none; never invent one for this. Only if someone in this reply clearly becomes one, report it ${BLOCK_PLACEMENT}, inside an HTML comment:`,
+    return ['<Current_Rivals>', `${who} has no rival, and most scenes need none; never invent one for this. Only if someone in this reply clearly becomes one, report it ${BLOCK_PLACEMENT}:`,
       '<!--<Rivals_Update>', fresh, '</Rivals_Update>-->', `${strict} Otherwise leave the block out.`, '</Current_Rivals>'].join('\n');
   }
   const partner = rivals.filter(rival => rival.partner), gone = rivals.filter(rival => !rival.partner && ['deceased', 'retired'].includes(rival.known.condition)), active = rivals.filter(rival => !partner.includes(rival) && !gone.includes(rival));
@@ -441,7 +459,7 @@ export function rivalsPrompt(view, { user = '', tracking = true, bonds = false, 
   out.push('', 'Rules:', `- This list is the narrator's. ${who} and everyone in the story know only what they saw or were told, and so does the rival.`,
     '- A rival has a life of their own. Bring one in only when the scene gives them a real reason, never because they are listed here or because someone needs saving. They compete, envy, hinder or help as their own nature, goals and limits allow; growth, help or a change of side needs a cause, a way to know and time to get there.');
   if (tracking) out.push(
-    `- ${BLOCK_PLACEMENT[0].toUpperCase() + BLOCK_PLACEMENT.slice(1)}, inside an HTML comment, report what this reply changed between a listed rival and ${who}, or what ${who} learned about one. Leave the block out when nothing did; most replies need none.`,
+    `- ${BLOCK_PLACEMENT[0].toUpperCase() + BLOCK_PLACEMENT.slice(1)}, report what this reply changed between a listed rival and ${who}, or what ${who} learned about one. Leave the block out when nothing did; most replies need none.`,
     '<!--<Rivals_Update>', 'Name.Event: Short headline | Kind: contest, encounter, training, aid, conflict, discovery, loss or sacrifice | About: one sentence with how it ended',
     'Name.Approach: friendly, envious, hostile or friendship (why)', 'Name.Role: rival, ally, antagonist or villain (why)', 'Name.Condition: active, injured, missing, dead or over (why)', 'Name.Learned: a skill or weakness that was seen or told', fresh, '</Rivals_Update>-->',
     `- Use the listed names, only the lines that apply, and only what ${who} saw or was told. Approach, Role and Condition only when they changed, each with a cause in the story; "over" means the rivalry is settled for good.${bonds ? ' How warmly someone feels still goes in Bonds_Update.' : ''}${quests ? ` A challenge ${who} takes on is also a quest.` : ''}${fame ? ' What a crowd saw of it is for Fame_Update as well.' : ''}`,

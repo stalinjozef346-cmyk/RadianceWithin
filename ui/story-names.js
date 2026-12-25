@@ -3,6 +3,7 @@
 // Risch" in its World State block (or its Bonds block while the World State is not kept),
 // and every tracker that keeps people under a name reads it from there, so one person
 // never stands in two places under two names. Pure.
+import { compareNames } from './family-names.js';
 import { locateHiddenBlocks } from './reply-blocks.js';
 
 const CARRIERS = new Set(['World_Update', 'World_State', 'Bonds_Update']);
@@ -32,6 +33,13 @@ export function namedIn(text) {
   }
   return given;
 }
+// Names told before the records were last saved by hand are not news to them: a save from an
+// older version did not know them, and "The guard" of then may be another guard now.
+export function oldNames(replies, taken) {
+  let last = -1;
+  for (const reply of replies) if (taken.has(reply?.key) && reply.index > last) last = reply.index;
+  return reply => reply.index < last && reply.ops.length > 0 && reply.ops.every(op => op?.op === 'named');
+}
 // The names as one more block of a tracker's reply, before its own lines, or [].
 export function namedBlocks(text) {
   const ops = namedIn(text).map(({ name, to }) => ({ op: 'named', name, to }));
@@ -59,6 +67,31 @@ export function underName(list, to, not = null) {
 // A name that only describes somebody: "The scarred merchant", "old woman", "Tall Guard".
 const ROLE = /(?:^|[\s-])(?:man|woman|boy|girl|child|kid|person|stranger|figure|voice|lady|gentleman|youth|beggar|guards?|guardsman|watchman|soldier|knight|thug|thief|bandit|merchant|trader|shopkeeper|vendor|seller|stallkeeper|innkeeper|barkeep(?:er)?|bartender|barmaid|waiter|waitress|cook|smith|blacksmith|farmer|driver|coachman|servant|maid|butler|messenger|courier|customer|receptionist|clerk|officer|captain|priest|priestess|nun|monk|healer|doctor|nurse|student|teacher|villager|traveller|traveler|elf|dwarf|demi-human|owner|leader|boss)$/iu;
 export const isDescribed = name => { const said = String(name ?? '').trim(); return !!said && (/^(?:the|an?|some|one|another)\s/iu.test(said) || !/\p{Lu}|\p{Lo}/u.test(said) || ROLE.test(said)); };
+// "Kadomon" is "Kadomon the fruit vendor", "Mira" is "Mira Holt", "Doran" is "Harbour master Doran"
+// and "the archive keeper" is "Archive Keeper". "Emilia's father", "the mother of Emilia" and
+// "Emilia and Rem" are not Emilia, "Hale Junior" is not Hale, and "Lena Hale" may be another Hale.
+export const JOINED = /&|\s(?:[Aa]nd|und|et|y|e|и|і|i|й|та|och|og|oraz|en|és|ve|și|şi|dan|và|και|κι|और|และ)\s/u;
+const KIN_WORDS = new Set('of to von vom van de del di da do du af av'.split(' ')), LATER = new Set('jr sr junior senior ii iii iv'.split(' '));
+const nameWords = name => { const list = String(name ?? '').normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean); return list.length > 1 && /^(?:the|an?)$/i.test(list[0]) ? list.slice(1) : list; };
+export function sameOne(a, b) {
+  const [short, long] = [nameWords(a), nameWords(b)].sort((x, y) => x.length - y.length), low = long.map(word => word.toLowerCase());
+  if (!short.length) return false;
+  for (let at = 0; at + short.length <= long.length; at++) {
+    if (!short.every((word, i) => word.toLowerCase() === low[at + i])) continue;
+    if (short.length === long.length) return true;
+    const before = long.slice(0, at), next = low[at + short.length];
+    if (next === 's' || LATER.has(next) || KIN_WORDS.has(low[at - 1]) || JOINED.test(String(a)) || JOINED.test(String(b))) continue;
+    if (!before.length || !/^\p{Lu}/u.test(before.at(-1)) || isDescribed(before.join(' ')) || compareNames(a, b).how === 'same') return true;
+  }
+  return false;
+}
+// The single one on record by a shorter name ("Eris") when a line gives the longer one ("Eris Boreas
+// Greyrat"). "The guard" is not "The guard captain", and a name with more words around it is a sentence.
+export function byShorterName(people, said, nameOf = person => person.name) {
+  if (/[,;、，；/+]/u.test(said) || !bare(said).split(/\s+/).every(word => /^[^\p{Ll}]/u.test(word) || KIN_WORDS.has(word)) || isDescribed(said)) return null;
+  const found = people.filter(person => !isDescribed(nameOf(person)) && nameWords(nameOf(person)).length < nameWords(said).length && sameOne(nameOf(person), said));
+  return found.length === 1 ? found[0] : null;
+}
 // The rule for a prompt, only while somebody it lists is known by a description.
 export function namingRule(names, user) {
   const who = [...new Set(names.filter(isDescribed))].slice(0, 6);

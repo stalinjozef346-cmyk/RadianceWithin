@@ -147,9 +147,9 @@ test('Unclear names change nobody, and a full tree says so', () => {
 
 test('The reply receives the family, closest first, with details only for people of this story', () => {
   const view = story(['Family: Emilia | Wife of Subaru | Kind: lore', 'Family: Lina | Daughter of Subaru and Emilia | Kind: story | Age: 6 | Appearance: silver hair | Voice: quick', 'Family: Kenichi | Father of Subaru | Kind: lore', 'Pet: Mochi | Cat of Lina'], ['Died: Kenichi | Why: an illness']);
-  const text = familyPrompt(view, { user: 'Subaru', notebook: true });
+  const text = familyPrompt(view, { user: 'Subaru' });
   assert.match(text, /- Emilia: wife of Subaru\.\n- Lina \(made in this story\): daughter of Subaru and Emilia\. Age: 6; Appearance: silver hair; Voice: quick\.\n- Kenichi: father of Subaru\. Dead \(Day 3 · an illness\)\.\n- Mochi: pet of Lina\. Species: Cat\./);
-  assert.match(text, /until then it belongs in the notebook/);
+  assert.match(text, /stays out until .+ learns it for certain\./);
   assert.match(text, /before the final <Blocks> envelope/);
   assert.ok(text.length < 2600);
   const quiet = familyPrompt(view, { user: 'Subaru', tracking: false });

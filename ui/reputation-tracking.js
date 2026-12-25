@@ -147,7 +147,7 @@ const unmark = text => String(text ?? '').replace(/\*+|`+|__+/g, '');
 // lines ("Deed: …", then "Among: …") as one.
 function reportRows(body) {
   const rows = [];
-  for (const raw of plainWidth(body).replace(/\r\n?/g, '\n').split('\n').flatMap(text => unmark(text.replace(/<[^<>]*>/g, '')).split(new RegExp(`;\\s*(?=(?:${VERB_ALT})\\s*:)`, 'i')))) {
+  for (const raw of plainWidth(body).replace(/\r\n?/g, '\n').split('\n').flatMap(text => unmark(text.replace(/<[^<>]*>/g, '').replace(/^\s*(?:(?:[-*•+–—]|\d{1,2}[.)])\s+)+/, '')).split(new RegExp(`;\\s*(?=(?:${VERB_ALT})\\s*:)`, 'i')))) {
     const row = raw.trim(), pair = /^(?:[-•]\s*)?([A-Za-z][A-Za-z ]{1,24}?)\s*:\s*(.+)$/.exec(row);
     const goesOn = pair && rows.length && VERB.test(rows.at(-1)) && labelOf(pair[1]) && (!VERB.test(row) || (/^spread$/i.test(pair[1]) && !/→|[-=]>|\bto\b/.test(pair[2])));
     if (goesOn) rows[rows.length - 1] += ` | ${row.replace(/^[-•]\s*/, '')}`;
@@ -288,8 +288,11 @@ export function projectFame(stored, replies, { absorbed = [], tail = null, playe
     return { kind: told, name, detail: clip([said && fold(said) !== fold(name) ? said : '', op.fields.channel, op.reason].filter(Boolean).join('. ') || op.fields.about || op.title, REPUTATION_LIMITS.sourceDetail), channel: channelOf(op.fields.channel || said) };
   }
   const saidByPlayer = said => { const first = squash(said).replace(/[,(;].*$/, ''); return isPlayerName(first, names) || isOneOf(first, names) || /^(?:himself|herself|themsel(?:f|ves)|\{\{user\}\}|own (?:words|claim))$/i.test(first); };
+  // "Wanted: Rudeus" is a price on Rudeus, and only one on the player belongs here.
+  const onSomebodyElse = title => { const who = /^(?:wanted(?:,? dead or alive)?\s*[:–—-]|(?:a |the )?(?:bounty|price) on(?: the head of)?\s)\s*(.+)$/i.exec(title)?.[1]; return !!who && isOneOf(who, persons) && !isOneOf(who, names) && !isPlayerName(who, names); };
   function add(op, reply, at) {
     let kind = op.op;
+    if (kind === 'bounty' && onSomebodyElse(op.title)) { view.dropped++; return false; }
     const personal = op.groups.length > 0 && op.groups.every(isPerson);
     if (personal) return false;
     const ids = reach(op.groups, at);
@@ -308,7 +311,8 @@ export function projectFame(stored, replies, { absorbed = [], tail = null, playe
     // Reported before: only the groups that had not heard it are news.
     if (same) {
       const fresh = ids.filter(id => !same.audienceIds.includes(id) && !(kind === 'deed' && deedIn(same.eventId, id)));
-      if (kind === 'bounty') { if (change(same, op, at)) { if (fresh.length) spread(same, fresh, at, op.reason); return true; } }
+      // A closed notice is no longer listed, so one that is posted again stands again.
+      if (kind === 'bounty') { if (change(same, { ...op, fields: { ...op.fields, status: op.fields.status || 'active' } }, at)) { if (fresh.length) spread(same, fresh, at, op.reason); return true; } }
       if (!fresh.length) return false;
       // A role another group knows less, or something else, about stays its own: the villagers did not hear of the wage.
       const alike = kind === 'profile' ? !op.fields.about || likeness(op.fields.about, same.profile.relation) >= .5 : kind !== 'deed' || impact === same.impact;
@@ -441,9 +445,9 @@ export function famePrompt(view, { user = '', tracking = true, bonds = false, qu
   const never = `A Bounty is a price on ${who}, never one on anybody else. Not for this: chores, small talk, everyday kindness, or anything nobody else saw or was told.`;
   if (!known.length) {
     if (!tracking) return '';
-    if (view.started === false) return ['<Player_Reputation>', `Nothing is written down yet about what people have heard of ${who}. In this reply, ${BLOCK_PLACEMENT}, inside an HTML comment, write down what groups already know or say about ${who}, as the persona, the character card, the lore and the story so far give it: a public role or title, known ties, deeds that got around, rumors, bounties. One line each, only the kinds that apply:`,
+    if (view.started === false) return ['<Player_Reputation>', `Nothing is written down yet about what people have heard of ${who}. In this reply, ${BLOCK_PLACEMENT}, write down what groups already know or say about ${who}, as the persona, the character card, the lore and the story so far give it: a public role or title, known ties, deeds that got around, rumors, bounties. One line each, only the kinds that apply:`,
       '<!--<Fame_Update>', ...template, '</Fame_Update>-->', `If no group has heard of ${who} yet, write only: Unknown. ${counts} ${never} Later replies report only what is new.`, '</Player_Reputation>'].join('\n');
-    return ['<Player_Reputation>', `No group has heard of ${who} yet, so strangers know nothing about ${who}. Only if something ${who} did, or something said about ${who}, gets around to a group in this reply, report it ${BLOCK_PLACEMENT}, inside an HTML comment, with the lines that apply:`,
+    return ['<Player_Reputation>', `No group has heard of ${who} yet, so strangers know nothing about ${who}. Only if something ${who} did, or something said about ${who}, gets around to a group in this reply, report it ${BLOCK_PLACEMENT}, with the lines that apply:`,
       '<!--<Fame_Update>', ...template, '</Fame_Update>-->', `${counts} ${never} Otherwise leave the block out.`, '</Player_Reputation>'].join('\n');
   }
   const out = ['<Player_Reputation>', `What groups of people have heard about ${who}, true or not. Strangers judge ${who} by this.${alias ? ` The public knows ${who} as ${alias}.` : ''}`, ''];
@@ -463,7 +467,7 @@ export function famePrompt(view, { user = '', tracking = true, bonds = false, qu
     `- A group knows only what is listed under it, and someone outside every group has heard nothing. Knowing the name is not knowing the face: a stranger connects them only when ${who} is named, described or recognized.`,
     `- Let it show in how members of a group greet, serve, trust, warn or avoid ${who}, more the better known it is, and without reciting it. Some believe a rumor and some doubt it. An active bounty tempts those who want the money.`);
   if (tracking) out.push(
-    `- ${BLOCK_PLACEMENT[0].toUpperCase() + BLOCK_PLACEMENT.slice(1)}, inside an HTML comment, report only what is new in this reply. Leave the block out when nothing got around. Every reply, check: did something ${who} did, or was said to have done, reach a group, spread to another one, turn out true or false, or did a bounty change?`,
+    `- ${BLOCK_PLACEMENT[0].toUpperCase() + BLOCK_PLACEMENT.slice(1)}, report only what is new in this reply. Leave the block out when nothing got around. Every reply, check: did something ${who} did, or was said to have done, reach a group, spread to another one, turn out true or false, or did a bounty change?`,
     '<!--<Fame_Update>', ...template,
     'Spread: the headline as listed -> another group (who carried it)', 'Confirmed: the headline as listed (how)', 'Disputed: the headline as listed (why)', 'Debunked: the headline as listed (why)',
     'Changed: the headline as listed | Seen as: the new view | Why: what changed it', 'Closed: the bounty as listed | Status: paid, withdrawn or expired', '</Fame_Update>-->',

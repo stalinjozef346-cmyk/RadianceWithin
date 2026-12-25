@@ -108,10 +108,26 @@ test('A bounty is posted, raised and closed; without a currency it takes the sto
   assert.deepEqual(standing(raised, 'Royal Capital knights').bountyTotals, [{ currency: 'silver', amount: 500 }]);
 });
 
+test('A bounty posted again after it was paid stands again, for the page and the story', () => {
+  const posted = 'Bounty: Wanted for arson | Among: Roa citizens | Amount: 50 silver | Issuer: The magistrate | Terms: Alive';
+  const view = story([posted], ['Closed: Wanted for arson | Status: paid'], [posted.replace('50', '80')]);
+  assert.deepEqual([view.records.length, view.records[0].bounty.status, view.records[0].bounty.amount], [1, 'active', 80]);
+  assert.match(famePrompt(view, { user: 'Subaru' }), /- Bounty, active: Wanted for arson\. 80 silver/);
+  assert.deepEqual(story([posted], [posted, 'Closed: Wanted for arson | Status: paid']).records[0].bounty.status, 'paid');
+});
+
+test('A price on somebody else is no bounty on the player', () => {
+  const post = title => projectFame({}, fameReplyEntries({ send_date: 'p' }, parseFameReply(`<!--<Fame_Update>\nBounty: ${title} | Among: Roa citizens | Amount: 50 silver | Issuer: The magistrate | Terms: Alive\n</Fame_Update>-->`), 1), { playerNames: ['Natsuki Subaru'], people: ['Rudeus Greyrat', 'Eris'] }).records.length;
+  for (const title of ['Wanted: Rudeus', 'Bounty on Rudeus Greyrat', 'Wanted, dead or alive: Eris']) assert.equal(post(title), 0, title);
+  for (const title of ['Wanted for the murder of Rudeus', 'Wanted: Subaru', 'Wanted: Natsuki Subaru', 'Bounty on the masked thief', 'Wanted: the man who took Eris']) assert.equal(post(title), 1, title);
+});
+
 test('Other ways of writing it are read too: points, several lines, list marks', () => {
   const view = story(['Arlam villagers.Fame: +3 (he carried the elder home)', '- **News:** The new butler buys radishes', '  Among: Arlam villagers', '  Source: the grocer', 'Known as: Butler | Type: occupation | Among: Arlam villagers']);
   assert.deepEqual(view.records.map(item => item.kind), ['deed', 'news', 'profile']);
   assert.equal(view.records[2].source.name, 'Common knowledge');
+  const numbered = story(['1. **Deed:** Killed the wolf | Among: Arlam villagers | Source: hunters', '2) Rumor: He is a prince', '   - Among: Arlam villagers', '+ Known as: Butler | Type: occupation | Among: Arlam villagers']);
+  assert.deepEqual([numbered.records.map(item => item.kind), numbered.dropped], [['deed', 'rumor', 'profile'], 0]);
   assert.equal(view.dropped, 0);
   assert.equal(story([RIVER], ['Debunked: The moon is made of cheese']).events.at(-1).kind, 'unknown');
 });

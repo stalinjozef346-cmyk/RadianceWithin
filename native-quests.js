@@ -5,7 +5,7 @@
 // the pop-up read the active transcript, so swipes, edits and deleted replies
 // count as shown.
 import { bondsTracked } from './ui/bonds-model.js';
-import { parseQuestsReply, projectQuests, questsPrompt, questsReplyEntries, questsTracked } from './ui/quest-tracking.js';
+import { openAskers, parseQuestsReply, projectQuests, questsPrompt, questsReplyEntries, questsTracked } from './ui/quest-tracking.js';
 import { hiddenMark, isStoryReply } from './ui/reply-blocks.js';
 import { hasNamed } from './ui/story-names.js';
 import { attachStorySlot } from './native-story-slot.js';
@@ -25,7 +25,7 @@ export function createQuestsReader() {
       if (index === skip || !isStoryReply(message) || typeof message.mes !== 'string' || message.mes.length > 100000) continue;
       let cached = cache.get(message);
       if (!cached || cached.text !== message.mes || cached.swipe !== message.swipe_id) {
-        const parsed = /Quests_Update/i.test(message.mes) || hasNamed(message.mes) ? parseQuestsReply(message.mes) : null;
+        const parsed = /Quests_Update|Current_Quests/i.test(message.mes) || hasNamed(message.mes) ? parseQuestsReply(message.mes) : null;
         cached = { text: message.mes, swipe: message.swipe_id, entries: parsed ? questsReplyEntries(message, parsed, 0) : [] };
         cache.set(message, cached);
       }
@@ -81,6 +81,11 @@ export function attachQuests({ getContext, currentScope, storage, isReleaseSelec
       if (!questsTracked(v)) return null;
       const { view, now } = journal(v, getContext().chat, -1, userName());
       return { 'questState.records': view.records, questUpdate: view.lastUpdate, questNow: now };
+    },
+    // Who still waits for something, after the message at `last` or now, for Bonds.
+    askers(last = Infinity) {
+      const v = values(currentScope());
+      return questsTracked(v) ? openAskers(questsOf(v, read(getContext().chat).filter(reply => reply.index <= last), userName()).records) : [];
     },
     refresh: slot.refresh,
     dispose: slot.dispose,

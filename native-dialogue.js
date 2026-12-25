@@ -111,7 +111,7 @@ export function createColorsReader() {
       if (index === skip || !isStoryReply(message) || typeof message.mes !== 'string' || message.mes.length > 100000) continue;
       let cached = cache.get(message);
       if (!cached || cached.text !== message.mes || cached.swipe !== message.swipe_id) {
-        cached = { text: message.mes, swipe: message.swipe_id, named: namedIn(message.mes), colors: /Colors_Update/i.test(message.mes) ? parseColorsReply(message.mes) : [], used: [...new Set([...message.mes.matchAll(FONT)].map(match => match[1].toUpperCase()))] };
+        cached = { text: message.mes, swipe: message.swipe_id, named: namedIn(message.mes), colors: /Colors_Update|Dialogue_Colors/i.test(message.mes) ? parseColorsReply(message.mes) : [], used: [...new Set([...message.mes.matchAll(FONT)].map(match => match[1].toUpperCase()))] };
         cache.set(message, cached);
       }
       for (const color of cached.used) used.set(color, index);
@@ -148,8 +148,8 @@ export function palettePrompt(values, story = [], { recent = '', light = false }
   const all = paletteRows(values, story), rows = paletteFor(all, recent), free = freeColors(all.map(row => row.color), { light });
   const lines = rows.map(row => `- ${row.name}: <font color="${row.color}">${row.avoid ? ` (never ${row.avoid})` : ''}`);
   return ['<Dialogue_Colors>',
-    ...(rows.length ? ['These speakers already have a color. Wrap their quoted speech in exactly that color, every time they speak:', ...lines] : ['No speaker has a color yet. Wrap every spoken quotation whose speaker is clear in <font color="#RRGGBB">"…"</font>, with a color of its own for each speaker.']),
-    `When this reply gives a color to a speaker who is not listed here, keep the one they already have in the replies above. Without one, choose a color that suits them, reads well on a ${light ? 'light' : 'dark'} background and is easy to tell from everyone else's${free.length ? ` (${free.join(', ')} are still far from all of them)` : ''}. Report it either way ${BLOCK_PLACEMENT}, inside an HTML comment the reader never sees, one line per new speaker, using the name the story knows them by:`,
+    ...(rows.length ? ['These speakers already have a color. Wrap their quoted speech in exactly that color whenever the scene shows who speaks:', ...lines] : ['No speaker has a color yet. Wrap every spoken quotation whose speaker is clear in <font color="#RRGGBB">"…"</font>, with a color of its own for each speaker.']),
+    `When this reply gives a color to a speaker who is not listed here, keep the one they already have in the replies above. Without one, choose a color that suits them, reads well on a ${light ? 'light' : 'dark'} background and is easy to tell from everyone else's${free.length ? ` (${free.join(', ')} are still far from all of them)` : ''}. Report it either way ${BLOCK_PLACEMENT}, one line per new speaker, using the name the story knows them by:`,
     '<!--', '<Colors_Update>', 'Name = #RRGGBB', '</Colors_Update>', '-->',
     'Leave the block out when nobody new is colored.', '</Dialogue_Colors>'].join('\n');
 }

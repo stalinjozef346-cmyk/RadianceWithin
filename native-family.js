@@ -4,9 +4,10 @@
 // relative, a birth, a birthday, a parting or a death in a hidden
 // <Family_Update> block. Nothing is written back here: the workspace reads the
 // active transcript, so swipes, edits and deleted replies count as shown.
-import { familyOn, familyPrompt, familyReplyEntries, familyTracking, parseFamilyReply, projectFamily } from './ui/family-tracking.js';
+import { familyOn, familyPrompt, familyReplyEntries, familySince, familyTracking, parseFamilyReply, projectFamily } from './ui/family-tracking.js';
 import { nearRivals } from './native-rivals.js';
 import { storyTime } from './native-story-time.js';
+import { hasNamed } from './ui/story-names.js';
 import { hiddenMark, isStoryReply } from './ui/reply-blocks.js';
 import { attachStorySlot } from './native-story-slot.js';
 
@@ -21,7 +22,7 @@ export function createFamilyReader() {
     if (!Array.isArray(chat)) return replies;
     for (let index = 0; index < chat.length; index++) {
       const message = chat[index];
-      if (index === skip || !isStoryReply(message) || typeof message.mes !== 'string' || message.mes.length > 100000 || !/Family_Update|Current_Family/i.test(message.mes)) continue;
+      if (index === skip || !isStoryReply(message) || typeof message.mes !== 'string' || message.mes.length > 100000 || (!/Family_Update|Current_Family/i.test(message.mes) && !hasNamed(message.mes))) continue;
       let cached = cache.get(message);
       if (!cached || cached.text !== message.mes || cached.swipe !== message.swipe_id) {
         const parsed = parseFamilyReply(message.mes);
@@ -43,13 +44,13 @@ export function personaNames(chat, user = '') {
   return [...names];
 }
 // The families of a chat's saved values with the replies' reports on top.
-export const familyOf = (values, replies, { user = '', aliases = [], timeAt = null } = {}) => projectFamily(values?.['familyTree.bots'], values?.['familyTree.activeBotId'], familyTracking(values) ? replies : [], { absorbed: values?.['familyTree.absorbed'], user, aliases, timeAt });
+export const familyOf = (values, replies, { user = '', aliases = [], timeAt = null } = {}) => { const v = familySince(values, replies); return projectFamily(v?.['familyTree.bots'], v?.['familyTree.activeBotId'], familyTracking(v) ? replies : [], { absorbed: v?.['familyTree.absorbed'], user, aliases, timeAt }); };
 // The same values with those families in place, for what has to know who is the player's partner.
 const readForOthers = createFamilyReader();
 export function withFamily(values, chat, { skip = -1, user = '' } = {}) {
   if (!familyTracking(values)) return values;
   const replies = readForOthers(chat, { skip });
-  return replies.length ? { ...values, 'familyTree.bots': familyOf(values, replies, { user, aliases: personaNames(chat, user) }).bots } : values;
+  return replies.length || values['familyTree.before'] ? { ...values, 'familyTree.bots': familyOf(values, replies, { user, aliases: personaNames(chat, user) }).bots } : values;
 }
 
 export function attachFamily({ getContext, currentScope, storage, isReleaseSelected }) {
@@ -71,7 +72,7 @@ export function attachFamily({ getContext, currentScope, storage, isReleaseSelec
     const user = userName(), replies = read(chat, { skip }), time = replies.length ? storyTime(v, chat, skip, user) : null;
     const view = familyOf(v, replies, { user, aliases: personaNames(chat, user), timeAt: time?.timeAt });
     const names = view.active?.members.filter(member => member.kind !== 'user').map(member => member.name) ?? [];
-    return familyPrompt(view, { user, tracking: familyTracking(v), notebook: v['notebook.tracking'] !== false, near: nearRivals(chat, names, skip) });
+    return familyPrompt(view, { user, tracking: familyTracking(v), near: nearRivals(chat, names, skip) });
   }
   const slot = attachStorySlot({ getContext, currentScope, isReleaseSelected, name: SLOT, isOn: enabled, write: promptFor });
   return {

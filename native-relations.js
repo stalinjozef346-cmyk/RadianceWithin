@@ -4,7 +4,7 @@
 // player's character found out, in a hidden <Relations_Update> block. Nothing is
 // written back here: the workspace reads the active transcript, so swipes, edits
 // and deleted replies count as shown.
-import { playerWords, projectRelations, parseRelationsReply, relationsOn, relationsPrompt, relationsReplyEntries, relationsTracking, namesOnly, youngPeople } from './ui/relations-tracking.js';
+import { playerWords, projectRelations, parseRelationsReply, relationsOn, relationsPrompt, relationsReplyEntries, relationsSince, relationsTracking, namesOnly, youngPeople } from './ui/relations-tracking.js';
 import { familyOn } from './ui/family-tracking.js';
 import { personaNames, withFamily } from './native-family.js';
 import { nearRivals } from './native-rivals.js';
@@ -44,7 +44,7 @@ export function createRelationsReader() {
   };
 }
 // The records of a chat's saved values with the replies' reports on top.
-export const relationsOf = (values, replies, { user = '', aliases = [], partners = [], young = [], timeAt = null } = {}) => projectRelations(values?.['npcRelations.data'], relationsTracking(values) ? replies : [], { absorbed: values?.['npcRelations.absorbed'], user, aliases, partners, young, timeAt });
+export const relationsOf = (values, replies, { user = '', aliases = [], partners = [], young = [], timeAt = null } = {}) => { const v = relationsSince(values, replies); return projectRelations(v?.['npcRelations.data'], relationsTracking(v) ? replies : [], { absorbed: v?.['npcRelations.absorbed'], user, aliases, partners, young, timeAt }); };
 
 // Who keeps coming back: named in several replies, over some time. Somebody met
 // once is not.

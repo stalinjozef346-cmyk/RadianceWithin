@@ -9,7 +9,7 @@ import { renderWorldPanels } from './world-panels.js';
 import { renderBondsPanels } from './bonds-panels.js';
 import { normalizeStanding } from './standing.js';
 import { handleBlockAction, renderBlocks } from './blocks.js';
-import { NOTEBOOK_ABSORBED_MAX, NOTEBOOK_LIMITS, nextTruthId, notebookCap, notebookOf, notebookPrompt, resolutionLabel, truthMark, truthNumber } from './notebook-model.js';
+import { NOTEBOOK_LIMITS, nextTruthId, notebookCap, notebookOf, notebookPrompt, notebookTakeIn, resolutionLabel, truthMark, truthNumber } from './notebook-model.js';
 
 const icon = name => name === 'chevron-up' ? sharedIcon('down','s-up-icon') : sharedIcon(({'chevron-down':'down',edit:'pen',x:'close',message:'language',list:'menu',box:'blocks'})[name] || name);
 
@@ -157,14 +157,13 @@ function notebookReplies(state){
  return Array.isArray(replies)?replies:[];
 }
 const notebookUser=state=>typeof state.host?.notebook?.user==='string'?state.host.notebook.user.trim():'';
-function notebookView(state,replies=notebookReplies(state)){return notebookOf(state.values,replies,{user:notebookUser(state)});}
+const notebookTold=(state,replies)=>state.nativeMode&&systemOn(state.values,'notebook')&&Array.isArray(state.host?.notebook?.replies)?replies:null;
+function notebookView(state,replies=notebookReplies(state)){return notebookOf(state.values,replies,{user:notebookUser(state),told:notebookTold(state,replies)});}
 // The author's own change takes everything the story has done so far into the
 // stored notebook. Those replies then count once, even after a swipe.
 export function absorbNotebook(api){
  const replies=notebookReplies(api.state),view=notebookView(api.state,replies),v=values(api);
- if(!replies.length)return view;
- v['demo.notebook']=view.truths;v['notebook.nextId']=view.nextId;
- v['notebook.absorbed']=[...new Set([...get(api.state,'notebook.absorbed',[]),...replies.map(reply=>reply.key)])].slice(-NOTEBOOK_ABSORBED_MAX);
+ Object.assign(v,notebookTakeIn(v,notebookTold(api.state,replies),view,{user:notebookUser(api.state)}));
  return view;
 }
 // Looking at a truth changes nothing in the notebook. It is opened by its mark, so

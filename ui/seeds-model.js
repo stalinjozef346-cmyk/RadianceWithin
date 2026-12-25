@@ -231,7 +231,13 @@ function seedOps(body, dropped) {
     const each = match[2].trim().split(/(?<=\))\s*[,;]\s*(?:and\s+)?(?=\[?#?\s*S\s*0*[1-9]\d{0,5}\]?\s*[(|:])|;\s*(?=\[?#?\s*S\s*0*[1-9]\d{0,5}\]?\s*[(|:])/i);
     for (const said of each) {
       const ref = /^((?:\[?#?\s*S\s*0*[1-9]\d{0,5}\]?(?![\p{L}\p{N}])\s*(?:(?:,\s*and\b|,|;|&|and\b|\+)\s*(?=\[?#?\s*S\s*0*[1-9]))?)+)(.*)$/iu.exec(said);
-      if (!ref) { if (!/^\[?#?\s*S\s*#/i.test(said)) dropped.count++; continue; }
+      // "Attended: The duke sends spies | they came" names it by what it is.
+      if (!ref) {
+        const [what, ...rest] = said.split('|').map(squash), why = rest.join(' | ').replace(/^(?:why|how)\s*:\s*/i, '');
+        if (/^\[?#?\s*S\s*#/i.test(said) || saysNothing(op, what) || (why && saysNothing(op, why))) continue;
+        if (!realText(what) || tooShort(what)) dropped.count++; else ops.push({ op, what: clip(what, SEED_LIMITS.what), reason: realText(why) ? clip(why, SEED_LIMITS.reason) : '' });
+        continue;
+      }
       let why = squash(ref[2]).replace(/^[|:,;–—-]\s*/, '');
       const wrapped = /^\((.*)\)\.?$/.exec(why);
       if (wrapped) why = squash(wrapped[1]);
@@ -264,6 +270,12 @@ export function seedsReplyEntries(message, parsed, index) {
 }
 
 // ------------------------------------------------------------- projection --
+// Whether two texts speak of the same event: most of the words of the shorter one stand in the other.
+const seedWords = text => new Set(fold(text).match(/[\p{L}\p{N}]{3,}|[\p{Script=Han}\p{Script=Hangul}]/gu) ?? []);
+function alikeSeed(a, b) {
+  const one = seedWords(a), two = seedWords(b), least = Math.min(one.size, two.size);
+  return least > 1 && [...one].filter(word => two.has(word)).length / least >= .75;
+}
 // The seeds as the story stands: the stored ones plus what each reply reported.
 // A message plants at most one seed, under the id the story was given for it,
 // so deleting an earlier reply does not move ids onto other seeds. A seed in
@@ -303,7 +315,8 @@ export function projectSeeds(items, replies, { absorbed = [], tail = null, next 
         if (plantedIn.has(reply.index)) { view.dropped++; event('extra', at); continue; }
         plantedIn.add(reply.index);
         const open = view.items.filter(item => item.status === 'open');
-        if (open.some(item => fold(item.what) === fold(op.what))) continue;
+        // Written again under its own id, also in other words, it is no new one.
+        if (open.some(item => fold(item.what) === fold(op.what) || (op.id === item.id && alikeSeed(item.what, op.what)))) continue;
         // The id the story was given, when it is free and not far ahead; otherwise the next one.
         const wanted = seedNumber(op.id);
         let number = wanted && wanted >= lowest && wanted <= counter + 50 && !taken(wanted) ? wanted : Math.max(counter, lowest);
@@ -316,8 +329,9 @@ export function projectSeeds(items, replies, { absorbed = [], tail = null, next 
         view.items.push(seed); event('planted', at, seed.id); changed = true;
         continue;
       }
-      const seed = view.items.find(item => item.id === op.id);
-      if (!seed) { view.dropped++; event('unknown', at, op.id); continue; }
+      const said = op.id ? [] : view.items.filter(item => item.status === 'open' && alikeSeed(item.what, op.what));
+      const seed = op.id ? view.items.find(item => item.id === op.id) : said.length === 1 ? said[0] : null;
+      if (!seed) { view.dropped++; if (op.id) event('unknown', at, op.id); continue; }
       if (seed.status !== 'open') continue;
       if (op.op === 'aware') {
         if (seed.known) continue;
@@ -409,14 +423,14 @@ export function seedsPrompt(view, { user = '', now = '', latest = null, planting
     if (!planting) return '';
     return ['<Planted_Seeds>',
       `No seeds are planted yet. A seed is an event already set in motion that will happen later, off screen until it arrives: a threat (someone plans to strike at ${who}), a promise someone is waiting on, a canon event of this story's world, or another coming event.`,
-      `${LOOK_AHEAD(who)} Plant it ${BLOCK_PLACEMENT}, inside an HTML comment, with the id ${nextId}, and never mention the seed itself in the story:`,
+      `${LOOK_AHEAD(who)} Plant it ${BLOCK_PLACEMENT}, with the id ${nextId}, and never mention the seed itself in the story:`,
       ...comment([plantLine(nextId)]),
       `${plantHow(who)} ${CANON_RULE} One seed at most. When nothing has a real cause yet, leave the block out.`,
       '</Planted_Seeds>'].join('\n');
   }
   const today = now ? pointOf(now) : null;
   const out = ['<Planted_Seeds>',
-    `Events already set in motion, kept off screen. This list is hidden from ${who} and from the player: never mention it, and never let a seed show in the story before it arrives or a character in the story learns of it.`];
+    `Events already set in motion, kept off screen. This list is hidden from ${who} and from the player: never mention it.`];
   // The World State keeps the time. Without it the due times still count, from the story itself.
   out.push(now ? `Story time now: ${clip(now, SEED_LIMITS.time)}.` : 'The story time now is not given: judge from the story itself how much time has passed.');
   out.push('');
@@ -448,7 +462,7 @@ export function seedsPrompt(view, { user = '', now = '', latest = null, planting
     `- Keep seeds out of everything ${who} can see until ${who} knows of them: no seed in World State threads or agendas, quest logs or any other panel, and no seed written as an Author's Notebook truth. A promise ${who} knows of may be a quest as well: when it ends, both say so.`,
     `- A promise ${who} gave is ${who}'s own to remember: never remind ${who} of it, unless a character would naturally bring it up. When its time passes, the people waiting react. A promise somebody gave ${who} is theirs: they keep it, forget it or break it at its time.`,
     '- A canon event comes at its time in the canon, unless the story has clearly changed what causes it. A hidden fact that is already true is not a seed.',
-    `- In a reply in which a seed is ${planting && !full ? 'planted, ' : ''}learned of or ends, add one hidden block inside an HTML comment, ${BLOCK_PLACEMENT}. Leave it out when nothing changed:`,
+    `- In a reply in which a seed is ${planting && !full ? 'planted, ' : ''}learned of or ends, add one hidden block ${BLOCK_PLACEMENT}. Leave it out when nothing changed:`,
     ...comment([...(planting && !full ? [plantLine(nextId)] : []), `Aware: S# | how ${who} learned of it`, 'Attended: S# | how it played out', 'Dismissed: S# | why it will no longer happen']),
     `- Aware: ${who} learned in the story that it is coming. Attended: its event came to pass, such as the attack or the visit. Dismissed: only when what could change it did, its cause is gone, or a promise's time passed without it being kept. A threat, canon event or other event is never dismissed because its time passed: it happens now, or it already happened off screen and its results reach ${who}; then it is Attended.`,
   );

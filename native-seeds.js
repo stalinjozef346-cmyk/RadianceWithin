@@ -24,7 +24,7 @@ export function createSeedsReader() {
       if (index === skip || !isStoryReply(message) || typeof message.mes !== 'string' || message.mes.length > 100000) continue;
       let cached = cache.get(message);
       if (!cached || cached.text !== message.mes || cached.swipe !== message.swipe_id) {
-        const parsed = /Seeds_Update/i.test(message.mes) ? parseSeedsReply(message.mes) : null;
+        const parsed = /Seeds_Update|Planted_Seeds/i.test(message.mes) ? parseSeedsReply(message.mes) : null;
         cached = { text: message.mes, swipe: message.swipe_id, entries: parsed ? seedsReplyEntries(message, parsed, 0) : [] };
         cache.set(message, cached);
       }

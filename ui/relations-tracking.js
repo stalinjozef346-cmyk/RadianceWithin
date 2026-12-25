@@ -15,6 +15,7 @@ import { compareNames, isHouseName, nameParts } from './family-names.js';
 import { isRemoved, removedPerson, removedTie } from './family-tracking.js';
 export { removedTie };
 import { isPlayerName } from './world-model.js';
+import { sinceLast, takeReplies } from './last-reply.js';
 import { isRivalPartner, rivalPlayerPartners } from './rival-model.js';
 import { daysBetween, pointOf } from './story-due.js';
 import { namedBlocks } from './story-names.js';
@@ -34,6 +35,8 @@ const list = value => Array.isArray(value) ? value : [];
 // Whether a chat uses NPC Relationships at all, and whether the story may update them.
 export const relationsOn = values => !!values && typeof values === 'object' && values['npcRelations.enabled'] !== false;
 export const relationsTracking = values => relationsOn(values) && values['npcRelations.tracking'] !== false;
+// The stored ties without the reply an own edit last took in, once that reply is gone.
+export const relationsSince = (values, replies) => sinceLast(values, 'npcRelations', relationsTracking(values) ? replies : null);
 
 // ------------------------------------------------------------------ words --
 // Phrases that mean something else than the words in them: family friends are friends.
@@ -695,7 +698,7 @@ export function relationsPrompt(view, { user = '', tracking = true, family = fal
     out.push('', 'Rules:', `- Let this show only when a scene gives a reason: a ring, a name that slips, a bad mood. What ${who} does not know stays out of ${who}'s sight until they see or hear it.`);
   }
   if (tracking) {
-    const where = `${BLOCK_PLACEMENT}, inside an HTML comment`, days = ago(view.lastTime);
+    const where = `${BLOCK_PLACEMENT}`, days = ago(view.lastTime);
     const first = !links.length && !view.seen && !list(view.data.removed).length;
     // Story time makes these lives move, never the clock on the wall.
     const alive = links.filter(item => item.current.bond !== 'former_partners').length;
@@ -703,7 +706,7 @@ export function relationsPrompt(view, { user = '', tracking = true, family = fal
     // Who keeps coming back is worked out only when it is asked for.
     const regular = first || (quiet && alive < RELATIONS_LIMITS.pairs) ? list(typeof regulars === 'function' ? regulars() : regulars).slice(0, 8).map(name => clip(name, 40)) : [], one = regular.length ? `one of those who keep coming back (${regular.join(', ')})` : 'somebody who keeps coming back';
     if (quiet && !alive && !regular.length) quiet = false;
-    if (first) out.push(`Some people around ${who} have love lives of their own, and nothing is written down about them yet. In this reply only, end with the hidden block below ${where}. Write down up to three love interests or couples among them that the card, the lore or the scenes so far already give. ${regular.length ? `If there are none, let ${one} have met a new person out of ${who}'s sight and taken an interest in them.` : 'If there are none, write "New: none".'}`);
+    if (first) out.push(`Some people around ${who} have love lives of their own, and nothing is written down about them yet. In this reply only, add the hidden block below ${where}. Write down up to three love interests or couples among them that the card, the lore or the scenes so far already give. ${regular.length ? `If there are none, let ${one} have met a new person out of ${who}'s sight and taken an interest in them.` : 'If there are none, write "New: none".'}`);
     else if (!links.length) out.push(`No love interest or couple is written down yet among the people around ${who}.`);
     out.push(`- This is about romance and nothing else: love interests, boyfriends and girlfriends, husbands and wives. Never write down friendships, family, work or any other tie.`,
       `- The steps are ${LOVE_STEPS.map(id => relationshipLabel({ bond: id }).toLowerCase()).join(', ')}; two people can also be separated or broken up. They take one step at a time, with days or weeks of story time between two steps, and only when what they like, want and live through carries it. Couples also quarrel over real things, cool off, make up or part, and an interest may not be returned.`,
@@ -713,11 +716,11 @@ export function relationsPrompt(view, { user = '', tracking = true, family = fal
       out.push(`- ${days > 0 ? `Nothing was written about their love lives for ${days} ${days === 1 ? 'day' : 'days'}.` : 'Nothing was written about their love lives for a while.'} With this reply, write down one small, believable thing that happened out of ${who}'s sight since then: ${[alive ? steps : '', alive < RELATIONS_LIMITS.pairs ? meets : ''].filter(Boolean).join('; or ')}. It stays out of the scene.`);
     }
     if (alive >= RELATIONS_LIMITS.enough) out.push('- There are enough of them: start no new romance unless the scene does.');
-    if (!first) out.push(`- ${quiet ? 'Report it' : `Report ${where}, only when this reply starts or moves such a romance, lets ${who} find out about one, or skips three days or more. Their lives went on in that time, so one small, believable thing happened out of ${who}'s sight, ${alive ? 'between two of them, or ' : ''}between somebody who keeps coming back and a new person they take an interest in`}${quiet ? ` ${where}` : ''}:`);
+    if (!first) out.push(`- ${quiet ? 'Report it' : `Report ${where}, only when this reply starts or moves such a romance, lets ${who} find out about one, or skips three days or more. Their lives went on in that time, so one small, believable thing happened out of ${who}'s sight, ${[alive ? 'between two of them' : '', alive < RELATIONS_LIMITS.pairs ? 'between somebody who keeps coming back and a new person they take an interest in' : ''].filter(Boolean).join(', or ')}`}${quiet ? ` ${where}` : ''}:`);
     out.push('<!--<Relations_Update>', `New: Name (who they are) & Name (who they are) | Step, tone | How they met and what draws them to each other | ${who} knows: yes or no`,
       ...(links.length ? [`Changed: Name & Name | Step, tone | What happened | Why: the reason | ${who} knows: yes or no`, `Learned: Name & Name | Step as ${who} now knows it, tone | What ${who} found out | How: …`] : []), 'Person: Name | Likes: … | Dislikes: … | Wants: …', '</Relations_Update>-->',
       `- The tone is one of: warm, steady, strained, in conflict, distant, reconciling. "${who} knows" is yes only for what ${who} saw or was told, never for what only others know. A Person line once for each of them, and when it changes.`,
-      `- One of the two keeps coming back in this story, such as ${who}'s friends and relatives; the other may be a new person with a name, a job and a place of their own. No passers-by, never ${who}, and nothing that is not a romance.${family ? ` Couples inside ${who}'s own family are in Current_Family; a relative's wedding ${who} knows of goes there too.` : ''}${notebook ? ' A truth kept in the notebook is not copied here.' : ''}`);
+      `- One of the two keeps coming back in this story, such as ${who}'s friends and relatives; the other may be a new person with a name, a job and a place of their own. No passers-by, never ${who}, and nothing that is not a romance.${family ? ` Couples inside ${who}'s own family belong in Family_Update; a relative's wedding ${who} knows of goes there too.` : ''}${notebook ? ' A truth kept in the notebook is not copied here.' : ''}`);
   }
   out.push('</Current_Relations>');
   return out.join('\n');
@@ -733,30 +736,33 @@ const unseen = (data, id) => { const { events } = connectionIn(data, id); return
 // -------------------------------------------------------------- workspace --
 let fetched = null, memo = null;
 export function relationsHost(state) {
-  if (!state?.nativeMode || !state.host) return { replies: [], aliases: [], user: '', times: {}, now: '', near: [], partners: [], young: [], silence: 0, regulars: [] };
+  if (!state?.nativeMode || !state.host) return { read: false, replies: [], aliases: [], user: '', times: {}, now: '', near: [], partners: [], young: [], silence: 0, regulars: [] };
   // The host is asked once for everything drawn in one go.
   if (fetched?.host !== state.host) {
     let read = null;
     try { read = state.host.relations ?? null; } catch { read = null; }
-    fetched = { host: state.host, replies: list(read?.replies), aliases: list(read?.aliases), user: typeof read?.user === 'string' ? read.user.trim() : '', times: read?.times && typeof read.times === 'object' ? read.times : {}, now: typeof read?.now === 'string' ? read.now : '', near: list(read?.near), partners: list(read?.partners), young: list(read?.young), silence: Number.isSafeInteger(read?.silence) ? read.silence : 0, regulars: typeof read?.regulars === 'function' ? read.regulars : list(read?.regulars) };
+    fetched = { host: state.host, read: Array.isArray(read?.replies), replies: list(read?.replies), aliases: list(read?.aliases), user: typeof read?.user === 'string' ? read.user.trim() : '', times: read?.times && typeof read.times === 'object' ? read.times : {}, now: typeof read?.now === 'string' ? read.now : '', near: list(read?.near), partners: list(read?.partners), young: list(read?.young), silence: Number.isSafeInteger(read?.silence) ? read.silence : 0, regulars: typeof read?.regulars === 'function' ? read.regulars : list(read?.regulars) };
     queueMicrotask(() => { fetched = null; });
   }
   return fetched;
 }
 export function relationsProjection(state, met = []) {
-  const v = state?.values || {}, { replies, aliases, user, times, partners: told, young } = relationsHost(state), used = relationsTracking(v) ? replies : null, partners = told.length ? told : [...rivalPlayerPartners(v)];
-  const parts = [v['npcRelations.data'], v['npcRelations.absorbed'], used, user, aliases.join('|'), met.join('|'), partners.join('|'), young.join('|'), v['familyTree.bots'], v['world.cast']];
+  const v = state?.values || {}, { replies, aliases, user, partners: told, young } = relationsHost(state), used = relationsTracking(v) ? replies : null, partners = told.length ? told : [...rivalPlayerPartners(v)];
+  const parts = [v['npcRelations.before'], v['npcRelations.data'], v['npcRelations.absorbed'], used, user, aliases.join('|'), met.join('|'), partners.join('|'), young.join('|'), v['familyTree.bots'], v['world.cast']];
   if (memo && memo.parts.every((part, index) => part === parts[index])) return memo.view;
-  const view = projectRelations(v['npcRelations.data'], used, { absorbed: v['npcRelations.absorbed'], user, aliases, met, partners, young: () => [...young, ...youngPeople(v)], timeAt: index => typeof times[index] === 'string' ? times[index] : '' });
+  const view = relationsWith(state, used, met, partners);
   memo = { parts, view };
   return view;
+}
+function relationsWith(state, used, met, partners) {
+  const { read, replies, aliases, user, times, young } = relationsHost(state), v = relationsSince(state?.values || {}, read ? replies : null);
+  return projectRelations(v['npcRelations.data'], used, { absorbed: v['npcRelations.absorbed'], user, aliases, met, partners, young: () => [...young, ...youngPeople(v)], timeAt: index => typeof times[index] === 'string' ? times[index] : '' });
 }
 // Your own change starts from everything the story reported so far. Those
 // replies then count once, even after a swipe.
 export function relationsTakeIn(state, met = []) {
-  const { replies } = relationsHost(state), v = state.values, patch = { 'npcRelations.data': structuredClone(relationsProjection(state, met).data) };
-  if (relationsTracking(v) && replies.length) patch['npcRelations.absorbed'] = [...new Set([...list(v['npcRelations.absorbed']), ...replies.map(reply => reply.key)])].slice(-RELATIONS_ABSORBED_MAX);
-  return patch;
+  const { read, replies, partners: told } = relationsHost(state), v = state.values, partners = told.length ? told : [...rivalPlayerPartners(v)], patch = { 'npcRelations.data': structuredClone(relationsProjection(state, met).data) };
+  return { ...takeReplies(v, 'npcRelations', read && relationsTracking(v) ? replies : null, some => ({ 'npcRelations.data': relationsWith(state, some, met, partners).data }), RELATIONS_ABSORBED_MAX), ...patch };
 }
 // Takes a record out. What you remove by hand leaves a mark, so that the story does not bring it back.
 export function withoutRelation(data, target) {

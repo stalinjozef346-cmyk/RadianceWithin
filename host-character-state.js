@@ -61,9 +61,9 @@ export function attachCharacterState({ document, hostWindow, local, getContext, 
   // What a bar shows; '' when there is nothing.
   function contents(message, index) {
     const people = source.history?.at(index) ?? [], facts = world.at(index), thoughts = source.thoughts(message, senderOf(message, facts, people));
-    const split = source.history ? bondsHere({ view: { people } }, facts) : null;
+    const split = source.history ? bondsHere({ view: { people, fields: source.history.fields } }, facts, { at: index + 1, askers: () => source.history.askers(index) }) : null;
     return renderCharacterState({ thoughts, moods: thinkerMoods(thoughts.map(item => item.name), facts), bondsAll: saved().bondsAll === true, colorOf: source.colorOf,
-      bonds: split && (people.length || split.starting.length) ? { ...split, people, fields: source.history.fields, at: index + 1 } : null });
+      bonds: split && (split.people.length || split.starting.length) ? { ...split, fields: source.history.fields, at: index + 1 } : null });
   }
 
   // ------------------------------------------------------------ the replies --

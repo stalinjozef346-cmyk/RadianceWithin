@@ -7,6 +7,7 @@
 import { notebookOf, notebookOn, notebookPrompt, notebookReplyEntries, parseNotebookReply } from './ui/notebook-model.js';
 import { seedsPlanting } from './native-seeds.js';
 import { hiddenMark, isStoryReply } from './ui/reply-blocks.js';
+import { hasNamed } from './ui/story-names.js';
 import { attachStorySlot } from './native-story-slot.js';
 
 const SLOT = 'radiance-within:author-notebook';
@@ -23,7 +24,7 @@ export function createNotebookReader() {
       if (index === skip || !isStoryReply(message) || typeof message.mes !== 'string' || message.mes.length > 100000) continue;
       let cached = cache.get(message);
       if (!cached || cached.text !== message.mes || cached.swipe !== message.swipe_id) {
-        const parsed = /Notebook/i.test(message.mes) ? parseNotebookReply(message.mes) : null;
+        const parsed = /Notebook/i.test(message.mes) || hasNamed(message.mes) ? parseNotebookReply(message.mes) : null;
         cached = { text: message.mes, swipe: message.swipe_id, entries: parsed ? notebookReplyEntries(message, parsed, 0) : [] };
         cache.set(message, cached);
       }

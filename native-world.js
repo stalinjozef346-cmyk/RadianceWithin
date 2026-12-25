@@ -30,7 +30,7 @@ export function createWorldReader() {
       if (index === skip || !isStoryReply(message) || typeof message.mes !== 'string' || message.mes.length > 100000) continue;
       let cached = cache.get(message);
       if (!cached || cached.text !== message.mes || cached.swipe !== message.swipe_id) {
-        const parsed = /World_Update|World_State|Inventory_Update|<Scene>/i.test(message.mes) ? parseWorldReply(message.mes) : null;
+        const parsed = /World_Update|World_State|Inventory_Update|Current_Inventory|<Scene>/i.test(message.mes) ? parseWorldReply(message.mes) : null;
         cached = { text: message.mes, swipe: message.swipe_id, entries: parsed ? worldReplyEntries(message, parsed, 0) : [] };
         cache.set(message, cached);
       }

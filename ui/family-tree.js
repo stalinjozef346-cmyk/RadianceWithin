@@ -1,6 +1,7 @@
 import { badge, card, esc, field, icon, touched } from './ui.js';
 import { familySourceChoices, DEFAULT_FAMILY_TEMPLATE, FAMILY_LIMITS, RELATION_TYPES, GROWTH_TYPES, normalizeFamilyBots, relationshipToUser, relationsFor, createFamilyBot, applyFamilyGrowth, updateFamilyGrowth, removeFamilyGrowth, familyLinkConflicts, checkNewFamilyLinks } from './family-model.js';
 import { renderFamilyDiagram } from './family-diagram.js';
+import { forget } from './last-reply.js';
 import { FAMILY_ABSORBED_MAX, familyHost, familyProjection, familyPrompt, familyTakeIn, familyTracking, relativeTie, removedPerson, removedTie, saysName, withRemoved, withoutRemoved } from './family-tracking.js';
 
 // The page shows the stored families with this chat's story reports on top. A
@@ -64,6 +65,7 @@ function commitBot(api, id, next) {
   const taken = familyTakeIn(api.state), bots = taken['familyTree.bots'], normalized = normalizeFamilyBots(bots.map(bot => bot.id === id ? next : bot), { strict: true });
   checkNewFamilyLinks(bots.find(bot => bot.id === id), normalized.find(bot => bot.id === id));
   Object.assign(api.state.values, taken, { 'familyTree.bots': normalized });
+  Object.assign(api.state.values, forget(api.state.values, 'familyTree'));
   return true;
 }
 function renderKeepingTreePosition(api, scale = 1) {
@@ -417,6 +419,7 @@ export async function handleFamilyAction(name, el, api) {
     else if (action === 'bot-remove-confirm') {
       const taken = familyTakeIn(api.state), remaining = taken['familyTree.bots'].filter(item => item.id !== bot.id);
       Object.assign(api.state.values, taken, { 'familyTree.bots': normalizeFamilyBots(remaining, { strict: true }), 'familyTree.activeBotId': remaining[0]?.id || '' });
+      Object.assign(api.state.values, forget(api.state.values, 'familyTree'));
       selection.delete(bot.id); zooms.delete(bot.id); templateDraft = null;
       for (const key of [...portraitUploads.keys(), ...detailTabs.keys()]) if (JSON.parse(key)[0] === bot.id) { portraitUploads.delete(key); detailTabs.delete(key); }
       finish(api, `${bot.name}’s family was removed.`);

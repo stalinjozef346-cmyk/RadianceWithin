@@ -13,6 +13,8 @@ import { BLOCK_PLACEMENT, locateHiddenBlocks, replyKey, stamp, takenIn } from '.
 import { FAMILY_LIMITS, createFamilyBot, hasFamilyLoop, isFormerTie, kinOffset, kinStep, normalizeFamilyBots } from './family-model.js';
 import { compareNames, isHouseName, nameParts } from './family-names.js';
 import { isPlayerName } from './world-model.js';
+import { nameBook, namedBlocks, oldNames } from './story-names.js';
+import { sinceLast, takeReplies } from './last-reply.js';
 
 export const FAMILY_KEY = /^f[0-9a-f]{16}$/;
 export const FAMILY_ABSORBED_MAX = 20000;
@@ -29,6 +31,8 @@ const list = value => Array.isArray(value) ? value : [];
 // Whether a chat uses the Family Tree at all, and whether the story may update it.
 export const familyOn = values => !!values && typeof values === 'object' && values['familyTree.enabled'] !== false;
 export const familyTracking = values => familyOn(values) && values['familyTree.tracking'] !== false;
+// The stored families without the reply an own edit last took in, once that reply is gone.
+export const familySince = (values, replies) => sinceLast(values, 'familyTree', familyTracking(values) ? replies : null);
 
 // ------------------------------------------------------------------- ties --
 // What someone is to another person, and how the tree keeps it. `up` says the
@@ -250,9 +254,8 @@ function familyOps(body, dropped) {
 export function parseFamilyReply(text) {
   const located = locateHiddenBlocks(text);
   const found = located?.found.filter(item => item.name === 'Family_Update');
-  if (!found?.length) return null;
-  const blocks = [];
-  for (const block of found) {
+  const blocks = namedBlocks(text);
+  for (const block of found ?? []) {
     const dropped = { count: 0 }, { ops, none } = familyOps(block.body, dropped);
     if (ops.length || dropped.count || none) blocks.push({ ops: ops.slice(0, FAMILY_TRACKING_LIMITS.ops), dropped: dropped.count, raw: located.source.slice(block.start, block.end) });
   }
@@ -369,7 +372,7 @@ export function projectFamily(stored, activeId, replies, { absorbed = [], user =
   const bots = normalizeFamilyBots(list(stored)), all = list(replies), skip = takenIn(absorbed, all);
   let bot = bots.find(item => item.id === activeId) || bots[0] || null;
   if (!bot && native) { bot = createFamilyBot('Your family', STORY_FAMILY); bots.push(bot); }
-  const view = { bots, active: bot, seen: all.length > 0 || list(absorbed).length > 0, dropped: 0, lastUpdate: null, skipped: [] };
+  const view = { bots, active: bot, seen: all.some(reply => !(list(reply?.ops).length && reply.ops.every(op => op?.op === 'named'))) || list(absorbed).length > 0, dropped: 0, lastUpdate: null, skipped: [] };
   if (!bot) return view;
   const players = [...new Set([user, ...list(aliases)].filter(name => typeof name === 'string' && name.trim()))].slice(0, 9);
   const person = id => bot.members.find(item => item.id === id), root = bot.rootId, others = () => bot.members.filter(item => item.id !== root);
@@ -643,11 +646,21 @@ export function projectFamily(stored, activeId, replies, { absorbed = [], user =
   }
   const clean = raw => raw && typeof raw.op === 'string' && typeof raw.name === 'string' ? { op: raw.op, verb: raw.verb, name: raw.name, kind: typeof raw.kind === 'string' ? raw.kind : '', why: typeof raw.why === 'string' ? raw.why : '', when: typeof raw.when === 'string' ? raw.when : '', newName: typeof raw.newName === 'string' ? raw.newName : '', dead: raw.dead === true,
     ties: list(raw.ties).filter(tie => tie && typeof tie.type === 'string' && typeof tie.label === 'string' && typeof tie.role === 'string' && Array.isArray(tie.to) && [...tie.to, ...list(tie.maybe)].every(name => typeof name === 'string') && (tie.theirs === undefined || typeof tie.theirs === 'string')), profile: list(raw.profile).filter(pair => Array.isArray(pair) && pair.length === 2) } : null;
+  // Somebody of the family known by a description got a name.
+  const book = nameBook(), old = oldNames(all, skip), calledNow = name => book.of(name);
+  function callThem({ name, to }) {
+    if (typeof name !== 'string' || typeof to !== 'string' || isPlayer(name) || isPlayer(to)) return;
+    const bare = text => fold(text).replace(/^(?:the|an?) /, ''), member = others().find(item => bare(item.name) === bare(name)), said = clip(to, FAMILY_TRACKING_LIMITS.name);
+    if (!member || ![null, member].includes(find(said))) return;
+    member.name = said; book.add(name, said);
+  }
   for (const reply of all) {
-    if (!reply || skip.has(reply.key) || !Array.isArray(reply.ops) || !Number.isSafeInteger(reply.index) || reply.index < 0) continue;
+    if (!reply || skip.has(reply.key) || !Array.isArray(reply.ops) || !Number.isSafeInteger(reply.index) || reply.index < 0 || old(reply)) continue;
     if (Number.isSafeInteger(reply.dropped) && reply.dropped > 0) view.dropped += reply.dropped;
     // Someone may be named before the person they belong to: those lines wait until nobody else joins.
-    let waiting = reply.ops.map(clean).filter(Boolean);
+    book.open(reply.index);
+    for (const op of reply.ops) if (op?.op === 'named') callThem(op);
+    let waiting = reply.ops.filter(op => op?.op !== 'named').map(clean).filter(Boolean).map(op => ({ ...op, name: calledNow(op.name), ties: op.ties.map(tie => ({ ...tie, to: tie.to.map(calledNow) })) }));
     const bringing = waiting.filter(op => ['family', 'born'].includes(op.op));
     around = waiting.flatMap(op => [op.name, ...op.ties.flatMap(tie => [...tie.to, ...list(tie.maybe)])]);
     coming = new Set(bringing.map(op => fold(op.name))); relatives = new Set();
@@ -684,7 +697,7 @@ function inOrder(bot) {
     return { member: people.get(id), ties: [...ties] };
   });
 }
-export function familyPrompt(view, { user = '', tracking = true, notebook = false, near = [] } = {}) {
+export function familyPrompt(view, { user = '', tracking = true, near = [] } = {}) {
   const who = squash(user) || '{{user}}', bot = view?.active;
   if (!bot) return '';
   const nameOf = id => id === bot.rootId ? who : clip(bot.members.find(item => item.id === id)?.name, 60);
@@ -712,17 +725,17 @@ export function familyPrompt(view, { user = '', tracking = true, notebook = fals
   if (tracking) {
     const empty = !placed.length, usual = ['age', 'species', 'appearance', 'personality', 'background'];
     const fields = bot.template.filter(item => !empty || usual.includes(item.id)).slice(0, 16).map(item => clip(item.label.split('/')[0], 30));
-    const where = `${BLOCK_PLACEMENT}, inside an HTML comment`;
+    const where = `${BLOCK_PLACEMENT}`;
     // Once, a chat without anybody writes down who is already known.
     if (empty) out.push(!view.seen && !list(bot.removed).length
-      ? `Nobody is on ${who}'s family tree yet. In this reply only, end with this hidden block ${where}. List each relative, spouse, guardian or pet that the persona, a card or the lore already gives ${who}, or write "Family: none":`
-      : `Nobody is on ${who}'s family tree yet, and most replies change nothing about that. Only when this reply names a relative, spouse, guardian or pet of ${who}, or one joins the family, end with this hidden block ${where}:`);
+      ? `Nobody is on ${who}'s family tree yet. In this reply only, add this hidden block ${where}. List each relative, spouse, guardian or pet that the persona, a card or the lore already gives ${who}, or write "Family: none":`
+      : `Nobody is on ${who}'s family tree yet, and most replies change nothing about that. Only when this reply names a relative, spouse, guardian or pet of ${who}, or one joins the family, add this hidden block ${where}:`);
     else out.push(`- Only when this reply names a new relative or changes something here, such as a marriage, birth, adoption, pet, birthday, parting or death, report it ${where}. Most replies need none:`);
     out.push('<!--<Family_Update>', `Family: Name | Mother of ${who} | Kind: lore, story or pet | Age: … | Appearance: …`,
       ...(empty ? [] : ['Changed: Name | Age: the new one | Why: what happened', `Ended: Name | Wife of ${who} | Why: …`, 'Died: Name | Why: …']), '</Family_Update>-->',
       `- The tie names the other person: "Daughter of ${who} and Name", "Husband of Name". Give the closest one known. Only ${who}'s relatives by blood, marriage or adoption, betrothed or spouse, guardians, wards and pets, and the relatives of those; no friends, crushes or households.`,
       `- Kind is lore for someone a card or the lore already describes, story for someone this chat made up. Only story people and pets carry details, in short phrases: ${fields.join(', ')}${fields.length ? '' : 'none'}. Leave out what was not said.`,
-      `- Never guess a tie from a surname, closeness or a word like "sister" used in affection. A secret or suspected tie stays out until ${who} learns it for certain${notebook ? '; until then it belongs in the notebook' : ''}.${empty ? '' : ` Someone without a name goes by the tie, such as "${who}'s mother"; once it is known: Changed: ${who}'s mother | Name: the name.`}`,
+      `- Never guess a tie from a surname, closeness or a word like "sister" used in affection. A secret or suspected tie stays out until ${who} learns it for certain.${empty ? '' : ` Someone without a name goes by the tie, such as "${who}'s mother"; once it is known: Changed: ${who}'s mother | Name: the name.`}`,
       ...(empty ? [] : ['- Changed is for a birthday, growing up or a lasting change, not for clothes, moods or health of the day.']));
   }
   out.push('</Current_Family>');
@@ -733,31 +746,34 @@ export function familyPrompt(view, { user = '', tracking = true, notebook = fals
 // The families in the workspace: the stored ones with this chat's reports on top.
 let fetched = null, memo = null;
 export function familyHost(state) {
-  if (!state?.nativeMode || !state.host) return { replies: [], aliases: [], user: '', times: {} };
+  if (!state?.nativeMode || !state.host) return { read: false, replies: [], aliases: [], user: '', times: {} };
   // The host is asked once for everything drawn in one go.
   if (fetched?.host !== state.host) {
     let read = null;
     try { read = state.host.family ?? null; } catch { read = null; }
-    fetched = { host: state.host, replies: list(read?.replies), aliases: list(read?.aliases), user: typeof read?.user === 'string' ? read.user.trim() : '', times: read?.times && typeof read.times === 'object' ? read.times : {} };
+    fetched = { host: state.host, read: Array.isArray(read?.replies), replies: list(read?.replies), aliases: list(read?.aliases), user: typeof read?.user === 'string' ? read.user.trim() : '', times: read?.times && typeof read.times === 'object' ? read.times : {} };
     queueMicrotask(() => { fetched = null; });
   }
   return fetched;
 }
 export function familyProjection(state) {
-  const v = state?.values || {}, { replies, aliases, user, times } = familyHost(state), used = familyTracking(v) ? replies : null;
-  const parts = [v['familyTree.bots'], v['familyTree.activeBotId'], v['familyTree.absorbed'], used, user, aliases.join('|'), state?.nativeMode === true];
+  const v = state?.values || {}, { replies, aliases, user } = familyHost(state), used = familyTracking(v) ? replies : null;
+  const parts = [v['familyTree.before'], v['familyTree.bots'], v['familyTree.activeBotId'], v['familyTree.absorbed'], used, user, aliases.join('|'), state?.nativeMode === true];
   if (memo && memo.parts.every((part, index) => part === parts[index])) return memo.view;
-  const view = projectFamily(v['familyTree.bots'], v['familyTree.activeBotId'], used, { absorbed: v['familyTree.absorbed'], user, aliases, timeAt: index => typeof times[index] === 'string' ? times[index] : '', native: state?.nativeMode === true });
+  const view = familyWith(state, used);
   memo = { parts, view };
   return view;
+}
+function familyWith(state, used) {
+  const { read, replies, aliases, user, times } = familyHost(state), v = familySince(state?.values || {}, read ? replies : null);
+  return projectFamily(v['familyTree.bots'], v['familyTree.activeBotId'], used, { absorbed: v['familyTree.absorbed'], user, aliases, timeAt: index => typeof times[index] === 'string' ? times[index] : '', native: state?.nativeMode === true });
 }
 // Your own change starts from everything the story reported so far. Those
 // replies then count once, even after a swipe.
 export function familyTakeIn(state) {
-  const view = familyProjection(state), { replies } = familyHost(state), v = state.values;
+  const view = familyProjection(state), { read, replies } = familyHost(state), v = state.values;
   const patch = { 'familyTree.bots': structuredClone(view.bots), 'familyTree.activeBotId': view.active?.id || '' };
-  if (familyTracking(v) && replies.length) patch['familyTree.absorbed'] = [...new Set([...list(v['familyTree.absorbed']), ...replies.map(reply => reply.key)])].slice(-FAMILY_ABSORBED_MAX);
-  return patch;
+  return { ...takeReplies(v, 'familyTree', read && familyTracking(v) ? replies : null, some => ({ 'familyTree.bots': familyWith(state, some).bots }), FAMILY_ABSORBED_MAX), ...patch };
 }
 // Workspace values with the projected families, for the pages that ask who is the player's partner.
-export const familyValues = state => familyHost(state).replies.length ? { ...state.values, 'familyTree.bots': familyProjection(state).bots } : state?.values;
+export const familyValues = state => familyHost(state).replies.length || state?.values?.['familyTree.before'] ? { ...state.values, 'familyTree.bots': familyProjection(state).bots } : state?.values;

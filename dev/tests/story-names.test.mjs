@@ -2,6 +2,10 @@
 // in every tracker that keeps people.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createFamilyReader, familyOf } from '../extension/native-family.js';
+import { createRivalsReader } from '../extension/native-rivals.js';
+import { rivalsOf, storyMarks } from '../extension/ui/rivals-tracking.js';
+import { acceptRivalProposal, declineRivalProposal, dismissStoryMarks } from '../extension/ui/rival-model.js';
 import { nameLine, namedIn, isDescribed, namingRule } from '../extension/ui/story-names.js';
 import { parseWorldReply, projectWorld, worldReplyEntries, worldPrompt, keepsCast } from '../extension/ui/world-model.js';
 import { parseBondsReply, bondsReplyEntries, projectBonds, bondsPrompt } from '../extension/ui/bonds-model.js';
@@ -80,4 +84,47 @@ test('the World State asks for the name only while somebody has none', () => {
 test('the player is never renamed', () => {
   const odd = reply('<World_Update>\nSubaru.Name: Natsuki Subaru\nThe scarred merchant.Name: Subaru\n</World_Update>', 2);
   assert.deepEqual(world([first, odd]).cast.map(p => p.name), ['The scarred merchant']);
+});
+test('a rival first known by a description goes on under their name', () => {
+  const at = (body, i) => reply(body, i), read = chat => createRivalsReader()(chat), of = (chat, values = {}) => rivalsOf(values, read(chat), { user: 'Subaru' });
+  const met = at('<Rivals_Update>\nThe masked swordsman.New: hostile | Cause: grudge | Said: "I will have your head."\n</Rivals_Update>', 0);
+  const waiting = of([met]), data = acceptRivalProposal(waiting.data, waiting.data.proposals[0].id);
+  const accepted = { 'rivalState.data': data, 'rivalState.absorbed': read([met]).map(r => r.key) };
+  const named = at('<World_Update>\nThe masked swordsman.Name: Gallus Cleaner\n</World_Update>\n<Rivals_Update>\nThe masked swordsman.Learned: fights left-handed\n</Rivals_Update>', 1);
+  const duel = at('<Rivals_Update>\nGallus.Event: A duel on the bridge | Kind: contest | About: Subaru lost his sword.\n</Rivals_Update>', 2);
+  const view = of([met, named, duel], accepted), [rival] = view.data.established;
+  assert.deepEqual([rival.profile.name, rival.events.map(e => e.title), view.dropped], ['Gallus Cleaner', ['Learned more about them', 'A duel on the bridge'], 0]);
+  // Taken back with the reply that said it, and still waiting it is one proposal.
+  assert.equal(of([met], accepted).data.established[0].profile.name, 'The masked swordsman');
+  const again = at('<Rivals_Update>\nGallus Cleaner.New: hostile | Cause: grudge | Said: "Next time."\n</Rivals_Update>', 2);
+  assert.deepEqual(of([met, named, again]).data.proposals.map(p => p.profile.name), ['Gallus Cleaner']);
+  // The accepted reference keeps its name when the new one is only a longer form of it.
+  const full = at('<World_Update>\nGallus.Name: Gallus Cleaner\n</World_Update>', 3), short = { 'rivalState.data': { ...data, established: [{ ...data.established[0], profile: { ...data.established[0].profile, name: 'Gallus' } }] } };
+  assert.equal(of([full], short).data.established[0].profile.name, 'Gallus');
+});
+test('someone you declined under a description is not suggested again under their name', () => {
+  const read = chat => createRivalsReader()(chat), met = reply('<Rivals_Update>\nThe masked swordsman.New: hostile | Cause: grudge | Said: "I will have your head."\n</Rivals_Update>', 0);
+  const first = rivalsOf({}, read([met]), { user: 'Subaru' }), data = dismissStoryMarks(declineRivalProposal(first.data, first.data.proposals[0].id), storyMarks('The masked swordsman'));
+  const later = reply('<World_Update>\nThe masked swordsman.Name: Gallus Cleaner\n</World_Update>\n<Rivals_Update>\nGallus Cleaner.New: hostile | Cause: grudge | Said: "Next time."\n</Rivals_Update>', 1);
+  const view = rivalsOf({ 'rivalState.data': data, 'rivalState.absorbed': read([met]).map(r => r.key) }, read([met, later]), { user: 'Subaru' });
+  assert.deepEqual(view.data.proposals, []);
+  assert.ok(!JSON.stringify(view.data).includes('Gallus'));
+});
+test('a relative first known by a description stays one person in the Family Tree', () => {
+  const of = chat => familyOf({}, createFamilyReader()(chat), { user: 'Subaru' });
+  const met = reply('<Family_Update>\nFamily: The old woman | Aunt of Subaru | Kind: story\n</Family_Update>', 0);
+  const told = reply('<World_Update>\nThe old woman.Name: Mirelda Kell\n</World_Update>\n<Family_Update>\nChanged: The old woman | Age: 70\n</Family_Update>', 1);
+  const later = reply('<Family_Update>\nFamily: Mirelda | Aunt of Subaru | Kind: story\nFamily: Otto | Husband of Mirelda Kell | Kind: story\n</Family_Update>', 2);
+  const others = view => view.active.members.filter(m => m.kind !== 'user');
+  const view = of([met, told, later]);
+  assert.deepEqual([others(view).map(m => m.name), others(view)[0].profile.age, view.skipped], [['Mirelda Kell', 'Otto'], '70', []]);
+  assert.deepEqual(others(of([met])).map(m => m.name), ['The old woman']);
+  // A name of somebody outside the family is no word about it: the first fill is still asked for.
+  assert.equal(of([reply('<World_Update>\nThe guard.Name: Tom Holt\n</World_Update>', 0)]).seen, false);
+});
+test('a name from before the last save by hand does not go to somebody else who has that description now', () => {
+  const early = reply('<World_Update>\nThe guard.Name: Tom Holt\n</World_Update>', 0), met = reply('<Rivals_Update>\nThe guard.New: hostile | Cause: grudge | Said: "Halt."\n</Rivals_Update>', 1);
+  const read = createRivalsReader(), first = rivalsOf({}, read([early, met]), { user: 'Subaru' });
+  const values = { 'rivalState.data': acceptRivalProposal(first.data, first.data.proposals[0].id), 'rivalState.absorbed': read([early, met]).slice(-1).map(r => r.key) };
+  assert.equal(rivalsOf(values, read([early, met]), { user: 'Subaru' }).data.established[0].profile.name, 'The guard');
 });

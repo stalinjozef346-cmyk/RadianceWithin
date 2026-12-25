@@ -8,6 +8,7 @@ import { alreadySo,
 } from './npc-relationship-model.js';
 import { RELATIONS_ABSORBED_MAX, relationsHost, relationsProjection, relationsPrompt, relationsTakeIn, relationsTracking, removedTie, traitsIn, welcomeRelation, withoutRelation } from './relations-tracking.js';
 import { storyPeople } from './story-people.js';
+import { forget } from './last-reply.js';
 import { daysBetween, pointOf } from './story-due.js';
 import { familyOn } from './family-tracking.js';
 import { compareNames } from './family-names.js';
@@ -41,7 +42,7 @@ const projected = state => ({ values: { 'npcRelations.data': storyOn(state).data
 const viewOf = (state, which = mode) => { const story = storyOn(state), view = relationshipView(projected(state), which); return { ...view, actors: view.actors.map(actor => ({ ...actor, knowledge: story.knowledge[actor.id] || 'unknown' })) }; };
 const dataOf = state => getRelationshipData(projected(state));
 // Your own change starts from what the story reported so far.
-function commit(api, next) { Object.assign(api.state.values, relationsTakeIn(api.state, peopleMet(api.state)), { 'npcRelations.data': normalizeRelationshipData(next, { strict: true }) }); }
+function commit(api, next) { Object.assign(api.state.values, relationsTakeIn(api.state, peopleMet(api.state)), { 'npcRelations.data': normalizeRelationshipData(next, { strict: true }) }); Object.assign(api.state.values, forget(api.state.values, 'npcRelations')); }
 const fullSnapshot = api => JSON.stringify(dataOf(api.state));
 const actorFor = (view, id) => view.actors.find(actor => actor.id === id);
 const pairTitle = (view, connection) => `${actorFor(view, connection.aId)?.name || '?'} & ${actorFor(view, connection.bId)?.name || '?'}`;

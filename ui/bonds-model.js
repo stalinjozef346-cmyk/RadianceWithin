@@ -8,16 +8,17 @@
 //   together by a budget, so small moments cannot stack up scene after scene;
 // - the higher a meter already is, the less a rise moves it;
 // - a "major" turning point may go further, once in a long while;
-// - a change without a reason does not count.
+// - a change without a reason does not count;
+// - somebody met only in passing is set aside until the story comes back to them.
 // Standing, where the player stands with them all in all, is one more tracker with a scale, titles
 // and amounts of its own (standing.js). It follows the player's trackers and can be switched off.
 // Pure: no DOM, no host. The workspace and the native prompt slot both use it.
 import { BLOCK_PLACEMENT, locateHiddenBlocks, plainWidth, replyKey, takenIn } from './reply-blocks.js';
 import { isPlayerName, presentNames, sameName } from './world-model.js';
-import { isDescribed, namedBlocks, nameBook, nameLine, namingRule, underName } from './story-names.js';
-import { compareNames } from './family-names.js';
-import { meaningFor } from './bond-trackers.js';
-import { STANDING, STANDING_RULES, askedStanding, clampStanding, isTitle, standingChange, standingField, standingOf, standingShown, titleOf } from './standing.js';
+import { JOINED, namedBlocks, nameBook, nameLine, namingRule, sameOne, underName } from './story-names.js';
+export { sameOne };
+import { meaningFor, tellsPast } from './bond-trackers.js';
+import { STANDING, STANDING_RULES, askedStanding, clampStanding, isTitle, standingChange, standingField, standingOf, standingShown, titleIndex, titleOf } from './standing.js';
 
 export const BONDS_KEY = /^b[0-9a-f]{16}$/;
 export const BONDS_ABSORBED_MAX = 20000;
@@ -199,7 +200,14 @@ export function renameBondFields(people, renamed) {
   return people.map(person => ({ ...person, values: Object.fromEntries(Object.entries(person.values).map(([label, value]) => [to(label), value])), log: person.log.map(entry => entry.field ? { ...entry, field: to(entry.field) } : entry.kind === 'known' && entry.text ? { ...entry, text: startsIn(entry.text).map(([label, value]) => `${to(label)} ${value}`).join(', ') } : entry) }));
 }
 // "Affection 12, Trust 6": the starting numbers an entry of the history names.
-const startsIn = text => String(text ?? '').split(', ').map(part => /^(.*\S)\s+(-?\d+(?:\.\d+)?)$/.exec(part)).filter(Boolean).map(match => [match[1], Number(match[2])]);
+const numbersIn = text => String(text ?? '').split(', ').map(part => /^(.*\S)\s+(-?\d+(?:\.\d+)?)$/.exec(part)).filter(Boolean).map(match => [match[1], Number(match[2])]);
+// Read again for every reply of a long chat, so what each says is kept.
+const saidBefore = new Map();
+function startsIn(text) {
+  let known = saidBefore.get(text);
+  if (!known) { if (saidBefore.size > 500) saidBefore.clear(); saidBefore.set(text, known = numbersIn(text)); }
+  return known;
+}
 // Meters whose maximum changed: everyone keeps the same share of the bar. scales: label to the new size over the old.
 export function scaleBondFields(people, scales) {
   if (!scales.size) return people;
@@ -514,24 +522,6 @@ function setValue(person, field, value) {
   for (const label of Object.keys(person.values)) if (label !== field.label && fold(label) === fold(field.label)) delete person.values[label];
   person.values[field.label] = value;
 }
-// "Kadomon" is "Kadomon the fruit vendor", "Mira" is "Mira Holt", "Doran" is "Harbour master Doran"
-// and "the archive keeper" is "Archive Keeper". "Emilia's father", "the mother of Emilia" and
-// "Emilia and Rem" are not Emilia, "Hale Junior" is not Hale, and "Lena Hale" may be another Hale.
-const JOINED = /&|\s(?:[Aa]nd|und|et|y|e|и|і|i|й|та|och|og|oraz|en|és|ve|și|şi|dan|và|και|κι|और|และ)\s/u;
-const KIN_WORDS = new Set('of to von vom van de del di da do du af av'.split(' ')), LATER = new Set('jr sr junior senior ii iii iv'.split(' '));
-const nameWords = name => { const list = String(name ?? '').normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean); return list.length > 1 && /^(?:the|an?)$/i.test(list[0]) ? list.slice(1) : list; };
-export function sameOne(a, b) {
-  const [short, long] = [nameWords(a), nameWords(b)].sort((x, y) => x.length - y.length), low = long.map(word => word.toLowerCase());
-  if (!short.length) return false;
-  for (let at = 0; at + short.length <= long.length; at++) {
-    if (!short.every((word, i) => word.toLowerCase() === low[at + i])) continue;
-    if (short.length === long.length) return true;
-    const before = long.slice(0, at), next = low[at + short.length];
-    if (next === 's' || LATER.has(next) || KIN_WORDS.has(low[at - 1]) || JOINED.test(String(a)) || JOINED.test(String(b))) continue;
-    if (!before.length || !/^\p{Lu}/u.test(before.at(-1)) || isDescribed(before.join(' ')) || compareNames(a, b).how === 'same') return true;
-  }
-  return false;
-}
 // A name said in a reply: the same person, the single one whose name holds every word said, or
 // the single one whose whole name is in what was said.
 export function findPerson(people, name) {
@@ -577,7 +567,7 @@ export function projectBonds(stored, replies, { fields = [], absorbed = [], tail
   // kept: Standing is switched off, and what is known of it only stays with the people.
   const { tracked, shown: showing, kept: keeping } = chatFields(fields, stored), quiet = field => keeping && field.type === 'standing';
   const view = {
-    fields: showing, kept: keeping,
+    fields: showing, tracked, kept: keeping,
     people: underNewNames(normalizeBondPeople(stored?.people || []), tracked).map(person => ({ ...person, values: { ...person.values }, log: person.log.map(entry => ({ ...entry })) })),
     events: [], held: [], lastUpdate: null, dropped: 0, limited: 0, unexplained: 0,
   };
@@ -614,7 +604,7 @@ export function projectBonds(stored, replies, { fields = [], absorbed = [], tail
     } else {
       // Starting numbers on lines of their own are one first impression.
       const first = entry.kind === 'known' && person.log.at(-1);
-      if (first && first.kind === 'known' && first.at === entry.at) { first.text = clip(`${first.text}, ${entry.text}`, BONDS_LIMITS.starts); if (first.reason === FIRST) first.reason = entry.reason; }
+      if (first && first.kind === 'known' && first.at === entry.at) { first.text = clip([first.text, entry.text].filter(Boolean).join(', '), BONDS_LIMITS.starts); if (first.reason === FIRST) first.reason = entry.reason; }
       else person.log.push(entry);
     }
     trimLog(person.log);
@@ -665,8 +655,15 @@ export function projectBonds(stored, replies, { fields = [], absorbed = [], tail
       }
       const said = findPerson(view.people, op.name) ? op.name : book.of(op.name);
       let person = findPerson(view.people, said), fresh = false;
+      // Somebody new comes in with the first thing that counts. When everybody's places are taken, whoever
+      // was met in passing the longest ago makes room.
+      const enter = () => {
+        if (!fresh) return;
+        if (view.people.length >= BONDS_LIMITS.people) view.people.splice(view.people.indexOf(leastMissed(view.people.filter(other => inPassing(other, tracked, at)))), 1);
+        view.people.push(person);
+      };
       if (!person) {
-        if (view.people.length >= BONDS_LIMITS.people) { event('people-full', at); continue; }
+        if (view.people.length >= BONDS_LIMITS.people && !leastMissed(view.people.filter(other => inPassing(other, tracked, at)))) { event('people-full', at); continue; }
         person = { name: clip(said, BONDS_LIMITS.name), values: {}, log: [], addedAt: at };
         fresh = true;
       }
@@ -685,8 +682,14 @@ export function projectBonds(stored, replies, { fields = [], absorbed = [], tail
           // What moved them before their first number was given counts on top of it.
           if (moved) setValue(person, field, round1(within(field, valueOf(person, field) + moved)));
         }
-        if (!set.length) { if (late) event('known-late', at); else view.dropped++; continue; }
-        if (fresh) view.people.push(person);
+        if (!set.length) {
+          // Replies were not told of somebody met in passing, so one that meets them again gives them first
+          // numbers anew: they are back, with those they had.
+          if (late && inPassing(person, tracked, at)) { note(person, { at, kind: 'known', field: '', text: '', reason: op.reason }); person.updatedAt = at; changed = true; }
+          else if (late) event('known-late', at); else view.dropped++;
+          continue;
+        }
+        enter();
         note(person, { at, kind: 'known', field: '', text: set.join(', '), reason: op.reason || FIRST });
         person.updatedAt = at; changed = true;
         continue;
@@ -697,7 +700,7 @@ export function projectBonds(stored, replies, { fields = [], absorbed = [], tail
       if (!numeric(field)) {
         const text = clip(op.text || (op.target ?? op.delta ?? ''), BONDS_LIMITS.text);
         if (!text || text === valueOf(person, field)) continue;
-        if (fresh) view.people.push(person);
+        enter();
         setValue(person, field, text);
         note(person, { at, kind: 'set', field: field.label, text, reason: op.reason });
         person.updatedAt = at; changed = true;
@@ -715,7 +718,7 @@ export function projectBonds(stored, replies, { fields = [], absorbed = [], tail
       if (known === null && op.delta === null && !grave) {
         if (op.bare && !op.target && !overall) continue;
         if (!reason) { if (!quiet(field)) view.unexplained++; continue; }
-        if (fresh) view.people.push(person);
+        enter();
         note(person, { at, kind: 'known', field: '', text: startAt(person, field, total), reason });
         person.updatedAt = at; changed = true;
         continue;
@@ -733,7 +736,7 @@ export function projectBonds(stored, replies, { fields = [], absorbed = [], tail
         if (view.held.length > 20) view.held.shift();
         continue;
       }
-      if (fresh) view.people.push(person);
+      enter();
       setValue(person, field, round1(current + result.applied));
       const entry = { at, kind: 'change', field: field.label, requested, applied: result.applied, reason };
       if (result.major) entry.major = true;
@@ -747,8 +750,41 @@ export function projectBonds(stored, replies, { fields = [], absorbed = [], tail
   return view;
 }
 
+// ------------------------------------------------------------ in passing --
+// Whoever only sold the player something once is not kept before the story's eyes for good. quiet: the
+// messages without a word of them, about 15 replies. moves: how many replies may have moved them after
+// their first numbers. share: a first number that high says the two have a past.
+export const PASSING = Object.freeze({ quiet: 30, moves: 2, share: 0.5 });
+// The message from which on somebody counts as met in passing: never when there was more between them.
+function passingFrom(person, fields) {
+  if (person.passing !== undefined) return person.passing;
+  const log = Array.isArray(person.log) ? person.log : [];
+  let moves = 0, moved = log[0]?.at;
+  // Without a history nothing says how they met, and one that was cut does not say it all.
+  if (!log.length || log.length >= BONDS_LIMITS.keep) return Infinity;
+  for (const entry of log) {
+    if (entry.kind === 'edit' || entry.major || entry.unforgivable) return Infinity;
+    if (entry.at > moved && (entry.kind !== 'known' || !entry.text)) { moved = entry.at; if (++moves > PASSING.moves) return Infinity; }
+  }
+  const past = (field, value) => field?.type === 'standing' ? titleIndex(value) !== titleIndex(0) : field?.type === 'meter' && value >= field.max * PASSING.share && tellsPast(field.label);
+  const overall = fields.find(field => field.type === 'standing');
+  if (overall && past(overall, valueOf(person, overall) ?? 0)) return Infinity;
+  if (log.some(entry => entry.kind === 'known' && startsIn(entry.text).some(([label, value]) => past(findField(fields, label), value)))) return Infinity;
+  return log.at(-1).at + PASSING.quiet;
+}
+export const inPassing = (person, fields, at) => finite(at) && at >= passingFrom(person, fields);
+// Of these people, the one the story has not spoken of for the longest.
+export const leastMissed = people => people.reduce((least, person) => !least || person.log.at(-1).at < least.log.at(-1).at ? person : least, null);
+// Who is left out at message `at`: met in passing, not in the scene now (here: the names), and waiting for
+// nothing. askers: names whoever gave a quest that is still open, asked only when there is somebody to leave out.
+export function setAside(people, fields, { at, here = [], askers = null } = {}) {
+  const found = people.filter(person => inPassing(person, fields, at) && !here.some(name => sameOne(name, person.name)));
+  const waiting = found.length && askers?.() || [];
+  return waiting.length ? found.filter(person => !waiting.some(name => sameOne(name, person.name))) : found;
+}
+
 // A person as one reply left them: their numbers, and the changes of the last reply that moved any.
-const asLeft = person => { const at = person.log.at(-1)?.at; let from = person.log.length; while (from > 0 && person.log[from - 1].at === at) from--; return { ...person, values: { ...person.values }, log: person.log.slice(from) }; };
+const asLeft = (person, passing) => { const at = person.log.at(-1)?.at; let from = person.log.length; while (from > 0 && person.log[from - 1].at === at) from--; return { ...person, values: { ...person.values }, log: person.log.slice(from), passing }; };
 // What a history makes of one number: null once it was taken away, undefined when it does not say.
 function toldBy(log, field) {
   let value;
@@ -799,18 +835,21 @@ function asOf(person, at, fields) {
 // the reply at that place. What a save already took in is undone from each person's own history.
 // last: the place of the chat's last reply.
 export function bondsHistory(stored, replies, { last = Infinity, ...options } = {}) {
-  const list = Array.isArray(replies) ? replies : [], taken = takenIn(options.absorbed, list), { tracked } = chatFields(options.fields, stored), base = underNewNames(normalizeBondPeople(stored?.people || []), tracked), states = [], tail = options.tail?.index;
+  const list = Array.isArray(replies) ? replies : [], taken = takenIn(options.absorbed, list), { tracked, kept: hidden } = chatFields(options.fields, stored), base = underNewNames(normalizeBondPeople(stored?.people || []), tracked), states = [], tail = options.tail?.index;
   let saved = Number.isSafeInteger(tail) && options.tail.keys?.length && tail <= last ? tail : -1;
   for (const reply of list) if (reply && taken.has(reply.key) && reply.index > saved) saved = reply.index;
   // What the author changed by hand stands from the reply it was changed at.
   for (const person of base) for (const entry of person.log) if (entry.kind === 'edit' && entry.at - 1 > saved) saved = Math.min(last, entry.at - 1);
-  const { fields, kept } = projectBonds(stored, list, { ...options, onReply(index, view) {
+  // passing: from which message on they count as met in passing, since most of their history stays behind.
+  // A Standing that is switched off counts for that too.
+  const left = people => { const since = people.map(person => passingFrom(person, tracked)); return shownPeople({ people, kept: hidden }).map((person, i) => asLeft(person, since[i])); };
+  const { fields } = projectBonds(stored, list, { ...options, onReply(index, view) {
     if (states.at(-1)?.index === index) states.pop();
-    states.push({ index, people: shownPeople(view).map(asLeft) });
+    states.push({ index, people: left(view.people) });
   } });
-  const start = shownPeople({ people: base, kept }).map(asLeft), earlier = new Map(), before = index => {
+  const start = left(base), earlier = new Map(), before = index => {
     const people = base.map(person => asOf(person, index + 1, tracked)).filter(Boolean), since = list.filter(reply => reply && reply.index <= index && !taken.has(reply.key));
-    return shownPeople({ people: since.length ? projectBonds({ ...stored, people }, since, { ...options, absorbed: [] }).people : people, kept }).map(asLeft);
+    return left(since.length ? projectBonds({ ...stored, people }, since, { ...options, absorbed: [] }).people : people);
   };
   return { fields, at(index) {
     if (index < saved) {
@@ -867,14 +906,16 @@ function standingMoves({ label }, name) {
     `- It follows deeds, by 1 to ${reply} a reply: an insult costs 1 to ${reply}, and kind words alone do not raise it reply after reply. Saving their life: up to +${deed} major. Serious harm: -${harm[0]} to -${harm[1]} major. What cannot be forgiven, such as killing someone they love, costs two titles: Name.${label}: -50 unforgivable (what happened). Mark a deed once, when it happens, and not if their first number holds it already.`,
   ];
 }
-// What the story model receives each reply while Bonds tracking is on.
-export function bondsPrompt(view, { user = '', present = [], naming = false } = {}) {
+// What the story model receives each reply while Bonds tracking is on. at: the message the chat is at, from
+// which people met in passing are left out; askers: see setAside.
+export function bondsPrompt(view, { user = '', present = [], naming = false, at = null, askers = null } = {}) {
   const fields = view.fields || [];
   if (!fields.length) return '';
   const name = squash(user) || '{{user}}';
   const here = (Array.isArray(present) ? present : []).filter(item => typeof item === 'string' && item.trim());
   // People in the scene first, then whoever changed most recently.
-  const ranked = [...view.people].sort((a, b) => Number(here.some(item => sameOne(item, b.name))) - Number(here.some(item => sameOne(item, a.name))) || (b.updatedAt || b.addedAt || 0) - (a.updatedAt || a.addedAt || 0));
+  const aside = setAside(view.people, view.tracked ?? fields, { at, here, askers });
+  const ranked = view.people.filter(person => !aside.includes(person)).sort((a, b) => Number(here.some(item => sameOne(item, b.name))) - Number(here.some(item => sameOne(item, a.name))) || (b.updatedAt || b.addedAt || 0) - (a.updatedAt || a.addedAt || 0));
   // People in the scene with no bond yet are listed too, so the story sees them as someone who can have one.
   const starting = startingPeople(view.people, here.map(item => ({ name: item, present: true }))).slice(0, PROMPT.people);
   const listed = ranked.slice(0, Math.max(PROMPT.people - starting.length, ranked.filter(person => here.some(item => sameOne(item, person.name))).length));
@@ -882,7 +923,7 @@ export function bondsPrompt(view, { user = '', present = [], naming = false } = 
   for (const person of people) {
     lines.push(personLine(person, fields));
     const recent = person.log.filter(entry => entry.kind !== 'edit' && (!entry.field || findField(fields, entry.field))).slice(-BONDS_LIMITS.recent);
-    if (recent.length) lines.push(`- Recent: ${recent.map(entry => entry.kind === 'known' ? `reply ${entry.at} first numbers (${entry.reason})` : entry.kind === 'set' ? `reply ${entry.at} ${entry.field} became ${entry.text}` : `reply ${entry.at} ${entry.field} ${signed(entry.applied)} (${entry.reason})`).join('; ')}`);
+    if (recent.length) lines.push(`- Recent: ${recent.map(entry => entry.kind === 'known' ? `reply ${entry.at} ${entry.text ? 'first numbers' : 'met again'}${entry.reason ? ` (${entry.reason})` : ''}` : entry.kind === 'set' ? `reply ${entry.at} ${entry.field} became ${entry.text}` : `reply ${entry.at} ${entry.field} ${signed(entry.applied)} (${entry.reason})`).join('; ')}`);
   }
   for (const person of starting) lines.push(`${person.name}: in the scene, ${fields.some(numeric) ? 'no numbers' : 'nothing written'} yet`);
   const counted = fields.filter(numeric), overall = fields.find(field => field.type === 'standing'), felt = counted.filter(field => field !== overall);
@@ -897,7 +938,7 @@ export function bondsPrompt(view, { user = '', present = [], naming = false } = 
     ...fields.map(measured),
     `How bonds move${felt.length || !overall ? `, the same way for every tracker${overall ? ` but ${overall.label}` : ''}` : ''}:`,
     ...(counted.length ? [
-      `- First numbers: when a character with no numbers yet first deals with ${name}, and wherever a tracker is still "not set", write a Start line with a number for each. Take them from who that character is: their temper, their place in the world, and what they already know of, heard about or lived through with ${name}. No two characters start alike: a wary guard, a curious child, an old friend and a sworn enemy each begin somewhere else.`,
+      `- First numbers: a character with no numbers yet gets them in the reply where something personal first passes between them and ${name}, such as help, an insult, a personal talk or a shared danger, or at once when the two have a past or meet again. Someone who only does their job for a moment, such as selling one thing or waving ${name} through a gate, or who only stands by, gets none yet. Then, and wherever a tracker is still "not set", write a Start line with a number for each. Take them from who that character is: their temper, their place in the world, and what they already know of, heard about or lived through with ${name}. No two characters start alike: a wary guard, a curious child, an old friend and a sworn enemy each begin somewhere else.`,
       `- Every reply, check each character who dealt with ${name}: what passed between them, and what did it leave that character feeling? Move the trackers it touched, up or down, and leave the others. A real exchange, such as help, teasing, shared work, a confidence, rudeness or worry, usually moves one of them by 1 or 2. Someone who only stood by, or an exchange with nothing personal in it, moves nothing.`,
     ] : []),
     ...(felt.length ? [
@@ -908,14 +949,14 @@ export function bondsPrompt(view, { user = '', present = [], naming = false } = 
     ] : []),
     ...(overall ? standingMoves(overall, name) : []),
     ...(counted.length < fields.length ? ['- A tracker kept in words is written once the story shows it, and again only when it changes, with the reason.'] : []),
-    `When something changed, add this ${BLOCK_PLACEMENT}, inside an HTML comment the reader never sees, one line for each change, with the reason in brackets:`,
+    `When something changed, add this ${BLOCK_PLACEMENT}, one line for each change, with the reason in brackets:`,
     '<!--',
     '<Bonds_Update>',
     ...(counted.length ? [`Name.Start: ${first} (why these numbers fit them)`, 'Name.Field: +1 (what in this reply moved them)'] : []),
     ...(counted.length < fields.length ? ['Name.Field: the new words (what in this reply changed them)'] : []),
     '</Bonds_Update>',
     '-->',
-    `Leave Bonds_Update out only when nobody’s feelings moved${counted.length ? ' and nobody needs first numbers' : ''}.`,
+    `Leave Bonds_Update out only when nobody’s feelings moved${counted.length ? ' and no first numbers are due' : ''}.`,
     ...(naming ? [namingRule([...listed, ...starting].map(person => person.name), name)].filter(Boolean) : []),
   ].join('\n');
 }

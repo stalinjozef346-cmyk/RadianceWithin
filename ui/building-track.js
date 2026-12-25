@@ -9,11 +9,11 @@
 // Nothing here writes: the page draws what this returns.
 import { BUILDING_LIMITS, levelOf, levelsOf, normalizeBuildingLocations } from './building-model.js';
 import { nameIn, roomType, roomSize, typeSize, windowsFor, furnishRoom, openingsAround } from './building-furnish.js';
-import { assignFloors, blueprintFor, floorsAgree, moreRooms, readFloor } from './building-floors.js';
+import { assignFloors, blueprintFor, floorsAgree, isOneRoom, moreRooms, readFloor } from './building-floors.js';
 
 const words = list => list.trim().split(/\s*\|\s*/u);
 // A building's name ends with one of these.
-const BUILDING = new Set(words(`house | home | inn | tavern | castle | keep | museum | temple | tower | lodge | palace | manor | mansion
+const BUILDINGS = new Set(words(`house | home | inn | tavern | castle | keep | museum | temple | tower | lodge | palace | manor | mansion
   | estate | villa | residence | manse | chateau | château | hotel | motel | hostel | hospital | clinic | school | academy | university
   | college | shop | store | boutique | bakery | smithy | forge | cottage | hut | shack | warehouse | barn | stable | stables
   | cathedral | church | shrine | monastery | abbey | convent | priory | guildhall | guild | headquarters | hq | fortress | fort
@@ -22,7 +22,8 @@ const BUILDING = new Set(words(`house | home | inn | tavern | castle | keep | mu
   | diner | mall | bank | outpost | hideout | lair | safehouse | orphanage | asylum | sanatorium | parsonage | rectory | vicarage
   | homestead | farmhouse | lodgings | bunker | compound | skyscraper | building | mausoleum | pagoda | dojo | ryokan | izakaya
   | longhouse | townhouse | penthouse | dormitory | dorm | manorhouse | chalet | bungalow | hall | library | chapel | gallery
-  | infirmary | studio | office | cabin | crypt | pavilion | bar | dungeon`));
+  | infirmary | studio | office | cabin | crypt | pavilion | bar | dungeon | shed | woodshed | toolshed | cowshed | hovel | brewery | winery | distillery | tannery | granary
+  | factory | station`));
 // Words that name a building or a room ("Town Hall" or "the entrance hall"):
 // they are the building only when nothing else is.
 const EITHER = new Set(words('hall | library | chapel | gallery | infirmary | studio | office | cabin | crypt | pavilion | bar | dungeon | dormitory | dorm'));
@@ -37,6 +38,11 @@ const ROOM = new Set(words(`room | rooms | bedroom | bedchamber | guestroom | ki
   | laundry | kennel | cloister | refectory | dining | throne | cafeteria | canteen | gym | gymnasium | auditorium | garage | battlements
   | treasury | sunroom | playroom | tearoom | cloakroom | strongroom | showroom | reception | atrium | passage | passageway | patio
   | dungeons | kitchens | undercroft | catacombs`));
+// "Boathouse", "guesthouse" and "bookshop" need no list of their own.
+const BUILDING = { has: word => BUILDINGS.has(word) || /^\p{L}{3,}(?:house|shop)$/u.test(word) && !/bishop$/u.test(word) && !ROOM.has(word) };
+// These stand in the open by nature, so an open place after them says where: "basket shed, fish
+// market". Their entrance is outside, and "inside" says it for every other building.
+const DETACHED = new Set(words('shed | woodshed | toolshed | cowshed | hut | shack | hovel | barn | cottage | outhouse | boathouse'));
 // The open air: no floor plan is drawn for these.
 const OUTDOOR = new Set(words(`outside | outdoors | garden | gardens | courtyard | yard | backyard | grounds | lawn | street | streets
   | road | path | trail | forest | woods | wood | field | fields | meadow | plaza | square | market | marketplace | park | rooftop
@@ -55,7 +61,8 @@ export const isBuildingWord = word => BUILDING.has(word), isRoomWord = word => R
 // Parts of a building that are neither (the east wing, the second floor).
 const ZONE = /\b(?:wing|deck|floor|storey|story|level|side|section|area|part)$/iu;
 
-const standsIn = (text, after) => {
+const standsIn = (text, after, building = null) => {
+  if (after && building && (building.within || DETACHED.has(lastWord(building.text)))) return true;
   const last = lastWord(text), proper = text.split(/\s+/u).length > 1 && /^(?:(?:the|of)\s+|\p{Lu}[\p{L}\p{N}'-]*\s*)+$/u.test(text);
   return TOWN.has(last) || LAND.has(last) && after || ROADS.has(last) && proper && after;
 };
@@ -155,13 +162,19 @@ function withoutFloor(text, saved) {
 // "Alder Inn's kitchen", "Roswaal Mansion Guest Room".
 const PART_OF = /^(?:the\s+)?(?:(?:north|south|east|west|old|main|round|bell|clock|watch|royal)(?:ern)?[\s-]+)*(?:tower|stables?|barn|barracks|forge|smithy|keep)$|^(?:the\s+)?(?:(?:upstairs|downstairs|upper|lower|back|small|private|attic|basement|garden|rooftop)\s+)?(?:apartment|flat|penthouse)(?:\s+(?:no\.?\s*|#)?\w{1,4})?$/iu;
 function splitPart(part, saved, guess = true) {
-  const text = squash(part).replace(/^(?:(?:you(?:'re| are)|we(?:'re| are)|currently|now)\s+)?(?:inside|in|at|within|into)\s+/iu, '');
+  const told = squash(part), text = told.replace(/^(?:(?:you(?:'re| are)|we(?:'re| are)|currently|now)\s+)?(?:(?:just|deep|still)\s+(?=inside))?(?:(?:the\s+)?interior of|inside|in|at|within|into)\s+/iu, '');
+  const parts = splitWithin(text, saved, guess);
+  return /^(?:\S+\s+){0,3}(?:inside|within|interior of)\s/iu.test(told.slice(0, told.length - text.length)) ? parts.map(item => item.building ? { ...item, within: true } : item) : parts;
+}
+function splitWithin(text, saved, guess) {
   // "on the second floor" and "in the east wing" only say where in the building.
   const bare = withoutFloor(withoutZone(text), saved);
   const open = SPOT.exec(bare);
   if (open && classify(open[1], saved).outdoor && classify(open[2], saved).building) return [{ ...classify(open[2], saved), outsideOf: true }];
   const outsideOf = /^(?:just\s+)?(?:outside|out front of|in front of|behind|near|beside|by)\s+(?:of\s+)?(.+)$/iu.exec(bare);
   if (outsideOf && classify(outsideOf[1], saved).building) return [{ ...classify(outsideOf[1], saved), outsideOf: true }];
+  const door = /^(.+?)(?:'s)?\s+(?:entrance|door|doors|doorway|threshold)$/iu.exec(bare);
+  if (door && DETACHED.has(lastWord(door[1]))) return [{ ...classify(door[1], saved), outsideOf: true }];
   const isBuilding = value => { const read = classify(value, saved); return read.building || read.either && tokens(value).length > 1; };
   const isRoom = value => classify(value, saved).room;
   // Inner part first, then the outer: "<room> of <building>".
@@ -227,6 +240,8 @@ export function readPlace(value, saved = []) {
   }
   if (at < 0) at = called();
   const outsideOf = parts.find(part => part.outsideOf);
+  // "Behind the shed, Alder Inn": the nearer of the two says where.
+  if (at > 0 && outsideOf && parts.indexOf(outsideOf) < at && !parts.some(part => part.room)) return { ...result, status: 'outside', near: display(outsideOf.text) };
   if (at < 0) {
     if (outsideOf) return { ...result, status: 'outside', near: display(outsideOf.text) };
     // Names that may be a building an earlier line told more about.
@@ -245,7 +260,7 @@ export function readPlace(value, saved = []) {
   // "Basement" beside another room ("basement, wine cellar") is the floor, not the room.
   const inside = parts.filter((part, index) => index !== at && part.room), floors = inside.filter(part => BELOW.test(part.text)), named = inside.length > floors.length ? new Set(floors) : new Set();
   // The room is the named room nearest the building; a tie goes to the later part.
-  const near = parts.map((part, index) => ({ part, index })).filter(({ part, index }) => index !== at && !named.has(part) && (part.room || part.outdoor && !standsIn(part.text, index > at) || savedRoom(building.savedBuilding, part.text)))
+  const near = parts.map((part, index) => ({ part, index })).filter(({ part, index }) => index !== at && !named.has(part) && (part.room || part.outdoor && !standsIn(part.text, index > at, building) || savedRoom(building.savedBuilding, part.text)))
     .sort((a, b) => Math.abs(a.index - at) - Math.abs(b.index - at) || a.index - b.index);
   if (named.size) result.below = true;
   const inner = near.find(({ part }) => !part.outdoor || part.room);
@@ -327,6 +342,8 @@ export function trackPlaces({ history = [], location = '', latest = null } = {},
     if (building && read.status === 'inside') for (const name of read.around ?? []) (building.around ??= new Set()).add(name);
     if (building) {
       building.first ??= line.index; building.last = line.index;
+      // A shed is its own only room.
+      if (!read.room && isOneRoom(building.name)) { const drawn = building.savedId ? known.find(item => item.id === building.savedId)?.rooms : null; if (!drawn) read.room = building.name; else if (drawn.length === 1) read.room = drawn[0].name; }
       if (read.room) {
         const room = visitedRoom(building, read.room, floor);
         if (!room.visits) room.first = line.index;
@@ -471,6 +488,8 @@ function placeFor(slots, size) {
 // Each floor of the building: { level, slots, halls, stairs }, where a slot
 // with a name is a room the story has seen.
 function floorsOf(name, visited) {
+  // What else a floor may hold: nothing in a shed or a hut beyond what the story named.
+  const more = (level, room, type) => isOneRoom(name) ? [type] : moreRooms(level, room);
   const floors = new Map(), floor = (level, types) => {
     if (!floors.has(level)) floors.set(level, { level, slots: (types ?? moreRooms(level)).map(typeSize), halls: [], stairs: '' });
     return floors.get(level);
@@ -478,21 +497,31 @@ function floorsOf(name, visited) {
   for (const [level, types] of blueprintFor(name, visited)) floor(level, types);
   floor(1);
   visited.forEach((room, order) => {
-    const at = floor(room.level, moreRooms(room.level, room.name)), size = roomSize(nameIn(name, room.name));
+    const size = roomSize(nameIn(name, room.name)), at = floor(room.level, more(room.level, room.name, size.type));
     if (size.type === 'hallway' && at.halls.length < hallCount(at.slots)) { at.halls.push(room.name); return; }
     if (size.type === 'stairs' && !at.stairs) { at.stairs = room.name; return; }
     let slot = placeFor(at.slots, size);
     // A chapel does not fit a closet's place, nor a pantry a kitchen's: that takes one more room.
     const fits = slot && (slot.type === size.type || slot.width * slot.height >= size.width * size.height * .6 && slot.width * slot.height <= size.width * size.height * 2);
     if (slot && !fits && at.slots.length < PER_BAND) at.slots.push(slot = { ...typeSize(size.type), extra: true });
-    if (!slot) { at.slots.push(...[size.type, ...moreRooms(room.level, room.name).slice(1)].map(typeSize)); slot = placeFor(at.slots, size); }
+    if (!slot) { at.slots.push(...[size.type, ...more(room.level, room.name, size.type).slice(1)].map(typeSize)); slot = placeFor(at.slots, size); }
     Object.assign(slot, { name: room.name, order });
   });
   return [...floors.values()].sort((a, b) => a.level - b.level);
 }
 const hallCount = slots => { const bands = Math.max(1, Math.ceil(slots.length / PER_BAND)); return bands > 1 ? bands + 1 : 1; };
 
+// A shed or a hut: one room with its door to the open, and no hallway.
+function sketchRoom(building, id) {
+  const name = clip(building.rooms[0]?.name || building.name), { width, height } = roomSize(name === clip(building.name) ? 'room' : nameIn(building.name, name));
+  const room = { id: 'room_1_1', name, x: 0, y: 0, width, height };
+  const location = { id, name: clip(building.name), description: 'Sketched from the story. Save it to change sizes, doors and furniture.', width, height, revision: 1, rooms: [room], openings: [{ id: 'entrance', roomId: room.id, ...doorTo(room, 'south') }], furniture: [] };
+  fitOut(location, new Set([room.id]));
+  try { return normalizeBuildingLocations([location], { strict: true })[0]; }
+  catch { return normalizeBuildingLocations([{ ...location, furniture: [] }], { strict: false })[0]; }
+}
 export function sketchBuilding(building, id = 'story_sketch') {
+  if (isOneRoom(building.name) && building.rooms.length < 2 && !building.rooms.some(room => room.level && room.level !== 1)) return sketchRoom(building, id);
   const given = building.rooms.slice(-SKETCH_ROOM_LIMIT), levels = assignFloors(building.name, given);
   let visited = given.map((room, index) => ({ name: clip(room.name), level: levels[index] })), floors;
   for (;;) {
