@@ -48,7 +48,7 @@ export function meaningFor(field, name) {
 export const meaningShown = field => clean(field.about).replace(/\{\{user\}\}(?:'|’)s/gi, 'your').replace(/\{\{user\}\}/gi, 'you') || meaningOf(field.label).replaceAll('{you}’s', 'your').replaceAll('{you}', 'you');
 
 // A name the story can write in a line such as "Mira.Jealousy: +1 (why)", or why it cannot.
-const TAKEN = new Set(['known', 'start', 'starting', 'starts at', 'history', 'first impression', 'name', 'field', 'major', 'recent']);
+const TAKEN = new Set(['known', 'start', 'starting', 'starts at', 'history', 'first impression', 'name', 'field', 'major', 'unforgivable', 'standing', 'recent']);
 export function nameProblem(label) {
   if (!/^\p{L}[\p{L}\p{M}' -]*$/u.test(label)) return `${label} needs a name of letters only, with spaces or hyphens between words.`;
   if (label.length > 38) return `${label.slice(0, 20)}… is too long. Use up to 38 letters.`;

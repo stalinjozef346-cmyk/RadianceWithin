@@ -90,7 +90,8 @@ function worldOf(view) {
 // folds: which of the World State tab's folds are open, by id.
 // layout: { worldState, colors } from their readers while the Building Layout tab is open, or null.
 // abilities: { view, tracking, latest, user } from the abilities reader, or null while Abilities is off.
-export function renderWorldCard(data, { tab = 'world', scene = null, values = null, megumin = false, folds = null, layout = null, abilities = null } = {}) {
+// colorOf: everyone's dialogue color by name (see speakerColors), or null.
+export function renderWorldCard(data, { tab = 'world', scene = null, values = null, megumin = false, folds = null, layout = null, abilities = null, colorOf = null } = {}) {
   if (!data) return `<div class="rw-ext"><div class="rw-live-note"><p>Open a chat to see its World State.</p></div></div>`;
   const offNote = data.active === false ? `<div class="rw-live-note is-warning"><p><b>Radiance Within is off.</b> ${filled(data.presetName) ? `The selected preset is “${esc(data.presetName)}”, so` : 'Its preset is not selected, so'} story replies do not update this.</p><button type="button" class="menu_button rw-hud-button" data-act="use-release"><i class="fa-solid fa-power-off" aria-hidden="true"></i>Use the Radiance Within preset</button></div>` : '';
   const meguminNote = megumin ? '<div class="rw-live-note is-warning"><p><b>Megumin Suite is also switched on.</b> Switch it off in SillyTavern’s extension list, or the two will clash.</p></div>' : '';
@@ -110,6 +111,7 @@ export function renderWorldCard(data, { tab = 'world', scene = null, values = nu
     changes: data.changes && typeof data.changes === 'object' ? data.changes : null,
     body: { history: list(state.values.bodyHistory), tracking: state.values.bodyTracking !== false, lastUpdate: state.values.lastUpdate ?? null },
     folds: folds && typeof folds === 'object' ? folds : {},
+    colorOf,
   });
   return `<div class="rw-ext">${offNote}${meguminNote}${panels}</div>`;
 }

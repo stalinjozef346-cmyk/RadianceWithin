@@ -13,7 +13,7 @@ export const preferencesKey = account => `${PREFERENCES_KEY}:${account}`;
 const EXACT = new Set([
   'addons.color', 'onomatopoeia.enabled', 'story.language', 'story.pronouns',
   'blockStack.order', 'blockStack.custom', 'blockFields.bonds', 'blockFields.sheet',
-  'bonds.tracking', 'world.tracking', 'inventory.tracking', 'world.off', 'world.clockRuns',
+  'bonds.tracking', 'bonds.standing', 'world.tracking', 'inventory.tracking', 'world.off', 'world.clockRuns',
   'notebook.maxTruths', 'notebook.tracking',
   'bodyState.enabled', 'bodyState.tracking', 'questState.tracking', 'familyTree.enabled', 'familyTree.tracking', 'npcRelations.enabled', 'npcRelations.tracking', 'abilities.enabled', 'abilities.tracking',
   'reputation.enabled', 'reputation.tracking', 'rivalState.enabled', 'rivalState.tracking',

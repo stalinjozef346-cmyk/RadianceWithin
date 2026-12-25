@@ -1,5 +1,5 @@
 import { BLOCK_PLACEMENT, isStoryReply, locateHiddenBlocks, withoutHiddenBlocks } from './ui/reply-blocks.js';
-import { findSpeaker, foldSpeaker, freeColors, isHex, SPEAKER_LIMITS, tellingWords } from './ui/speaker-colors.js';
+import { findSpeaker, foldSpeaker, freeColors, paletteRows, SPEAKER_LIMITS, speakerColors, tellingWords } from './ui/speaker-colors.js';
 import { namedIn } from './ui/story-names.js';
 import { attachStorySlot } from './native-story-slot.js';
 // A multi-speaker roleplay cannot be attributed by the author of a chat turn.
@@ -74,6 +74,7 @@ export function attachDialogue({getContext, currentScope, document, storage, ena
 // so that speaker keeps it for the rest of the chat. Nothing is written back:
 // the colors the story chose are read from the active transcript, so a swipe,
 // edit or deleted reply changes them with it.
+export { paletteRows };
 const PALETTE_SLOT = 'radiance-within:dialogue-colors';
 const oneLine = (value, size) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, size);
 // "Emilia = #C8B5F1", "Emilia: `#c8b5f1`", "1. Emilia = <font color="#C8B5F1">", "Guard #1 (#AA0000)".
@@ -130,18 +131,6 @@ export function createColorsReader() {
     return picks.map(pick => used.has(pick.color) && used.get(pick.color) > pick.index ? { ...pick, last: used.get(pick.color) } : pick);
   };
 }
-// The palette as the story should use it: your choices first, then the story's
-// own for everyone you have not given a color.
-export function paletteRows(values, story = []) {
-  const chosen = (Array.isArray(values?.['dialogueColors.assignments']) ? values['dialogueColors.assignments'] : [])
-    .filter(row => row && typeof row === 'object' && oneLine(row.name, SPEAKER_LIMITS.name) && isHex(row.color))
-    .map(row => ({ name: oneLine(row.name, SPEAKER_LIMITS.name), color: row.color.toUpperCase(), avoid: oneLine(row.avoid, 120), story: false }))
-    // A color you chose for "The scarred merchant" is his under his name too.
-    .map(row => { const now = (Array.isArray(story) ? story : []).find(item => item?.was?.some(name => foldSpeaker(name) === foldSpeaker(row.name))); return now ? { ...row, name: oneLine(now.name, SPEAKER_LIMITS.name) } : row; });
-  const picked = (Array.isArray(story) ? story : []).filter(row => row && oneLine(row.name, SPEAKER_LIMITS.name) && isHex(row.color) && !findSpeaker(row.name, chosen))
-    .map(row => ({ name: oneLine(row.name, SPEAKER_LIMITS.name), color: row.color.toUpperCase(), avoid: '', story: true, index: row.index, last: row.last ?? row.index }));
-  return [...chosen, ...picked];
-}
 // The speakers one reply hears about when there are more than fit: whoever the last
 // messages name, then your own choices, then whoever spoke last.
 export function paletteFor(rows, recent = '') {
@@ -184,6 +173,14 @@ export function attachDialoguePrompt({ getContext, currentScope, storage, isRele
     if (!scope || currentScope() !== scope) return null;
     try { const v = JSON.parse(storage.getItem(scope))?.values; return v && typeof v === 'object' ? v : null; } catch { return null; }
   }
+  // Everyone's dialogue color as it is now: the same function until one of them changes.
+  let now = { from: null, colorOf: null };
+  function speakers() {
+    const v = values(currentScope()), on = v?.['addons.color'] === true, story = on ? readColors(getContext().chat) : [];
+    const from = on ? JSON.stringify([v['dialogueColors.assignments'], story.map(({ name, color, was }) => [name, color, was])]) : '';
+    if (now.from !== from) now = { from, colorOf: speakerColors(v, story) };
+    return now.colorOf;
+  }
   // A swipe or regeneration replaces the last reply, so its own colors do not count yet.
   function promptFor(scope, type) {
     const v = values(scope), chat = getContext().chat;
@@ -197,6 +194,8 @@ export function attachDialoguePrompt({ getContext, currentScope, storage, isRele
   return {
     // The colors the story chose in the active transcript, for the Dialogue Colors page.
     read() { return { story: readColors(getContext().chat) }; },
+    // The same with your own choices, for whatever shows somebody in their color.
+    speakers,
     dispose: slot.dispose,
   };
 }

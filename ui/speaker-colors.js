@@ -1,6 +1,8 @@
 // Who a color belongs to, which speakers a reply is told about, and which colors are
-// still free. Shared by story replies (native-dialogue.js) and the Dialogue Colors page.
+// still free. Shared by story replies (native-dialogue.js), the Dialogue Colors page, and
+// everything that shows somebody in their color (live-panels.js, building-layout.js).
 import { compareNames, nameParts } from './family-names.js';
+import { systemOn } from './systems.js';
 
 export const SPEAKER_LIMITS = Object.freeze({ prompt: 24, name: 100, free: 4 });
 export const isHex = value => typeof value === 'string' && /^#[\da-f]{6}$/i.test(value);
@@ -65,11 +67,54 @@ export function findSpeaker(name, rows) {
   return close.length === 1 ? close[0] : null;
 }
 
+// The palette as the story should use it: your choices first, then the story's
+// own for everyone you have not given a color.
+const nameOf = row => squash(row.name).slice(0, SPEAKER_LIMITS.name);
+export function paletteRows(values, story = []) {
+  const picks = Array.isArray(story) ? story : [];
+  const chosen = (Array.isArray(values?.['dialogueColors.assignments']) ? values['dialogueColors.assignments'] : [])
+    .filter(row => row && typeof row === 'object' && nameOf(row) && isHex(row.color))
+    .map(row => ({ name: nameOf(row), color: row.color.toUpperCase(), avoid: squash(row.avoid).slice(0, 120), story: false }))
+    // A color you chose for "The scarred merchant" is his under his name too.
+    .map(row => { const now = picks.find(item => item?.was?.some(name => foldSpeaker(name) === foldSpeaker(row.name))); return now ? { ...row, name: nameOf(now) } : row; });
+  const picked = picks.filter(row => row && nameOf(row) && isHex(row.color) && !findSpeaker(row.name, chosen))
+    .map(row => ({ name: nameOf(row), color: row.color.toUpperCase(), avoid: '', story: true, index: row.index, last: row.last ?? row.index }));
+  return [...chosen, ...picked];
+}
+// Everyone's dialogue color, by any name they go by: name => '#RRGGBB', or '' for somebody
+// without one, for a name that fits several speakers, and for all while Dialogue Colors is off.
+export function speakerColors(values, story = []) {
+  if (!systemOn(values, 'colors')) return () => '';
+  const rows = paletteRows(values, story), known = new Map();
+  const renamed = (Array.isArray(story) ? story : []).filter(item => item && Array.isArray(item.was));
+  const find = name => {
+    const said = foldSpeaker(name), exact = rows.find(row => foldSpeaker(row.name) === said);
+    if (!said || exact) return exact?.color ?? '';
+    // What somebody was called before their name was known, unless two were called that.
+    const now = renamed.filter(item => item.was.some(old => foldSpeaker(old) === said));
+    if (now.length) return now.length === 1 ? findSpeaker(now[0].name, rows)?.color ?? '' : '';
+    return findSpeaker(name, rows)?.color ?? '';
+  };
+  return name => { if (!known.has(name)) known.set(name, find(name)); return known.get(name); };
+}
+
 const rgb = hex => [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16));
 // How different two colors look (a weighted distance, 0 to about 765).
 export function colorDistance(a, b) {
   const [r1, g1, b1] = rgb(a), [r2, g2, b2] = rgb(b), mean = (r1 + r2) / 2;
   return Math.sqrt((2 + mean / 256) * (r1 - r2) ** 2 + 4 * (g1 - g2) ** 2 + (2 + (255 - mean) / 256) * (b1 - b2) ** 2);
+}
+const luminance = hex => { const [r, g, b] = rgb(hex).map(part => (part /= 255) <= .04045 ? part / 12.92 : ((part + .055) / 1.055) ** 2.4); return .2126 * r + .7152 * g + .0722 * b; };
+export function contrast(a, b) { const [low, high] = [luminance(a), luminance(b)].sort((x, y) => x - y); return (high + .05) / (low + .05); }
+// A color as text on a dark card: as it is where it reads well there, else moved toward white
+// only until it does.
+export const CARD_GROUND = '#0C1A26';
+export function readableOn(hex, ground = CARD_GROUND, least = 5) {
+  const from = rgb(hex);
+  for (let step = 0; ; step++) {
+    const color = `#${from.map(part => Math.round(part + (255 - part) * step / 50).toString(16).padStart(2, '0')).join('')}`.toUpperCase();
+    if (step === 50 || contrast(color, ground) >= least) return color;
+  }
 }
 function hsl(h, s, l) {
   const a = s * Math.min(l, 1 - l), part = n => { const k = (n + h / 30) % 12; return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, '0'); };

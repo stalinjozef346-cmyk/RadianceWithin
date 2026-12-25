@@ -17,6 +17,7 @@
 /* Each detail in a faint frame of its own. The clear border is its margin: a fourth line of a cut text would show in a padding. */
 :is(#radiance-hud-window, .w-live) .rp-character.is-compact dl > div { border: solid transparent; border-width: 5px 9px; border-radius: 7px; background: #c5d6e306; box-shadow: 0 0 0 1px #dce6ef1a; }
 :is(#radiance-hud-window, .w-live) .rp-you.is-compact dl > div { box-shadow: 0 0 0 1px #e5c47b24; }
+:is(#radiance-hud-window, .w-live) .rp-character.has-color.is-compact dl > div { box-shadow: 0 0 0 1px color-mix(in srgb, var(--who-name) 12%, #dce6ef16); }
 :is(#radiance-hud-window, .w-live) .rp-you.is-compact { margin-bottom: 0; }
 :is(#radiance-hud-window, .w-live) .rp-character.is-compact dl > div { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; line-height: 1.55; }
 :is(#radiance-hud-window, .w-live) .rp-character.is-compact.is-open .rp-character-mood { white-space: normal; }
@@ -45,6 +46,7 @@
 :is(#radiance-hud-window, .w-live) .rp-reply-changes > li.is-up { border-left-color: #a3dac58c; }
 :is(#radiance-hud-window, .w-live) .rp-reply-changes > li.is-down { border-left-color: #e7a59a8c; }
 :is(#radiance-hud-window, .w-live) .rp-reply-changes b { color: #f0d79e; font-weight: 650; }
+:is(#radiance-hud-window, .w-live) .rp-reply-changes > .has-color b { color: var(--who-name); }
 :is(#radiance-hud-window, .w-live) .rp-reply-changes span { color: #e0e7eb; }
 :is(#radiance-hud-window, .w-live) .rp-reply-changes .rp-was { color: #8fa8bb; font-size: .75rem; }
 :is(#radiance-hud-window, .w-live) .rp-reply-changes small { flex-basis: 100%; color: #9fb3c2; font-size: .75rem; }
@@ -75,6 +77,8 @@
 :is(#radiance-hud-window, .w-live) .rp-away { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(220px, calc((100% - 24px) / 3)), 1fr)); gap: 8px 12px; }
 :is(#radiance-hud-window, .w-live) .rp-away > li { display: grid; gap: 2px; min-width: 0; padding: 8px 10px; border: 1px solid #dce6ef14; border-radius: 7px; font-size: .8125rem; line-height: 1.55; overflow-wrap: anywhere; }
 :is(#radiance-hud-window, .w-live) .rp-away strong { color: #e2e5df; }
+:is(#radiance-hud-window, .w-live) .rp-away > .has-color { border-color: color-mix(in srgb, var(--who-name) 25%, #dce6ef14); background: color-mix(in srgb, var(--who) 5%, transparent); }
+:is(#radiance-hud-window, .w-live) .rp-away > .has-color strong { color: var(--who-name); }
 :is(#radiance-hud-window, .w-live) .rp-away span { color: #c3d0da; }
 :is(#radiance-hud-window, .w-live) .rp-away small { color: #9fb3c2; font-size: .75rem; }
 :is(#radiance-hud-window, .w-live) .rp-threads { display: grid; gap: 7px; padding: 0; list-style: none; color: #d3dde3; font-size: .875rem; line-height: 1.6; }

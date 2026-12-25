@@ -8,10 +8,12 @@ import { changeHistory, itemTitle } from './inventory-log.js';
 import { addMinutes, CLOCK_GAP_CAP, dateParts } from './world-clock.js';
 import { changeText } from './bonds-panels.js';
 import { shown, signed, valueOf } from './bonds-model.js';
+import { renderStanding } from './standing.js';
 import { renderBuildingPanel } from './building-layout.js';
 import { renderAbilitiesLive } from './abilities-live.js';
 import { windowTabs } from './reply-panels.js';
 import { systemOn } from './systems.js';
+import { isHex, readableOn } from './speaker-colors.js';
 
 // The World State pop-up's panels: World State, Inventory, Quests & Tasks,
 // Body State, Abilities, your own blocks and the Building Layout's floor plan,
@@ -36,6 +38,14 @@ const emptyPanel = (text, action = '') => `<div class="rp-panel-empty">${esc(tex
 // A running story clock keeps ticking where it is shown: the minutes up to the
 // last message and when that was (see tickLiveClocks).
 const clockAttrs = clock => clock?.running && Number.isFinite(clock.since) ? ` data-rp-clock data-base="${esc(clock.base || '')}" data-date="${esc(clock.baseDate || '')}" data-since="${esc(clock.since)}"` : '';
+
+// The class of something that shows one person, with their dialogue color where they have one:
+// --who as it is, --who-name as their name can be read in on a card. colorOf: name => '#RRGGBB'
+// or '' (see speakerColors); without it nobody has one.
+function wearing(cls, name, colorOf) {
+  const given = colorOf?.(name), color = isHex(given) ? given : '', all = [cls, color && 'has-color'].filter(Boolean).join(' ');
+  return `${all ? ` class="${esc(all)}"` : ''}${color ? ` style="--who:${color};--who-name:${readableOn(color)}"` : ''}`;
+}
 
 // The edit buttons a page puts at one place of a panel; the window has none.
 const toolsOf = live => (place, ...about) => live.tools?.[place]?.(...about) ?? '';
@@ -86,8 +96,8 @@ export function renderLiveWorld(state, model, live) {
   if (on('weather')) boxes.push(`<div class="rp-scene-box is-weather"><span class="rp-scene-label">${icon('cloud')}Weather${tool('scene', 'weather')}</span>${world.scene.weather ? `<strong>${esc(world.scene.weather)}</strong>` : unset}</div>`);
   const name = live.user || 'You';
   const youCard = you || (tools && on('player')) ? `<article class="rp-character rp-you is-compact${tools ? ' is-open' : ''}" data-rp-person="${esc(`you:${name}`)}"><header><span class="rp-initial" aria-hidden="true">${esc(initialOf(name))}</span><div class="rp-character-who"><h3>${esc(name)}</h3><span class="rp-character-mood">You</span></div>${tools ? '' : `<button type="button" class="rp-character-more" data-rp-more data-focus-key="more:you" aria-expanded="false" aria-label="Show everything about you" title="Show everything" hidden>${icon('down')}</button>`}</header>${you ? `<dl class="rp-facts">${you}</dl>` : ''}${tool('you')}</article>` : '';
-  const cards = people.map(person => compactCard(person, rows, on('feelings'), tools)).join('');
-  const awayList = away.map(person => `<li><strong>${esc(person.name)}</strong>${person.note ? `<span>${esc(person.note)}</span>` : ''}${person.opinion && on('opinion') ? `<small>Opinion of you: ${esc(person.opinion)}</small>` : ''}${tool('away', person)}</li>`).join('');
+  const cards = people.map(person => compactCard(person, rows, on('feelings'), tools, live.colorOf)).join('');
+  const awayList = away.map(person => `<li${wearing('', person.name, live.colorOf)}><strong>${esc(person.name)}</strong>${person.note ? `<span>${esc(person.note)}</span>` : ''}${person.opinion && on('opinion') ? `<small>Opinion of you: ${esc(person.opinion)}</small>` : ''}${tool('away', person)}</li>`).join('');
   return `${renderReplyChanges(live, fold)}
     ${boxes.length ? `<div class="rp-scene-boxes">${boxes.join('')}</div>` : ''}
     ${mood ? `<div class="rp-scene-mood"><span class="rp-scene-label">${icon('feather')}Atmosphere</span><p>${esc(mood)}</p>${tool('scene', 'mood')}</div>` : ''}
@@ -110,13 +120,13 @@ function renderReplyChanges(live, fold) {
   const lines = [];
   const was = (from, to) => from && from !== to ? `<span class="rp-was">was ${bdi(from)}</span>` : '';
   for (const item of changes.scene ?? []) lines.push({ short: esc(item.label), html: `<b>${esc(item.label)}</b><span>${esc(item.to)}</span>${item.id === 'clock' ? '' : was(item.from, item.to)}` });
-  for (const item of changes.arrived ?? []) lines.push({ short: `${bdi(item.name)} ${item.back ? 'came back' : 'arrived'}`, html: `<b>${esc(item.name)}</b><span>${item.back ? 'Came back into the scene' : 'Arrived in the scene'}${item.mood ? `, ${bdi(item.mood)}` : ''}</span>`, tone: 'up' });
-  for (const item of changes.left ?? []) lines.push({ short: `${bdi(item.name)} left`, html: `<b>${esc(item.name)}</b><span>Stepped away${item.note ? ` (${bdi(item.note)})` : ''}</span>`, tone: 'down' });
+  for (const item of changes.arrived ?? []) lines.push({ who: item.name, short: `${bdi(item.name)} ${item.back ? 'came back' : 'arrived'}`, html: `<b>${esc(item.name)}</b><span>${item.back ? 'Came back into the scene' : 'Arrived in the scene'}${item.mood ? `, ${bdi(item.mood)}` : ''}</span>`, tone: 'up' });
+  for (const item of changes.left ?? []) lines.push({ who: item.name, short: `${bdi(item.name)} left`, html: `<b>${esc(item.name)}</b><span>Stepped away${item.note ? ` (${bdi(item.note)})` : ''}</span>`, tone: 'down' });
   // "What you hold", "Emilia’s mood": a change named in a few words for the folded summary.
   const upper = text => text.charAt(0).toUpperCase() + text.slice(1);
   const named = (who, id, label) => id === 'hands' ? (who ? `What ${bdi(who)} holds` : 'What you hold') : id === 'opinion' ? `${bdi(upper(who))}’s opinion of you` : `${who ? `${bdi(upper(who))}’s` : 'Your'} ${esc(label.toLowerCase())}`;
   for (const item of changes.you ?? []) lines.push({ short: named('', item.id, item.label), html: `<b>You · ${esc(item.label)}</b><span>${esc(item.to)}</span>${was(item.from, item.to)}` });
-  for (const item of changes.people ?? []) lines.push({ short: named(item.name, item.id, item.label), html: `<b>${bdi(item.name)} · ${esc(item.label)}</b><span>${esc(item.to)}</span>${was(item.from, item.to)}` });
+  for (const item of changes.people ?? []) lines.push({ who: item.name, short: named(item.name, item.id, item.label), html: `<b>${bdi(item.name)} · ${esc(item.label)}</b><span>${esc(item.to)}</span>${was(item.from, item.to)}` });
   for (const item of changes.items ?? []) {
     const gained = item.to > item.from;
     const text = item.from === 0 ? `Picked up${item.to > 1 ? ` ×${item.to}` : ''}` : item.to === 0 ? 'No longer carried' : `×${item.from} → ×${item.to}`;
@@ -131,7 +141,7 @@ function renderReplyChanges(live, fold) {
   for (const thread of changes.closed ?? []) lines.push({ short: 'Thread resolved', html: `<b>Resolved</b><span>${esc(thread)}</span>`, tone: 'up' });
   const preview = lines.slice(0, 3).map(line => line.short).join(' · ') + (lines.length > 3 ? ` · ${lines.length - 3} more` : '');
   const count = lines.length ? `<span class="rp-drawer-count is-accent">${lines.length} ${lines.length === 1 ? 'change' : 'changes'}</span><span class="rp-drawer-preview">${preview}</span>` : '<span class="rp-drawer-count">No changes</span>';
-  const body = lines.length ? `<ul class="rp-reply-changes">${lines.map(line => `<li${line.tone ? ` class="is-${line.tone}"` : ''}>${line.html}</li>`).join('')}</ul>` : `<p class="rp-drawer-empty">Message ${esc(changes.at)}, the latest reply, changed nothing the World State tracks.</p>`;
+  const body = lines.length ? `<ul class="rp-reply-changes">${lines.map(line => `<li${wearing(line.tone ? `is-${line.tone}` : '', line.who, line.who ? live.colorOf : null)}>${line.html}</li>`).join('')}</ul>` : `<p class="rp-drawer-empty">Message ${esc(changes.at)}, the latest reply, changed nothing the World State tracks.</p>`;
   return fold('changes', 'refresh', 'Changed this reply', count, body, ' is-changes');
 }
 
@@ -139,9 +149,9 @@ function renderReplyChanges(live, fold) {
 // under the name and each detail cut to a few lines. The window shows the
 // More button only where something is cut, and opens the card in place. On the
 // World State page (tools) the card shows everything, with its edit buttons below.
-const compactCard = (person, rows, feelings, tools = null) => {
+const compactCard = (person, rows, feelings, tools = null, colorOf = null) => {
   const details = facts(person, rows), mood = feelings ? person.mood : '';
-  return `<article class="rp-character is-compact${tools ? ' is-open' : ''}" data-rp-person="${esc(person.name)}"><header><span class="rp-initial" aria-hidden="true">${esc(initialOf(person.name))}</span><div class="rp-character-who"><h3>${esc(person.name)}</h3>${mood ? `<span class="rp-character-mood" title="${esc(mood)}">${esc(mood)}</span>` : ''}</div>${!tools && (details || mood) ? `<button type="button" class="rp-character-more" data-rp-more data-focus-key="more:${esc(person.name)}" aria-expanded="false" aria-label="Show everything about ${esc(person.name)}" title="Show everything" hidden>${icon('down')}</button>` : ''}</header>${details ? `<dl class="rp-facts">${details}</dl>` : ''}${tools?.person?.(person) ?? ''}</article>`;
+  return `<article${wearing(`rp-character is-compact${tools ? ' is-open' : ''}`, person.name, colorOf)} data-rp-person="${esc(person.name)}"><header><span class="rp-initial" aria-hidden="true">${esc(initialOf(person.name))}</span><div class="rp-character-who"><h3>${esc(person.name)}</h3>${mood ? `<span class="rp-character-mood" title="${esc(mood)}">${esc(mood)}</span>` : ''}</div>${!tools && (details || mood) ? `<button type="button" class="rp-character-more" data-rp-more data-focus-key="more:${esc(person.name)}" aria-expanded="false" aria-label="Show everything about ${esc(person.name)}" title="Show everything" hidden>${icon('down')}</button>` : ''}</header>${details ? `<dl class="rp-facts">${details}</dl>` : ''}${tools?.person?.(person) ?? ''}</article>`;
 };
 // "the pink-haired sellsword" is P, not T.
 
@@ -206,17 +216,18 @@ function renderInventory(state, model, live) {
 // thoughts: [{ name, text }] of that reply. moods: each thinker's mood then, by name.
 // bonds: null, or { fields, people, here, starting, known, moods, opinions, at }, with
 // at the number of that reply's message. bondsAll: everyone, not only the people there.
-export function renderCharacterState({ thoughts = [], moods = {}, bonds = null, bondsAll = false } = {}) {
-  return (thoughts.length ? renderThoughts(thoughts, moods) : '') + (bonds ? renderBonds(bonds, bondsAll) : '');
+// colorOf: everyone's dialogue color by name.
+export function renderCharacterState({ thoughts = [], moods = {}, bonds = null, bondsAll = false, colorOf = null } = {}) {
+  return (thoughts.length ? renderThoughts(thoughts, moods, colorOf) : '') + (bonds ? renderBonds(bonds, bondsAll, colorOf) : '');
 }
 const saidOf = (map, name) => map && Object.hasOwn(map, name) && typeof map[name] === 'string' ? map[name].trim() : '';
-function renderThoughts(thoughts, moods) {
-  const cards = thoughts.map(({ name, text }) => { const mood = saidOf(moods, name); return `<article class="rp-thought"><header><span class="rp-initial" aria-hidden="true">${esc(initialOf(name || '?'))}</span><div><h4>${esc(name || 'Someone')}</h4>${mood ? `<span class="rp-thought-mood">${esc(mood)}</span>` : ''}</div></header><blockquote>${esc(text)}</blockquote></article>`; });
+function renderThoughts(thoughts, moods, colorOf) {
+  const cards = thoughts.map(({ name, text }) => { const mood = saidOf(moods, name); return `<article${wearing('rp-thought', name, colorOf)}><header><span class="rp-initial" aria-hidden="true">${esc(initialOf(name || '?'))}</span><div><h4>${esc(name || 'Someone')}</h4>${mood ? `<span class="rp-thought-mood">${esc(mood)}</span>` : ''}</div></header><blockquote>${esc(text)}</blockquote></article>`; });
   return `<section class="rp-state-part"><header><h3>${icon('message')}Character thoughts</h3></header><div class="rp-thought-grid">${cards.join('')}</div></section>`;
 }
 // One row per person: their mood in the scene and their text fields on the left, the meters
 // in a grid with their numbers, and what this reply changed and why, or the change before it.
-function renderBonds(bonds, bondsAll) {
+function renderBonds(bonds, bondsAll, colorOf) {
   const { fields, people, starting = [], known = true, at = null } = bonds, met = [...people, ...starting];
   const here = known ? [...bonds.here ?? [], ...starting.filter(person => person.present)] : met;
   // Whoever this reply changed belongs to its bar, also when they left in it.
@@ -227,7 +238,7 @@ function renderBonds(bonds, bondsAll) {
   const isNow = entry => at !== null && entry.at >= at;
   const stamp = person => person.updatedAt || person.addedAt || 0;
   const listed = known && !everyone ? near : [...met].sort((a, b) => Number(here.includes(b)) - Number(here.includes(a)) || stamp(b) - stamp(a));
-  const meters = fields.filter(field => field.type === 'meter' || field.type === 'number'), words = fields.filter(field => !meters.includes(field));
+  const meters = fields.filter(field => field.type === 'meter' || field.type === 'number'), words = fields.filter(field => !meters.includes(field) && field.type !== 'standing'), overall = fields.find(field => field.type === 'standing');
   const choice = (id, label, n, on) => `<button type="button" class="${on ? 'selected' : ''}" data-rp-bonds="${id}" aria-pressed="${on}">${esc(label)} <b>${esc(n)}</b></button>`;
   // Everyone is here, or nobody knows who is: there is nothing to choose.
   const switcher = away > 0 ? `<div class="segmented" role="group" aria-label="Whose bonds are shown">${choice('here', 'In this scene', near.length, !everyone)}${choice('all', 'All characters', met.length, everyone)}</div>` : '';
@@ -238,7 +249,7 @@ function renderBonds(bonds, bondsAll) {
   // How much of an ask counted, and why less, is on the Bonds page.
   const change = entry => {
     const now = isNow(entry), moved = entry.kind === 'change' ? entry.applied : 0;
-    const said = entry.kind === 'change' ? `${entry.field} ${signed(entry.applied ?? 0)}${entry.major ? ' · turning point' : ''}` : changeText(entry);
+    const said = entry.kind === 'change' ? `${entry.field} ${signed(entry.applied ?? 0)}${entry.unforgivable ? ' · unforgivable' : entry.major ? ' · turning point' : ''}` : changeText(entry);
     return `<p class="rp-bond-last${!now ? ' is-quiet' : moved > 0 ? ' is-up' : moved < 0 ? ' is-down' : ''}"><strong>${now ? '' : `Message ${esc(entry.at)} · `}${esc(said)}</strong>${entry.reason && entry.kind !== 'edit' ? `<span>${esc(entry.reason)}</span>` : ''}</p>`;
   };
   const row = person => {
@@ -247,7 +258,7 @@ function renderBonds(bonds, bondsAll) {
     const side = [mood ? `<div><dt>Mood</dt><dd>${esc(mood)}</dd></div>` : '', opinion ? `<div><dt>Sees you as</dt><dd>${esc(opinion)}</dd></div>` : '', ...words.map(field => { const value = valueOf(person, field); return value ? `<div><dt>${esc(field.label)}</dt><dd>${esc(value)}</dd></div>` : ''; })].join('');
     // Here or not, said while everyone is shown and of somebody who is listed only for what changed.
     const tag = everyone || moved.includes(person) ? (here.includes(person) ? '<span class="rp-character-tag">In the scene</span>' : '<span class="rp-character-tag is-away">Not here</span>') : '';
-    return `<article class="rp-bond-row"><div class="rp-bond-side"><header><span class="rp-initial" aria-hidden="true">${esc(initialOf(person.name))}</span><h4>${esc(person.name)}</h4></header>${tag}${side ? `<dl class="rp-bond-words">${side}</dl>` : ''}</div>
+    return `<article${wearing(overall ? 'rp-bond-row has-standing' : 'rp-bond-row', person.name, colorOf)}><div class="rp-bond-side"><header><span class="rp-initial" aria-hidden="true">${esc(initialOf(person.name))}</span><h4>${esc(person.name)}</h4></header>${tag}${side ? `<dl class="rp-bond-words">${side}</dl>` : ''}</div>${overall ? renderStanding(person.starting ? null : valueOf(person, overall), overall.titles) : ''}
       <div class="rp-bond-main">${meters.length && !person.starting ? `<div class="rp-bond-grid">${meters.map(field => meter(field, valueOf(person, field))).join('')}</div>` : ''}${changes.map(change).join('') || (person.starting ? '<p class="rp-bond-last is-quiet"><span>No first impression of you yet.</span></p>' : '')}</div></article>`;
   };
   return `<section class="rp-state-part"><header><h3>${icon('heart')}Bonds</h3><div class="rp-bonds-tools">${switcher}<button type="button" class="btn btn-sm" data-nav="bonds">${icon('pen')}Edit</button></div></header>

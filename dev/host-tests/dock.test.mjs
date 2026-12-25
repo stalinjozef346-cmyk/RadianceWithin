@@ -179,6 +179,18 @@ test('A continued reply is told what the window shows, and a change made in the 
   h.host.dispose();
 });
 
+test('A dialogue color set in the extension is on the person’s card at once, and off with Dialogue Colors', async () => {
+  const h = await open(), bridge = await h.bridge(), saved = bridge.load() ?? bridge.fresh();
+  const worn = () => [...h.win().querySelectorAll('.rp-character')].filter(card => !card.classList.contains('rp-you')).map(card => `${card.dataset.rpPerson} ${/--who:(#\w+)/.exec(card.getAttribute('style') ?? '')?.[1] ?? ''}`.trim());
+  const save = async values => { Object.assign(saved.values, values); bridge.save(saved); await h.settle(); return worn(); };
+  assert.deepEqual(worn(), ['Mira', 'Юлия']);
+  assert.deepEqual(await save({ 'addons.color': true, 'dialogueColors.assignments': [{ id: 'y', name: 'Юлия', color: '#3FA34D' }] }), ['Mira', 'Юлия #3FA34D']);
+  await h.st.generate('normal', { user: 'Hm.', text: hidden('<Colors_Update>\nMira = #C0392B\n</Colors_Update>') }); await h.settle();
+  assert.deepEqual(worn(), ['Mira #C0392B', 'Юлия #3FA34D'], 'the story’s own pick');
+  assert.deepEqual(await save({ 'addons.color': false }), ['Mira', 'Юлия']);
+  h.host.dispose();
+});
+
 test('A reply being written shows a quiet sign, costs no drawing, and is there once when it ends', async () => {
   const h = await open(), { st } = h, seen = h.draws(), { document } = h;
   const typing = h.find('send_textarea'); typing.focus();

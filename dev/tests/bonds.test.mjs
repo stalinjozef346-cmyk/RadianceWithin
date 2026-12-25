@@ -189,7 +189,9 @@ function host(values) {
 test('Each story reply receives Bonds while the block is in the stack with fields, and a swipe does not see its own update', async () => {
   const values = { ...freshChatState().values };
   assert.equal(bondsTracked(values), true);
-  assert.equal(bondsTracked({ ...values, 'blockFields.bonds': [] }), false);
+  // Standing alone is enough to track.
+  assert.equal(bondsTracked({ ...values, 'blockFields.bonds': [] }), true);
+  assert.equal(bondsTracked({ ...values, 'blockFields.bonds': [], 'bonds.standing': { on: false } }), false);
   assert.equal(bondsTracked({ ...values, 'bonds.tracking': false }), false);
   assert.equal(bondsTracked({ ...values, 'blockStack.order': ['world'] }), false);
   const f = host(values);
@@ -262,7 +264,7 @@ test('The Bonds page shows each person, their recent reasons and what was held b
   assert.ok(!state.values['bonds.people'].some(person => person.name === 'The ferryman'));
   handleBondsAction('bonds:prompt', { dataset: {} }, api);
   assert.match(modals.at(-1).body, /&lt;Current_Bonds&gt;/);
-  html = renderStory('bonds', { ...state, values: { ...state.values, 'blockFields.bonds': [] } });
+  html = renderStory('bonds', { ...state, values: { ...state.values, 'blockFields.bonds': [], 'bonds.standing': { on: false } } });
   assert.match(html, /Bonds has no trackers yet/);
 });
 

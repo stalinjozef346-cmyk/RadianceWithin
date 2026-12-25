@@ -21,6 +21,7 @@ import { relationshipDefaults, normalizeRelationshipData } from './npc-relations
 import { WORLD_KEY, castFromPeople, normalizeBefore, normalizeCard, normalizeCast, normalizeInventoryLog, normalizeItems, normalizeOff, normalizePlayer, normalizeWealth } from './world-model.js';
 import { clockValue, splitTime } from './world-clock.js';
 import { BONDS_KEY, BONDS_LIMITS, normalizeBase, normalizeBondPeople, oldStarts } from './bonds-model.js';
+import { normalizeStanding } from './standing.js';
 import { ABILITIES_KEY, abilitiesDefaults, normalizeAbilities } from './abilities-model.js';
 import { SEEDS_KEY, seedsDefaults, normalizeSeeds } from './seeds-model.js';
 import { NOTEBOOK_KEY, TRUTH_MARK } from './notebook-model.js';
@@ -443,6 +444,7 @@ export function validateValues(values, { strict = true, nativeMode = false } = {
   clean['world.player'] = normalizePlayer(own(values, 'world.player') ? values['world.player'] : defaults['world.player'], { strict: strict && own(values, 'world.player') });
   clean['world.absorbed'] = clean['world.absorbed'].filter(key => WORLD_KEY.test(key));
   clean['world.tailKeys'] = clean['world.tailKeys'].filter(key => WORLD_KEY.test(key)).slice(-16);
+  clean['bonds.standing'] = normalizeStanding(clean['bonds.standing'], { strict });
   clean['bonds.absorbed'] = clean['bonds.absorbed'].filter(key => BONDS_KEY.test(key));
   clean['bonds.tailKeys'] = clean['bonds.tailKeys'].filter(key => BONDS_KEY.test(key)).slice(-16);
   clean['abilities.absorbed'] = clean['abilities.absorbed'].filter(key => ABILITIES_KEY.test(key));

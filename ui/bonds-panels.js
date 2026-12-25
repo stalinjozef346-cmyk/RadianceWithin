@@ -3,11 +3,12 @@
 // values plus, while Bonds is on, what this chat's story replies changed
 // (see bonds-model.js). The author's first edit takes the story's changes so
 // far into the stored values.
-import { icon as sharedIcon, esc, card, badge, get, initialOf } from './ui.js';
+import { icon as sharedIcon, esc, card, badge, get, initialOf, switchRow } from './ui.js';
 import {
   BONDS_ABSORBED_MAX, BONDS_LIMITS, LIMIT_TEXT, STEPS, baseOf, bondFields, bondsPrompt, bondsValues, trimLog,
-  dropBondFields, projectBonds, renameBondFields, sameOne, scaleBondFields, shown, signed, startingPeople, storedBonds, valueOf,
+  dropBondFields, isRaised, projectBonds, renameBondFields, sameOne, scaleBondFields, shown, shownFields, shownPeople, signed, startingPeople, storedBonds, valueOf,
 } from './bonds-model.js';
+import { STANDING, STANDING_RULES, STANDING_TITLES, TITLE_MAX, normalizeStanding, renderStanding, standingOf, titleRange } from './standing.js';
 import { TRACKER_NAMES, isClear, meaningOf, meaningShown, nameProblem } from './bond-trackers.js';
 import { sameName } from './world-model.js';
 import { worldView } from './world-panels.js';
@@ -41,6 +42,7 @@ function changed(api, message, focus = []) { api.changed(); api.render(); settle
 // ------------------------------------------------------------------ view --
 const enabled = state => systemOn(state.values, 'bonds');
 const worldOn = state => systemOn(state.values, 'world');
+// The player's own trackers; the page also shows Standing (shownFields), which is set up apart.
 export const bondsFieldsOf = state => bondFields(get(state, 'blockFields.bonds', []), baseOf(state.values));
 // Without an open chat the page sets up the trackers; there are no people yet.
 const noChat = state => state.host?.hasChat === false;
@@ -126,38 +128,54 @@ export function changeText(entry) {
   if (entry.kind === 'known') return `First numbers: ${entry.text || ''}`;
   if (entry.kind === 'set') return `${entry.field} became ${entry.text || ''}`;
   if (entry.kind === 'edit') { const now = entry.text || shown(entry.to); return now ? `${entry.field} set to ${now} by you` : `${entry.field} cleared by you`; }
-  const asked = Number.isFinite(entry.requested) && entry.requested !== entry.applied ? ` of ${signed(entry.requested)} asked` : '';
-  return `${entry.field} ${signed(entry.applied ?? 0)}${asked}${entry.major ? ' · turning point' : ''}`;
+  const asked = Number.isFinite(entry.requested) && entry.requested !== entry.applied && !isRaised(entry) ? ` of ${signed(entry.requested)} asked` : '';
+  return `${entry.field} ${signed(entry.applied ?? 0)}${asked}${entry.unforgivable ? ' · unforgivable' : entry.major ? ' · turning point' : ''}`;
 }
 function changeRow(entry) {
-  const held = entry.limit && LIMIT_TEXT[entry.limit] ? `<small class="b-held">Held back: ${esc(LIMIT_TEXT[entry.limit])}.</small>` : '';
+  const why = entry.limit && LIMIT_TEXT[entry.limit], held = why ? `<small class="b-held">${esc(isRaised(entry) ? why[0].toUpperCase() + why.slice(1) : `Held back: ${why}`)}.</small>` : '';
   const tone = entry.kind === 'change' ? (entry.applied > 0 ? 'up' : entry.applied < 0 ? 'down' : 'flat') : 'info';
   return `<li class="b-change is-${tone}"><span class="b-at">Reply ${esc(entry.at)}</span><div><strong>${esc(changeText(entry))}</strong>${entry.reason ? `<span>${esc(entry.reason)}</span>` : ''}${held}</div></li>`;
 }
+// The slider says it all at a glance; pointing at it also tells the number and what last moved it.
+function standing(person, field) {
+  const last = person.log.findLast(entry => entry.kind === 'change' && entry.field === field.label);
+  return renderStanding(valueOf(person, field), field.titles, { reason: last ? `Last change: ${signed(last.applied ?? 0)}, ${last.reason}` : '' });
+}
 function personCard(person, fields, here) {
-  const recent = person.log.slice(-4).reverse(), fresh = person.starting && !recent.length;
+  const recent = person.log.slice(-4).reverse(), fresh = person.starting && !recent.length, overall = fields.find(field => field.type === 'standing'), others = fields.filter(field => field !== overall);
   return `<article class="b-person"><header><span class="w-initial" aria-hidden="true">${esc(initialOf(person.name))}</span><div><h4>${esc(person.name)}</h4>${here ? '<span class="b-here">In the scene</span>' : ''}</div>${Number.isSafeInteger(person.updatedAt) ? `<span class="w-updated">${icon('spark')}Reply ${esc(person.updatedAt)}</span>` : ''}</header>
-    ${fresh ? '' : `<div class="b-meters">${fields.map(field => meter(field, valueOf(person, field))).join('')}</div>`}
+    ${fresh ? '' : `${overall ? standing(person, overall) : ''}${others.length ? `<div class="b-meters">${others.map(field => meter(field, valueOf(person, field))).join('')}</div>` : ''}`}
     ${recent.length ? `<div class="b-recent"><span>Recent changes</span><ul>${recent.map(changeRow).join('')}</ul></div>` : `<p class="b-quiet">${fresh ? 'No first impression of you yet. The story gives them their own numbers once you deal with each other.' : 'No changes yet.'}</p>`}
     <div class="w-actions">${btn(`${icon('edit')} Edit`, 'bonds:person-edit', `${nameAttr(person.name)} ${focusAttr('person', person.name, 'edit')}`, 'btn small')}${person.starting ? '' : btn('Remove', 'bonds:person-remove', nameAttr(person.name), 'btn small text-danger')}</div></article>`;
 }
 const TYPE_TEXT = { number: 'a count', text: 'a few words', list: 'a list' };
-function trackerCard(fields) {
+const minus = text => text.replace(/-/g, '−');
+const usesOwnStanding = state => bondsFieldsOf(state).some(field => fold(field.label) === fold(STANDING));
+function standingPart(state) {
+  if (usesOwnStanding(state)) return '<p class="w-hint">Bonds has a Standing of its own, a slider with a title for every 25 points. It stays away while one of your trackers has that name: rename or remove yours to use it.</p>';
+  const { on, titles } = standingOf(state.values), { reply, rise, fall, deed, harm } = STANDING_RULES;
+  return `<div class="b-standing-part">${switchRow({ label: STANDING, desc: `Where you stand with each person all in all, from −100 to 100, with a title for every 25 points. The story weighs the trackers, what happened between you, how you treat them and theirs, and how you met.${on ? '' : ' It is off: replies neither receive nor change it. Numbers it already has are kept.'}`, on, action: 'bonds:standing', data: ` ${focusAttr('standing')}` })}
+    ${on ? `<ol class="b-titles">${titles.map((title, i) => `<li><strong>${esc(title)}</strong><small>${minus(titleRange(i))}</small></li>`).join('')}</ol>
+    <p class="w-hint">One reply moves Standing by ${reply} at most, and about ten replies together raise it by ${rise} or lower it by ${fall} at most. A great deed, such as saving their life, adds up to ${deed}. Serious harm costs ${harm[0]} to ${harm[1]} at once, and something that cannot be forgiven costs two titles. From 50 up, a rise counts for less.</p>` : ''}</div>`;
+}
+function trackerCard(state, fields) {
+  const titles = !usesOwnStanding(state) && standingOf(state.values).on;
   return card(`Trackers · ${fields.length}`, 'What the story keeps for every character, about you. All of them move by the same rule: what happens between you.',
     (fields.length ? `<div class="b-trackers">${fields.map(field => `<div class="b-tracker"><strong>${esc(field.label)}</strong><small>${field.type === 'meter' ? `0 to ${esc(field.max)}` : TYPE_TEXT[field.type]}</small>${isClear(field) ? `<span>${esc(meaningShown(field))}</span>` : '<span class="b-unclear">The story cannot tell what this measures. Say it in a few words with Edit trackers.</span>'}</div>`).join('')}</div>` : '<p class="w-empty">No trackers yet.</p>') +
     `<div class="s-card-actions">${btn(`${icon('edit')} Edit trackers`, 'bonds:trackers', focusAttr('trackers'), 'btn')}</div>` +
-    (fields.some(field => field.type === 'meter' || field.type === 'number') ? `<p class="w-hint">Each character starts at numbers of their own. A small moment moves one by 1 or 2, a reply by ${STEPS.reply} at most, and about ten replies by ${STEPS.budget}. Only a turning point, such as a rescue or a betrayal, goes further, by up to ${STEPS.major}. The higher a meter is, the harder it rises.${fields.some(field => field.type === 'meter' && field.max !== 100) ? ' That is for a tracker out of 100; one with another maximum moves in proportion.' : ''}</p>` : ''));
+    (fields.some(field => field.type === 'meter' || field.type === 'number') ? `<p class="w-hint">Each character starts at numbers of their own. A small moment moves one by 1 or 2, a reply by ${STEPS.reply} at most, and about ten replies by ${STEPS.budget}. Only a turning point, such as a rescue or a betrayal, goes further, by up to ${STEPS.major}. The higher a meter is, the harder it rises.${fields.some(field => field.type === 'meter' && field.max !== 100) ? ' That is for a tracker out of 100; one with another maximum moves in proportion.' : ''}</p>` : '') + standingPart(state) +
+    (titles ? `<div class="s-card-actions">${btn(`${icon('edit')} Edit titles`, 'bonds:titles', focusAttr('titles'), 'btn')}</div>` : ''));
 }
 function renderBondsPage(state) {
   const view = bondsView(state), fields = view.fields, cast = castOf(state), here = presentNames(state, cast);
   const isHere = person => here.some(name => sameName(name, person.name) || sameOne(name, person.name));
-  const people = [...view.people, ...(view.fields.length ? metPeople(state, view, cast) : [])].sort((a, b) => Number(isHere(b)) - Number(isHere(a)) || (b.updatedAt || b.addedAt || 0) - (a.updatedAt || a.addedAt || 0));
+  const people = [...shownPeople(view), ...(fields.length ? metPeople(state, view, cast) : [])].sort((a, b) => Number(isHere(b)) - Number(isHere(a)) || (b.updatedAt || b.addedAt || 0) - (a.updatedAt || a.addedAt || 0));
   return `<div class="s-world-overview"><div class="s-world-top"><span class="eyebrow">BONDS</span>${badge(noChat(state) ? 'No chat open' : state.host ? 'Chat workspace' : 'Local preview')}</div>
     <h3>How the people in your story feel about you</h3>
     <div class="s-world-meta">${noChat(state) ? '' : `<span>${icon('users')}${people.length} ${people.length === 1 ? 'person' : 'people'}</span>`}<span>${icon('heart')}${fields.length ? esc(fields.map(field => field.label).join(' · ')) : 'No trackers yet'}</span></div>
     <p>Feelings follow what happens in the story, a little at a time. Every change keeps its reason, and the part that did not count says why.</p></div>` +
     card('Story tracking', 'Each story reply receives how everyone feels about you, and reports a change only with its reason.', trackingStatus(state, view) + promptButton) +
-    trackerCard(fields) +
+    trackerCard(state, bondsFieldsOf(state)) +
     (noChat(state) ? '' : card(`People · ${people.length}`, 'Everyone you have met, people in the scene first.',
       (!fields.length ? '<p class="w-empty">Add trackers first, then the story can record bonds.</p>'
         : people.length ? `<div class="b-people">${people.map(person => personCard(person, fields, isHere(person))).join('')}</div>` : '<p class="w-empty">No bonds yet. People appear here once you meet them, or when you add someone.</p>') +
@@ -174,10 +192,10 @@ function personEditor(api, person, fields) {
     title: person ? `Edit ${person.name}` : 'Add a person',
     body: `<div class="s-modal-form" data-guard-changes data-person="${esc(person?.name || '')}"><label class="s-modal-field"><span>Name</span><input name="bond-name" value="${esc(person?.name || '')}" maxlength="80" placeholder="As the story calls them"></label>
       ${fields.map((field, index) => {
-        const value = person ? valueOf(person, field) : null, counted = field.type === 'meter' || field.type === 'number';
-        const extra = field.type === 'meter' ? `type="number" min="0" max="${esc(field.max)}" step="0.1"` : field.type === 'number' ? 'type="number" step="0.1"' : 'type="text" maxlength="80"', empty = counted ? ' placeholder="The story decides"' : '';
+        const value = person ? valueOf(person, field) : null, counted = field.type !== 'text' && field.type !== 'list', ranged = field.type === 'meter' || field.type === 'standing';
+        const extra = ranged ? `type="number" min="${esc(field.min ?? 0)}" max="${esc(field.max)}" step="0.1"` : field.type === 'number' ? 'type="number" step="0.1"' : 'type="text" maxlength="80"', empty = counted ? ' placeholder="The story decides"' : '';
         const shownValue = value === null ? '' : counted ? shown(Math.round(value * 10) / 10) : value;
-        return `<label class="s-modal-field"><span>${esc(field.label)}${field.type === 'meter' ? ` (0 to ${esc(field.max)})` : ''}</span><input name="bond-${index}" data-bond-field="${esc(field.label)}" data-was="${esc(shownValue)}" ${extra}${empty} value="${esc(shownValue)}"></label>`;
+        return `<label class="s-modal-field"><span>${esc(field.label)}${ranged ? ` (${minus(String(field.min ?? 0))} to ${esc(field.max)})` : ''}</span><input name="bond-${index}" data-bond-field="${esc(field.label)}" data-was="${esc(shownValue)}" ${extra}${empty} value="${esc(shownValue)}"></label>`;
       }).join('')}
       <p class="w-hint">Your numbers count as you write them. Leave one empty and the story gives this character a first number that fits them.</p></div>`,
     footer: footer(person ? 'Save changes' : 'Add person', 'bonds:person-save'),
@@ -196,6 +214,12 @@ function trackerEditor(api) {
   api.modal({ title: 'Bonds trackers', body: `<div class="s-modal-form" data-guard-changes data-trackers><p>Each tracker is one feeling or attitude a character has toward you. A name such as Jealousy explains itself. For any other name, say what it measures on the line below it, so the story knows when to move it.</p>
       <div class="b-tracker-labels" aria-hidden="true"><span>Field</span><span>Type</span><span>Max</span></div><div class="b-tracker-list">${fields.map(trackerRow).join('')}</div>${btn(`${icon('plus')} Add a tracker`, 'bonds:tracker-add', '', 'btn secondary')}
       <datalist id="bond-tracker-names">${TRACKER_NAMES.map(name => `<option value="${esc(name)}"></option>`).join('')}</datalist></div>`, footer: footer('Save trackers', 'bonds:trackers-save') });
+}
+// The nine titles of Standing, from the worst to the best, each beside the points it covers.
+function titlesEditor(api) {
+  const { titles } = standingOf(api.state.values);
+  api.modal({ title: 'Standing titles', body: `<div class="s-modal-form" data-guard-changes data-titles><p>Each title covers 25 points. Leave one empty for its usual word.</p>
+      <div class="b-title-rows">${titles.map((title, i) => `<label class="b-title-row"><span>${minus(titleRange(i))}</span><input name="standing-title" value="${esc(title)}" maxlength="${TITLE_MAX}" placeholder="${esc(STANDING_TITLES[i])}"></label>`).join('')}</div>${btn(`${icon('reset')} Use the default titles`, 'bonds:titles-default', '', 'btn secondary')}</div>`, footer: footer('Save titles', 'bonds:titles-save') });
 }
 // While a name is typed, the line below it shows what the name already says.
 export function handleBondsInput(event) {
@@ -240,6 +264,8 @@ function saveTrackers(el, api) {
     // A tracker that was here before comes back with its numbers, unless they are of a longer meter.
     const start = [{ values: base, log: [] }], over = field => person => Object.entries(person.values).some(([label, value]) => fold(label) === fold(field.label) && value > field.max);
     const gone = added.filter(field => field.type === 'meter' && [...view.people, ...start].some(over(field))).map(field => field.label);
+    // A tracker of the player's own named Standing leaves its numbers to nobody: the one of Bonds has another scale.
+    for (const { label } of had) if (fold(label) === fold(STANDING) && !renamed.has(label) && !next.some(field => fold(field.label) === fold(label))) gone.push(label);
     const carry = people => scaleBondFields(renameBondFields(dropBondFields(people, gone), renamed), scales);
     if (renamed.size || scales.size || gone.length) {
       Object.assign(values, bondsValues({ people: carry(view.people) }));
@@ -255,12 +281,25 @@ function saveTrackers(el, api) {
 
 export function handleBondsAction(action, el, api) {
   if (!action.startsWith('bonds:')) return false;
-  const a = action.slice(6), name = el.dataset.name, fields = bondsFieldsOf(api.state);
+  const a = action.slice(6), name = el.dataset.name, fields = shownFields(api.state.values);
   if (a === 'prompt') {
     const view = bondsView(api.state), preview = !api.state.host || noChat(api.state);
     const text = bondsPrompt(view, { user: userName(api.state), present: presentNames(api.state), naming: !castOn(api.state) });
     api.modal({ title: 'What the AI receives', size: 'wide', body: `${preview ? note('In a chat, each story reply receives this text. {{user}} becomes your persona’s name.') : ''}${text ? `<pre class="s-notebook-prompt">${esc(text)}</pre>` : note('Bonds has no trackers yet, so replies receive nothing.')}`, footer: btn('Close', 'close-modal', '', 'btn secondary') });
   } else if (a === 'trackers') trackerEditor(api);
+  else if (a === 'standing') {
+    const setting = normalizeStanding(api.state.values['bonds.standing']);
+    api.state.values['bonds.standing'] = { ...setting, on: !setting.on };
+    changed(api, setting.on ? 'Standing is off. Its numbers are kept for when you switch it back on.' : 'Standing is on.', [['standing']]);
+  } else if (a === 'titles') titlesEditor(api);
+  else if (a === 'titles-default') {
+    dialogOf(el).querySelectorAll('[name="standing-title"]').forEach((input, i) => { input.value = STANDING_TITLES[i]; });
+  } else if (a === 'titles-save') {
+    const titles = [...dialogOf(el).querySelectorAll('[name="standing-title"]')].map(input => String(input.value ?? ''));
+    api.state.values['bonds.standing'] = normalizeStanding({ ...normalizeStanding(api.state.values['bonds.standing']), titles });
+    api.closeModal();
+    changed(api, 'Titles saved.', [['titles']]);
+  }
   else if (a === 'tracker-add') {
     const list = dialogOf(el).querySelector('.b-tracker-list');
     if (list.children.length >= BONDS_LIMITS.fields) { api.toast(`Bonds keeps up to ${BONDS_LIMITS.fields} trackers.`); return true; }
@@ -289,12 +328,13 @@ export function handleBondsAction(action, el, api) {
       const raw = String(input.value ?? '').trim();
       // A value left as it was shown stays exactly as stored.
       if (original && input.dataset.was !== undefined && raw === input.dataset.was) continue;
-      if (field.type === 'meter' || field.type === 'number') {
+      if (field.type !== 'text' && field.type !== 'list') {
+        const least = field.type === 'number' ? -1e6 : field.min ?? 0, most = field.type === 'number' ? 1e6 : field.max;
         // Left empty: the story gives them a number.
         if (raw === '' && !input.validity?.badInput) { next.push([field, null]); continue; }
         const number = Number(raw);
-        if (input.validity?.badInput || !Number.isFinite(number) || (field.type === 'meter' && (number < 0 || number > field.max)) || Math.abs(number) > 1e6) {
-          api.toast(field.type === 'meter' ? `Enter ${field.label} from 0 to ${field.max}.` : `Enter a number for ${field.label}.`, { error: true });
+        if (input.validity?.badInput || !Number.isFinite(number) || number < least || number > most) {
+          api.toast(field.type !== 'number' ? `Enter ${field.label} from ${minus(String(least))} to ${most}.` : `Enter a number for ${field.label}.`, { error: true });
           return true;
         }
         next.push([field, Math.round(number * 10) / 10]);

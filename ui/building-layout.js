@@ -5,7 +5,7 @@ import { trackPlaces, savedFor, savedRoomFor, sketchBuilding, sketchRoomId, addR
 import { placePeople } from './building-people.js';
 import { roomType } from './building-furnish.js';
 import { worldPlaces } from './world-panels.js';
-import { systemOn } from './systems.js';
+import { speakerColors } from './speaker-colors.js';
 
 // Local layout editing and scene previews; story interpretation belongs to the host adapter.
 const selectedRooms = new Map(), zooms = new Map(), floors = new Map(), editing = new Set();
@@ -196,15 +196,9 @@ function renderManualBuildingLayout(state) {
 // It draws a saved floor plan when you have one for that building, and
 // otherwise a sketch of the rooms visited. Nothing is written until you act.
 function colorLookup(state) {
-  if (!systemOn(state.values, 'colors')) return () => '';
-  const colors = new Map();
   let story = [];
   try { story = state.host?.colors?.story ?? []; } catch { story = []; }
-  const mine = Array.isArray(state.values?.['dialogueColors.assignments']) ? state.values['dialogueColors.assignments'] : [];
-  for (const row of [...mine, ...(Array.isArray(story) ? story : [])]) {
-    if (row && typeof row.name === 'string' && /^#[0-9a-f]{6}$/i.test(row.color) && !colors.has(placeKey(row.name))) colors.set(placeKey(row.name), row.color);
-  }
-  return name => colors.get(placeKey(name)) || colors.get(placeKey(String(name).split(/\s+/u)[0])) || '';
+  return speakerColors(state.values, story);
 }
 const idFor = key => 'sketch_' + [...key].reduce((hash, char) => (Math.imul(hash, 31) + char.codePointAt(0)) >>> 0, 7).toString(36);
 function trackStory(state) {

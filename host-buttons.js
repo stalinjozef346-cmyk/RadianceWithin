@@ -79,14 +79,14 @@ export const RELEASE_MESSAGES = Object.freeze({
 });
 
 export function attachHostButtons({document, hostWindow, local, readValues = () => ({}), openWorkspace = () => {},
-  releaseActive = () => true, useRelease = async () => ({state: 'unavailable'}), readWorld = () => null, readScene = () => null, readBody = () => null, readQuests = () => null, readLayout = () => null, readAbilities = () => null, presetName = () => undefined,
+  releaseActive = () => true, useRelease = async () => ({state: 'unavailable'}), readWorld = () => null, readScene = () => null, readBody = () => null, readQuests = () => null, readLayout = () => null, readAbilities = () => null, readColors = () => null, presetName = () => undefined,
   readDock = () => null, chatKey = () => null}) {
   const form = document.getElementById('leftSendForm');
   if (!form) return {chatChanged() {}, workspaceOpening() {}, dispose() {}};
   const body = document.body;
   // While a reply is being written the window beside the chat reads what that reply was told.
-  const held = heldReads({readWorld, readScene, readBody, readQuests, readLayout, readAbilities}, () => body.dataset?.generating === 'true');
-  ({readWorld, readScene, readBody, readQuests, readLayout, readAbilities} = held.reads);
+  const held = heldReads({readWorld, readScene, readBody, readQuests, readLayout, readAbilities, readColors}, () => body.dataset?.generating === 'true');
+  ({readWorld, readScene, readBody, readQuests, readLayout, readAbilities, readColors} = held.reads);
   const read = key => { try { return local?.getItem(key) ?? null; } catch { return null; } };
   const write = (key, value) => { try { local?.setItem(key, value); } catch { /* Kept for this visit only. */ } };
   const cleanups = [];
@@ -407,16 +407,17 @@ export function attachHostButtons({document, hostWindow, local, readValues = () 
   const panelShown = () => hud.content.querySelector('[data-rw-panel]')?.dataset.rwPanel;
   // Without Megumin's panels the window shows Radiance Within's own World State.
   function drawNative() {
-    let data = null, scene = null, values = null, abilities = null, active = true, name;
+    let data = null, scene = null, values = null, abilities = null, colorOf = null, active = true, name;
     try { data = readWorld(); } catch { data = null; }
     try { scene = readScene(); } catch { scene = null; }
     try { abilities = readAbilities(); } catch { abilities = null; }
+    try { colorOf = readColors(); } catch { colorOf = null; }
     try { values = readValues(); } catch { values = null; }
     // Body State and the quest journal as the story left them: the stored values with the replies' reports applied.
     for (const projection of [readBody, readQuests]) try { const projected = projection(); if (projected && values) values = {...values, ...projected}; } catch { /* The stored values stand. */ }
     try { active = releaseActive() !== false; } catch { active = true; }
     try { name = presetName(); } catch { name = undefined; }
-    const html = renderWorldCard(data ? {...data, active, presetName: name} : null, {tab: hud.tab, scene, values, megumin: meguminPresent(), folds: folds(), layout: hud.tab === 'layout' && systemOn(values, 'layout') ? readLayout() : null, abilities});
+    const html = renderWorldCard(data ? {...data, active, presetName: name} : null, {tab: hud.tab, scene, values, megumin: meguminPresent(), folds: folds(), layout: hud.tab === 'layout' && systemOn(values, 'layout') ? readLayout() : null, abilities, colorOf});
     hud.bodyValues = values;
     // The running clock's minutes move on their own (tickLiveClocks), so they alone are no reason to redraw.
     const same = clockless(html);

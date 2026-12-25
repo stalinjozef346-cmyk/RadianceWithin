@@ -84,6 +84,14 @@
 .rp-custom-meter strong small{font-size:.75rem;font-weight:400;color:#95aec2}
 .rp-custom-meter>small{font-size:.75rem;color:#9fb6c7;line-height:1.5}
 
+/* Somebody with a dialogue color wears it (live-panels.js wearing): faintly on their card and
+   its frame, on the letter, and on the name, moved toward white where it is too dark to read.
+   Only colors change here: whoever has none looks the same, and nothing moves. The ring of the
+   letter is a shadow, so it takes no room. */
+.rp-character.has-color{border-color:color-mix(in srgb,var(--who-name) 45%,#dce6ef22);background:linear-gradient(150deg,#dce9ef05,transparent),color-mix(in srgb,var(--who) 10%,#0c1a26)}
+.has-color>header>.rp-initial,.has-color>.rp-bond-side>header>.rp-initial{color:var(--who-name);background:color-mix(in srgb,var(--who) 20%,#c5d9e116);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--who-name) 55%,transparent)}
+.rp-character.has-color h3{color:var(--who-name)}
+
 /* What the story wrote takes its direction from its own script, as SillyTavern's messages do: Arabic and
    Hebrew read from the right, with their marks at the right end. Text in other scripts is drawn as before.
    Names and short values keep their place beside their label; longer prose is set from the right as well. */

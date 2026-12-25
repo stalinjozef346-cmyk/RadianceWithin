@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.0 (2026-12-25)
+
+- Bonds has a new part, Standing: where you stand with each character all in all, on a slider from -100 (red) to 100 (blue) beside their name in the Character State bar. Every 25 points bring a new title: Nemesis, Hateful, Distrusted, Disliked, Stranger, Familiar, Acquaintance, Trusted, Devoted. The story weighs the trackers, what happened between you, how you treated them and theirs, and how you met.
+- Standing moves slowly on purpose. One reply moves it by 3 points at most, and about ten replies together raise it by 8 or lower it by 12 at most. A great deed, such as saving a life, adds up to 25. Serious harm costs 20 to 30 at once, and something that cannot be forgiven, such as killing a loved one, costs two titles. From 50 up, a rise counts for less.
+- On the Bonds page you can switch Standing off, give the nine titles names of your own, and set anybody's Standing by hand. In a chat you already have, it says "Not set" until the next reply gives each character a first number.
+- Character thoughts, bonds and the people in the World State now have the color of each character's dialogue, fainter in Bonds. Somebody without a color looks as before, and so does everybody while Dialogue Colors is off.
+- Bonds shows at most five trackers to a line, and the names of trackers no longer break in the middle.
+
+All tests passed on this version. Colors and Standing were tried with a real story in SillyTavern: after one reply, a man who was given a jacket stood at +3 and a merchant who was insulted at -3. Great deeds, serious harm and what cannot be forgiven were tested with written examples only.
+
+If you find a mistake, please open an issue and say what the reply contained and what the extension showed.
+
 ## 0.5.2 (2026-12-24)
 
 - Story language: a new choice, "Neutral (mixed languages)". The narration follows the language you write in, and in dialogue each character speaks the language they really would, in its own script. You can write in English while a Russian character answers in Russian. Characters understand only the languages they know, and nothing is translated unless somebody in the scene does so or you ask for it. Trackers and character thoughts stay in the language of the narration. English is still the setting you start with.

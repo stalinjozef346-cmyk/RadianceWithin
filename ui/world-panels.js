@@ -16,6 +16,7 @@ import { renderSeedsSection } from './seeds.js';
 import { getCurrencies, renderCurrencies } from './world-currency.js';
 // The World State window's own panels: both pages draw them, with their edit buttons.
 import { renderLiveInventory, renderLiveWorld } from './live-panels.js';
+import { speakerColors } from './speaker-colors.js';
 
 const icon = name => sharedIcon(({ edit: 'pen', x: 'close' })[name] || name);
 const btn = (label, action, extra = '', className = 'btn') => `<button type="button" class="${esc(className)}" data-action="${esc(action)}" ${extra}>${label}</button>`;
@@ -303,7 +304,9 @@ export function phaseRow(view, off = new Set()) {
 function renderWorldPage(state) {
   watchFolds();
   const view = worldView(state), off = offList(state);
-  const live = { off, folds, user: userName(state), changes: state.host?.worldChanges ?? null, tools: worldTools(state, view, off) };
+  let story = [];
+  try { story = state.host?.colors?.story ?? []; } catch { story = []; }
+  const live = { off, folds, user: userName(state), changes: state.host?.worldChanges ?? null, tools: worldTools(state, view, off), colorOf: speakerColors(state.values, story) };
   return livePanel(renderLiveWorld(state, { world: view, people: off.has('cast') ? [] : presentOf(view) }, live)) +
     renderSeedsSection(state) + trackingCard(state, view, 'world') + statusCard(state) + partsCard(state);
 }

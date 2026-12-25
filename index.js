@@ -550,13 +550,14 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
       readQuests: () => quests?.view() ?? null,
       readAbilities: () => abilities?.view() ?? null,
       readLayout: () => ({worldState: worldState?.read(), colors: palette?.read()}),
+      readColors: () => palette?.speakers() ?? null,
       presetName: () => selectedPresetName(getContext()),
       readDock: dock, chatKey: currentScope});
     // Character thoughts and Bonds in a bar at the end of each reply.
     characterState = attachCharacterState({document, hostWindow, local: storage, getContext,
       // Without the time of the save: every page opened in the workspace saves it anew.
       readState: () => { const scope = currentScope(); return scope ? `${scope}\n${settled.getItem(scope)?.replace(/"lastSaved":"[^"]*",?/, '')}` : null; },
-      openWorkspace: (page, from) => { void openEditor(page, from); }, scene, bonds, world: worldState});
+      openWorkspace: (page, from) => { void openEditor(page, from); }, scene, bonds, world: worldState, palette});
     void versionStore.ensureLoaded();
     try { live.register(); } catch { /* The section check reports a missing slot. */ }
     const cleanup = await attachRuntime(getContext(), {live});

@@ -367,6 +367,31 @@ test('A change saved on the Bonds page shows in the newest bar, and older bars s
   st.host.dispose();
 });
 
+test('Open bars wear the dialogue colors as they are now, and are drawn again only when one changes', async () => {
+  const picked = (mes, ...lines) => mes.replace('\n-->', `\n<Colors_Update>\n${lines.join('\n')}\n</Colors_Update>\n-->`);
+  const { st, page, save, says } = await open([you('Hello.', 0), said(picked(FIRST, 'Mira = #C0392B'), 1), you('Sorry.', 2), said(SECOND, 3)]);
+  const body = index => page.bar(index).querySelector('.radiance-cstate-body').innerHTML;
+  const worn = index => [...body(index).matchAll(/<article class="(rp-[a-z-]+)[^"]*"(?: style="--who:(#[^;]*);[^"]*")?>[^]*?<h4>([^<]*)</g)].map(([, card, color = '', name]) => `${card} ${name} ${color}`.trim());
+  await click(page.head(1));
+  assert.deepEqual(worn(1), ['rp-thought Mira', 'rp-thought Tomas', 'rp-bond-row Mira', 'rp-bond-row Tomas'], 'Dialogue Colors starts switched off');
+  await save({ 'addons.color': true, 'dialogueColors.assignments': [] });
+  assert.deepEqual(worn(1), ['rp-thought Mira #C0392B', 'rp-thought Tomas', 'rp-bond-row Mira #C0392B', 'rp-bond-row Tomas']);
+  assert.deepEqual(worn(3), ['rp-thought Mira #C0392B', 'rp-bond-row Mira #C0392B']);
+  // Your own choice, set on the Dialogue Colors page.
+  await save({ 'dialogueColors.assignments': [{ id: 'm', name: 'Mira', color: '#5FA8FF' }] });
+  assert.deepEqual([worn(1)[0], worn(3)[0]], ['rp-thought Mira #5FA8FF', 'rp-thought Mira #5FA8FF']);
+  // A color the story gives later counts in the older bars too; a reply without one leaves them alone.
+  const kept = page.bar(1).querySelector('.rp-thought');
+  await says(next(1));
+  assert.equal(page.bar(1).querySelector('.rp-thought'), kept);
+  await says(picked(next(2), 'Tomas = #3FA34D'));
+  assert.deepEqual(worn(1), ['rp-thought Mira #5FA8FF', 'rp-thought Tomas #3FA34D', 'rp-bond-row Mira #5FA8FF', 'rp-bond-row Tomas #3FA34D']);
+  // And goes with the reply that gave it.
+  st.chat.length = 7; await st.emit('MESSAGE_DELETED', 7); await settle();
+  assert.equal(worn(1)[1], 'rp-thought Tomas');
+  st.host.dispose();
+});
+
 test('Whatever is set by hand counts from the reply it was set at: a first number, words, a number taken away', async () => {
   const plainReply = `She nods.${hidden(world('Mira.Mood: Calm'))}`;
   const { st, page, state, bridge, save } = await open([you('Hello.', 0), said(`She looks up.${hidden(world('Mira.Mood: Wary'), bond('Mira.Start: Affection 38 (old friends)'))}`, 1), you('Sorry.', 2), said(plainReply, 3), you('And now?', 4)],

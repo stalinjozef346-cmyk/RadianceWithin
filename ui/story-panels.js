@@ -7,6 +7,7 @@ import { activeVersionSummary, builtinSummaries } from './dev-mode.js';
 import { RELEASES, releaseName } from '../release/contract.js';
 import { renderWorldPanels } from './world-panels.js';
 import { renderBondsPanels } from './bonds-panels.js';
+import { normalizeStanding } from './standing.js';
 import { handleBlockAction, renderBlocks } from './blocks.js';
 import { NOTEBOOK_ABSORBED_MAX, NOTEBOOK_LIMITS, nextTruthId, notebookCap, notebookOf, notebookPrompt, resolutionLabel, truthMark, truthNumber } from './notebook-model.js';
 
@@ -28,14 +29,15 @@ const sampleCast = [
 ];
 // Sample bonds for the standalone workspace: the keeper warms slowly; one ask was more than a reply can move.
 const sampleBonds = [
- {name:'The archive keeper',values:{Affection:21,Trust:33.5,Desire:0,Tension:15},log:[
-  {at:2,kind:'known',field:'',text:'Affection 16, Trust 30, Desire 0, Tension 10',reason:'She guards the stacks from strangers, and you are one'},
+ {name:'The archive keeper',values:{Affection:21,Trust:33.5,Desire:0,Tension:15,Standing:2},log:[
+  {at:2,kind:'known',field:'',text:'Affection 16, Trust 30, Desire 0, Tension 10, Standing 0',reason:'She guards the stacks from strangers, and you are one'},
   {at:4,kind:'change',field:'Tension',requested:5,applied:5,reason:'You were found in the restricted stacks'},
   {at:6,kind:'change',field:'Trust',requested:2,applied:2,reason:'You returned the borrowed ledger on time'},
+  {at:6,kind:'change',field:'Standing',requested:2,applied:2,reason:'You returned the borrowed ledger on time'},
   {at:8,kind:'change',field:'Affection',requested:7,applied:5,reason:'You asked about her late mentor and listened',limit:'cap'},
   {at:8,kind:'change',field:'Trust',requested:1.5,applied:1.5,reason:'You kept your word about the cabinet'}],updatedAt:9},
- {name:'The ferryman',values:{Affection:31,Trust:41,Desire:0,Tension:4},log:[
-  {at:2,kind:'known',field:'',text:'Affection 30, Trust 40',reason:'He has carried you across the river for years'},
+ {name:'The ferryman',values:{Affection:31,Trust:41,Desire:0,Tension:4,Standing:28},log:[
+  {at:2,kind:'known',field:'',text:'Affection 30, Trust 40, Standing 28',reason:'He has carried you across the river for years'},
   {at:3,kind:'change',field:'Affection',requested:1,applied:1,reason:'You paid him the fare you owed'}],updatedAt:3}
 ];
 const sampleItems = [
@@ -48,7 +50,7 @@ export const storyDefaults = {
  'storyReports.approvals':[],
  'blockStack.order':['world','inventory','quests','body','bonds'],'blockStack.custom':[],'blockStack.oldTags':[],
  'blockFields.bonds':[{label:'Affection',type:'meter',max:100},{label:'Trust',type:'meter',max:100},{label:'Desire',type:'meter',max:100},{label:'Tension',type:'meter',max:100}],
- 'bonds.tracking':true,'bonds.people':sampleBonds,'bonds.base':{},'bonds.absorbed':[],'bonds.tailIndex':-1,'bonds.tailKeys':[],
+ 'bonds.tracking':true,'bonds.standing':normalizeStanding(),'bonds.people':sampleBonds,'bonds.base':{},'bonds.absorbed':[],'bonds.tailIndex':-1,'bonds.tailKeys':[],
  'blockFields.sheet':[{label:'HP',type:'meter',max:100,start:100},{label:'Stamina',type:'meter',max:100,start:100},{label:'Mana',type:'meter',max:100,start:100}],
  'demo.world.location':'The Lantern Archive, old town','demo.world.date':'Day 3','demo.world.season':'Late autumn','demo.world.clock':'18:10','demo.world.pace':'Building','demo.world.arc':'Setup','demo.world.weather':'Rain against the windows','demo.world.mood':'Quiet anticipation','demo.world.threads':'Find the missing atlas.\nLearn why the eastern gate is closed.',
  'world.tracking':true,'world.absorbed':[],'world.tailIndex':-1,'world.tailKeys':[],'world.before':null,

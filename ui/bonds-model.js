@@ -9,12 +9,15 @@
 // - the higher a meter already is, the less a rise moves it;
 // - a "major" turning point may go further, once in a long while;
 // - a change without a reason does not count.
+// Standing, where the player stands with them all in all, is one more tracker with a scale, titles
+// and amounts of its own (standing.js). It follows the player's trackers and can be switched off.
 // Pure: no DOM, no host. The workspace and the native prompt slot both use it.
 import { BLOCK_PLACEMENT, locateHiddenBlocks, plainWidth, replyKey, takenIn } from './reply-blocks.js';
 import { isPlayerName, presentNames, sameName } from './world-model.js';
 import { isDescribed, namedBlocks, nameBook, nameLine, namingRule, underName } from './story-names.js';
 import { compareNames } from './family-names.js';
 import { meaningFor } from './bond-trackers.js';
+import { STANDING, STANDING_RULES, askedStanding, clampStanding, isTitle, standingChange, standingField, standingOf, standingShown, titleOf } from './standing.js';
 
 export const BONDS_KEY = /^b[0-9a-f]{16}$/;
 export const BONDS_ABSORBED_MAX = 20000;
@@ -27,7 +30,10 @@ export const START_CEILING = 0.8;
 // Chat messages, so about ten story replies with the player's turns between them.
 export const BONDS_WINDOW = 20;
 export const MAJOR_COOLDOWN = 40;
-const LIMIT_KINDS = ['cap', 'budget', 'top', 'cooldown', 'range'];
+const LIMIT_KINDS = ['cap', 'budget', 'top', 'cooldown', 'range', 'harm', 'unforgivable'];
+// These counted for more than was asked, not for less.
+const RAISED = new Set(['harm', 'unforgivable']);
+export const isRaised = entry => RAISED.has(entry?.limit);
 
 const squash = text => String(text ?? '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').replace(/\s+/g, ' ').trim();
 const clip = (text, size) => { const clean = squash(text); return clean.length > size ? clean.slice(0, size - 1).trimEnd() + '…' : clean; };
@@ -70,8 +76,24 @@ export function normalizeBase(value) {
   return Object.fromEntries(Object.entries(value).slice(0, BONDS_LIMITS.fields).map(([label, start]) => [clip(label, BONDS_LIMITS.field), typeof start === 'string' ? clip(start, BONDS_LIMITS.text) : start])
     .filter(([label, start]) => label && (finite(start) && Math.abs(start) <= 1e6 || typeof start === 'string' && start)));
 }
-const numeric = field => field.type === 'meter' || field.type === 'number';
+const numeric = field => field.type === 'meter' || field.type === 'number' || field.type === 'standing';
+// A number within the range of its tracker; a plain number has none.
+const within = (field, value) => field.type === 'standing' ? clampStanding(value) : field.type === 'meter' ? Math.max(0, Math.min(field.max, value)) : value;
 const findField = (fields, label) => fields.find(field => fold(field.label) === fold(label)) ?? fields.find(field => field.was?.some(was => fold(was) === fold(label)));
+// The trackers of a chat, and those of them that show. Standing comes after the player's own, unless
+// one of these has its name; switched off, it still counts what older replies said of it.
+function chatFields(fields, stored) {
+  const own = bondFields(fields, stored?.base), standing = stored?.standing;
+  if (!standing || own.some(field => fold(field.label) === fold(STANDING))) return { tracked: own, shown: own, kept: false };
+  // A tracker that once had that name has another now.
+  const others = own.map(({ was, ...field }) => { const names = was?.filter(name => fold(name) !== fold(STANDING)); return names?.length ? { ...field, was: names } : field; });
+  const tracked = [...others, standingField(standing)];
+  return { tracked, shown: standing.on ? tracked : others, kept: !standing.on };
+}
+// The trackers of a chat as its pages show them, Standing among them while it is on.
+export const shownFields = values => chatFields(isRecord(values) ? values['blockFields.bonds'] : [], { base: baseOf(values), standing: standingOf(values) }).shown;
+// People as they show: without a Standing that is switched off, whose numbers are only kept.
+export const shownPeople = view => view.kept ? dropBondFields(view.people, [STANDING]) : view.people;
 
 // ---------------------------------------------------------------- stored --
 function fail(strict, path, expected) { if (strict) throw new Error(`Invalid workspace value at ${path}: expected ${expected}.`); }
@@ -105,6 +127,7 @@ function normalizeLog(value, path, strict) {
     for (const key of ['requested', 'applied', 'from', 'to']) if (finite(entry[key]) && Math.abs(entry[key]) <= 1e6) item[key] = round1(entry[key]);
     if (typeof entry.text === 'string' && entry.text.trim()) item.text = clip(entry.text, BONDS_LIMITS.starts);
     if (entry.major === true) item.major = true;
+    if (entry.unforgivable === true) item.unforgivable = true;
     if (LIMIT_KINDS.includes(entry.limit)) item.limit = entry.limit;
     result.push(item);
   }
@@ -121,7 +144,7 @@ export function normalizeBondPeople(value, { strict = false } = {}) {
     if (result.some(person => sameName(person.name, name))) { fail(strict, `${path}.name`, 'a name used once'); continue; }
     const values = {};
     if (isRecord(item.values)) {
-      for (const [label, raw] of Object.entries(item.values).slice(0, BONDS_LIMITS.fields)) {
+      for (const [label, raw] of Object.entries(item.values).slice(0, BONDS_LIMITS.fields + 1)) {
         const key = clip(label, BONDS_LIMITS.field);
         if (!key) continue;
         if (finite(raw) && Math.abs(raw) <= 1e6) values[key] = round1(raw);
@@ -135,13 +158,13 @@ export function normalizeBondPeople(value, { strict = false } = {}) {
   }
   return result;
 }
-// Whether a chat tracks Bonds: the block is in its stack, it has fields, and tracking is not paused.
+// Whether a chat tracks Bonds: the block is in its stack, it has fields or Standing, and tracking is not paused.
 export function bondsTracked(values) {
   if (!values || typeof values !== 'object' || values['bonds.tracking'] === false) return false;
   const order = Array.isArray(values['blockStack.order']) ? values['blockStack.order'] : [];
-  return order.includes('bonds') && bondFields(values['blockFields.bonds']).length > 0;
+  return order.includes('bonds') && (standingOf(values).on || bondFields(values['blockFields.bonds']).length > 0);
 }
-export const storedBonds = values => ({ people: normalizeBondPeople(isRecord(values) ? values['bonds.people'] ?? [] : []), base: baseOf(values) });
+export const storedBonds = values => ({ people: normalizeBondPeople(isRecord(values) ? values['bonds.people'] ?? [] : []), base: baseOf(values), standing: standingOf(values) });
 export const baseOf = values => !isRecord(values) ? {} : isRecord(values['bonds.base']) ? normalizeBase(values['bonds.base']) : oldStarts(values['blockFields.bonds']);
 // What is saved back: the people, without the "Reply N" badges of this view.
 export function bondsValues(view) {
@@ -233,7 +256,9 @@ function notesOf(rest) {
 }
 // The story marks a turning point with the word major, beside the number or the reason:
 // "+4 major (…)", "major +4 (…)", "+4 (…) major", "+4 | major | …", "+4 (…, a major turning point)".
-const AMOUNT = new RegExp(`^([(\\[]?major\\b[\\s)\\]:,|]*)?(${SIGN}?\\s*${NUMBER}(?:\\s*/\\s*\\d+(?:\\.\\d+)?)?)(?![\\p{L}\\d])`, 'iu');
+// "-50 unforgivable (…)" is the same mark, and one more for Standing.
+const MARK = '(?:major|unforgivable)';
+const AMOUNT = new RegExp(`^([(\\[]?${MARK}\\b[\\s)\\]:,|]*)?(${SIGN}?\\s*${NUMBER}(?:\\s*/\\s*\\d+(?:\\.\\d+)?)?)(?![\\p{L}\\d])`, 'iu');
 const TURN = '\\s+(?:turning[ -]?point|change|shift|moment|event|step|breakthrough|setback)';
 const MAJOR = [new RegExp(`^(?:a\\s+)?major(?:${TURN})?\\s*(?:[:|,;–—-]\\s*|[.!]*$)`, 'i'), new RegExp(`(?:^|\\s*[|,;:.–—-]\\s*)(?:(?:(?:this|it) (?:is|was) )?a\\s+major${TURN}|major(?:${TURN})?)[.!]*$`, 'i')];
 // The reason without that word, and whether it was there. "(a major turning point)" alone still says why.
@@ -242,30 +267,44 @@ function withoutMajor(note) {
   return { major: left !== note, note: left || (/^major\W*$/i.test(note) ? '' : note) };
 }
 
+// The mark that costs two titles stands beside the number, or opens the reason: a reason may well
+// end with the word and mean no more than it says.
+const GRAVE = /^unforgivable\b\s*(?:[:|,;–—-]\s*|[.!]*$)/i;
 // "30 -> 32" and "20/100 to 21/100" say where a number was and where it went.
 const TOTAL = `${NUMBER}(?:\\s*/\\s*\\d+(?:\\.\\d+)?)?`;
 const FROM_TO = new RegExp(`^${TOTAL}\\s*(?:-+>|=+>|[→⇒➔➜]|to\\b)\\s*${TOTAL}(?![\\p{L}\\d])`, 'iu');
+// The same below zero, and "-33/100": where Standing is now.
+const SIGNED_TOTAL = new RegExp(`^(?:[+\\-−–]?\\s*${TOTAL}\\s*(?:-+>|=+>|[→⇒➔➜]|to\\b)\\s*([+\\-−–]?)\\s*${TOTAL}|([+\\-−–])\\s*${NUMBER}\\s*/\\s*\\d+(?:\\.\\d+)?)$`, 'iu');
+function signedTotal(value) {
+  const match = SIGNED_TOTAL.exec(value);
+  return match && (/[-−–]/.test(match[2] || match[4] || '') ? -1 : 1) * Number(match[3] ?? match[5]);
+}
 
 // "+3 (she laughed)", "+3 major (you saved her)", "45/100 (+5 reason)", "-2 — you lied", "+1 because you smiled", "30 -> 32 (you helped)", "45".
 function changeValue(raw) {
-  let value = squash(raw).replace(/^([+\-−–]?\s*\d+),(\d{1,2})(?!\d)/, '$1.$2').replace(FROM_TO, (all, from, to) => `${Number(to) < Number(from) ? '-' : '+'}${round1(Math.abs(to - from))}`), reason = '', major = false;
+  let grave = false, value = squash(raw).replace(/^([+\-−–]?\s*\d+),(\d{1,2})(?!\d)/, '$1.$2').replace(FROM_TO, (all, from, to) => `${Number(to) < Number(from) ? '-' : '+'}${round1(Math.abs(to - from))}`), reason = '', major = false;
   const said = tailBracket(squash(raw))?.before ?? squash(raw), stepped = value !== squash(raw);
-  const amount = AMOUNT.exec(value), after = amount ? value.slice(amount[0].length) : '', lead = amount ? /^(?:[\s,![\]]|major\b)*/i.exec(after)[0] : '';
-  const rest = after.slice(lead.length), marked = /major/i.test(lead), moved = !!amount && /^\D/.test(amount[2]);
+  const amount = AMOUNT.exec(value), after = amount ? value.slice(amount[0].length) : '', lead = amount ? /^(?:[\s,![\]]|(?:major|unforgivable)\b)*/i.exec(after)[0] : '';
+  const rest = after.slice(lead.length), marked = /major|unforgivable/i.test(lead), moved = !!amount && /^\D/.test(amount[2]);
   // Only a bracket, a "|", a dash or a colon after a number starts the reason: "3 wounds" is text.
   // A signed number is a change, so the words right after it are its reason too.
   const plain = moved && /^[\p{L}"'“‘«]/u.test(rest);
   if (amount && (plain || /^(?:[(|;]|\.?$)/.test(rest) || moved && marked || (moved || !rest.includes('(')) && /^(?:[:—–]|-\s)/.test(rest))) {
     value = squash(amount[2]);
-    major = !!amount[1] || marked || lead.includes('!');
-    const notes = notesOf(rest.replace(/^(?:points?|pts?)\b\.?/i, '')).map(withoutMajor);
-    major ||= notes.some(item => item.major);
+    grave = /unforgivable/i.test(`${amount[1] ?? ''} ${lead}`);
+    const parts = notesOf(rest.replace(/^(?:points?|pts?)\b\.?/i, '')).map(item => { const left = item.replace(GRAVE, ''); grave ||= left !== item; return left; });
+    const notes = parts.map(withoutMajor);
+    major = !!amount[1] || marked || lead.includes('!') || grave || notes.some(item => item.major);
     reason = notes.map(item => item.note).filter(Boolean).join('; ');
   } else {
     const bracket = tailBracket(value), split = bracket ? null : /^([^—–:]*?\d[^—–:]*?)\s*(?:—|–|:|\s-\s)\s*(.+)$/.exec(value);
     if (bracket) { reason = bracket.inside; value = bracket.before; }
     else if (split) { value = squash(split[1]); reason = squash(split[2]); }
-    major = /^major\W*$/i.test(value);
+    // "unforgivable (you killed her brother)" says all there is to say.
+    const left = value.replace(GRAVE, '');
+    grave = left !== value;
+    if (grave) reason = [left, reason].filter(Boolean).join('; ');
+    major = grave || /^major\W*$/i.test(value);
   }
   let delta = null, target = null;
   // A delta in the brackets wins over a written total: "45/100 (+5 reason)" is +5.
@@ -278,7 +317,8 @@ function changeValue(raw) {
   if (target !== null && target > 1e6) target = null;
   // A text field keeps the words as they were written.
   const text = delta === null && target === null ? value : plain || stepped ? said : '';
-  return { delta, target, text, reason: clip(realReason(reason.replace(/^[,;:\s]+/, '')), BONDS_LIMITS.reason), major, ...(target !== null && !value.includes('/') ? { bare: true } : {}) };
+  const total = delta === null && target === null ? signedTotal(value) : null;
+  return { delta, target, text, reason: clip(realReason(reason.replace(/^[,;:\s]+/, '')), BONDS_LIMITS.reason), major, ...(grave ? { unforgivable: true } : {}), ...(total === null ? {} : { total }), ...(target !== null && !value.includes('/') ? { bare: true } : {}) };
 }
 // "Affection 60, Trust 55 (childhood friends)", also as "+60", "[60]", "60/100", "Affection 60 and
 // Trust 55", with a reason behind each number, or with one after a dash or a comma.
@@ -370,7 +410,7 @@ function bondOps(body, dropped) {
     for (const part of apart.split(/\s*[|;]\s*/)) {
       const last = parts.at(-1) ?? '';
       // "Trust +4 (he smiled; a little)" and "Trust +4 | major | reason" are one change.
-      if (last && !PIECE.test(part) && (last.split('(').length > last.split(')').length || !last.includes('(') || /^major\b/i.test(part))) parts[parts.length - 1] += `; ${part}`;
+      if (last && !PIECE.test(part) && (last.split('(').length > last.split(')').length || !last.includes('(') || /^(?:major|unforgivable)\b/i.test(part))) parts[parts.length - 1] += `; ${part}`;
       else parts.push(part);
     }
     for (const part of parts) {
@@ -425,10 +465,11 @@ function isStep(field, current, said) {
   return said === 0 || said <= current && (current - said > STEPS.major * scale ? said <= STEPS.major * scale : field.type === 'meter' && said <= STEPS.reply * scale);
 }
 // How much of a requested change counts, and why less, if less.
-export function countedChange({ field, current, requested, major = false, log = [], at }) {
+export function countedChange({ field, current, requested, major = false, unforgivable = false, log = [], at }) {
   if (!finite(requested) || requested === 0) return { applied: 0, limit: '', major: false };
   const up = requested > 0, scale = field.type === 'meter' ? field.max / 100 : 1;
   const mine = log.filter(entry => entry.kind === 'change' && fold(entry.field) === fold(field.label) && entry.at <= at);
+  if (field.type === 'standing') return standingChange({ current, requested, major, unforgivable, log: mine, at, window: BONDS_WINDOW, cooldown: MAJOR_COOLDOWN });
   const majorFree = major && !mine.some(entry => entry.major && entry.at > at - MAJOR_COOLDOWN);
   let limit = major && !majorFree ? 'cooldown' : '';
   // The step is for the whole reply: earlier lines and blocks of this reply for this field use it up.
@@ -460,7 +501,7 @@ export const valueOf = (person, field) => {
   // An empty text for a number: the author left it to the story, whatever an older chat started at.
   const value = finite(stored) ? stored : finite(first) && stored !== '' ? first : null;
   // A meter whose maximum the author lowered reads as full, never beyond it.
-  return value === null || field.type !== 'meter' ? value : Math.max(0, Math.min(field.max, value));
+  return value === null ? value : within(field, value);
 };
 // Moved by the story before it ever got a first number: all it holds is what those changes added up to.
 export function unstarted(person, field) {
@@ -527,15 +568,16 @@ const FIRST = 'First impression';
 const startsFirst = ops => { const at = ops.findIndex(op => op?.op === 'change'); return at < 0 ? ops : [...ops.slice(0, at), ...ops.slice(at).filter(op => op?.op === 'known'), ...ops.slice(at).filter(op => op?.op !== 'known')]; };
 function startAt(person, field, value) {
   // Nobody starts at the top.
-  const first = round1(field.type === 'meter' ? Math.max(0, Math.min(field.max * START_CEILING, value)) : Math.max(-1e6, Math.min(1e6, value)));
+  const first = round1(field.type === 'standing' ? clampStanding(value, STANDING_RULES.start) : field.type === 'meter' ? Math.max(0, Math.min(field.max * START_CEILING, value)) : Math.max(-1e6, Math.min(1e6, value)));
   setValue(person, field, first);
   return `${field.label} ${first}`;
 }
 // onReply(index, view): called after each update that counted, for the history below.
 export function projectBonds(stored, replies, { fields = [], absorbed = [], tail = null, playerNames = [], onReply = null } = {}) {
-  const tracked = bondFields(fields, stored?.base);
+  // kept: Standing is switched off, and what is known of it only stays with the people.
+  const { tracked, shown: showing, kept: keeping } = chatFields(fields, stored), quiet = field => keeping && field.type === 'standing';
   const view = {
-    fields: tracked,
+    fields: showing, kept: keeping,
     people: underNewNames(normalizeBondPeople(stored?.people || []), tracked).map(person => ({ ...person, values: { ...person.values }, log: person.log.map(entry => ({ ...entry })) })),
     events: [], held: [], lastUpdate: null, dropped: 0, limited: 0, unexplained: 0,
   };
@@ -567,6 +609,7 @@ export function projectBonds(stored, replies, { fields = [], absorbed = [], tail
       same.requested = round1(same.requested + entry.requested); same.applied = round1(same.applied + entry.applied);
       if (entry.reason && !same.reason.includes(entry.reason)) same.reason = clip(`${same.reason}; ${entry.reason}`, BONDS_LIMITS.reason);
       if (entry.major) same.major = true;
+      if (entry.unforgivable) { same.unforgivable = true; same.limit = entry.limit; }
       if (entry.limit) same.limit ||= entry.limit;
     } else {
       // Starting numbers on lines of their own are one first impression.
@@ -585,7 +628,7 @@ export function projectBonds(stored, replies, { fields = [], absorbed = [], tail
       // What the newer entry gained since its own first number.
       const own = valueOf(kept, field), gained = other.log.filter(entry => entry.kind === 'change' && fold(entry.field) === fold(field.label) && finite(entry.applied)).reduce((sum, entry) => sum + entry.applied, 0);
       const next = own === null ? said : round1(own + (finite(field.start) && !other.log.some(entry => entry.kind === 'known') ? said - field.start : gained));
-      setValue(kept, field, field.type === 'meter' ? Math.max(0, Math.min(field.max, next)) : next);
+      setValue(kept, field, within(field, next));
     }
     kept.log = [...kept.log, ...other.log].sort((a, b) => a.at - b.at); trimLog(kept.log);
     view.people.splice(view.people.indexOf(other), 1);
@@ -640,7 +683,7 @@ export function projectBonds(stored, replies, { fields = [], absorbed = [], tail
           if (moved !== null && !unstarted(person, field)) { late = true; continue; }
           given.add(field); set.push(startAt(person, field, item.value));
           // What moved them before their first number was given counts on top of it.
-          if (moved) setValue(person, field, round1(Math.min(field.max ?? Infinity, valueOf(person, field) + moved)));
+          if (moved) setValue(person, field, round1(within(field, valueOf(person, field) + moved)));
         }
         if (!set.length) { if (late) event('known-late', at); else view.dropped++; continue; }
         if (fresh) view.people.push(person);
@@ -649,7 +692,7 @@ export function projectBonds(stored, replies, { fields = [], absorbed = [], tail
         continue;
       }
       // "Juno.Trust (major): +4" marks the change, not another field.
-      const label = op.field.replace(/^major\s+|\s*[([]?\bmajor\b[)\]]?$/gi, ''), field = findField(tracked, op.field) ?? findField(tracked, label);
+      const label = op.field.replace(/^(?:major|unforgivable)\s+|\s*[([]?\b(?:major|unforgivable)\b[)\]]?$/gi, ''), field = findField(tracked, op.field) ?? findField(tracked, label);
       if (!field) { view.dropped++; continue; }
       if (!numeric(field)) {
         const text = clip(op.text || (op.target ?? op.delta ?? ''), BONDS_LIMITS.text);
@@ -660,33 +703,42 @@ export function projectBonds(stored, replies, { fields = [], absorbed = [], tail
         person.updatedAt = at; changed = true;
         continue;
       }
-      if (op.delta === null && op.target === null) { view.dropped++; continue; }
+      const overall = field.type === 'standing', marked = label !== op.field && fold(field.label) === fold(label);
+      const gravely = overall && (op.unforgivable === true || marked && /unforgivable/i.test(op.field)), grave = gravely && !(op.delta > 0);
+      // Nothing unforgivable is a great deed.
+      const major = (op.major || marked) && (grave || !gravely);
+      // A title is no reason: "35 (Familiar)" only says it again.
+      const reason = overall && isTitle(op.reason, field.titles) ? '' : op.reason, total = overall ? op.total ?? op.target : op.target;
+      if (op.delta === null && total === null && !grave) { view.dropped++; continue; }
       // A total for a tracker nobody has given them yet is where they start.
       const known = valueOf(person, field), current = known ?? 0;
-      if (known === null && op.delta === null) {
-        if (op.bare && !op.target) continue;
-        if (!op.reason) { view.unexplained++; continue; }
+      if (known === null && op.delta === null && !grave) {
+        if (op.bare && !op.target && !overall) continue;
+        if (!reason) { if (!quiet(field)) view.unexplained++; continue; }
         if (fresh) view.people.push(person);
-        note(person, { at, kind: 'known', field: '', text: startAt(person, field, op.target), reason: op.reason });
+        note(person, { at, kind: 'known', field: '', text: startAt(person, field, total), reason });
         person.updatedAt = at; changed = true;
         continue;
       }
-      const requested = round1(op.delta ?? (op.bare && isStep(field, current, op.target) ? op.target : op.target - current));
+      // What cannot be forgiven has one size, whatever number stands beside it.
+      const requested = grave ? -Math.max(1, Math.abs(op.delta ?? 0)) : overall ? askedStanding({ ...op, major }, current) : round1(op.delta ?? (op.bare && isStep(field, current, op.target) ? op.target : op.target - current));
       if (!requested) continue;
-      if (!op.reason) { view.unexplained++; continue; }
-      const result = countedChange({ field, current, requested, major: op.major || label !== op.field && fold(field.label) === fold(label), log: person.log, at });
+      if (!reason) { if (!quiet(field)) view.unexplained++; continue; }
+      const result = countedChange({ field, current, requested, major, unforgivable: grave, log: person.log, at });
       // Nothing counted: kept for the status line, not in the person's history.
       if (!result.applied) {
+        if (quiet(field)) continue;
         view.limited++;
-        view.held.push({ at, name: person.name, field: field.label, requested, reason: op.reason, limit: result.limit || 'budget' });
+        view.held.push({ at, name: person.name, field: field.label, requested, reason, limit: result.limit || 'budget' });
         if (view.held.length > 20) view.held.shift();
         continue;
       }
       if (fresh) view.people.push(person);
       setValue(person, field, round1(current + result.applied));
-      const entry = { at, kind: 'change', field: field.label, requested, applied: result.applied, reason: op.reason };
+      const entry = { at, kind: 'change', field: field.label, requested, applied: result.applied, reason };
       if (result.major) entry.major = true;
-      if (result.limit) { entry.limit = result.limit; view.limited++; }
+      if (result.unforgivable) entry.unforgivable = true;
+      if (result.limit) { entry.limit = result.limit; if (!isRaised(entry) && !quiet(field)) view.limited++; }
       note(person, entry);
       person.updatedAt = at; changed = true;
     }
@@ -747,18 +799,18 @@ function asOf(person, at, fields) {
 // the reply at that place. What a save already took in is undone from each person's own history.
 // last: the place of the chat's last reply.
 export function bondsHistory(stored, replies, { last = Infinity, ...options } = {}) {
-  const list = Array.isArray(replies) ? replies : [], taken = takenIn(options.absorbed, list), base = underNewNames(normalizeBondPeople(stored?.people || []), bondFields(options.fields, stored?.base)), states = [], tail = options.tail?.index;
+  const list = Array.isArray(replies) ? replies : [], taken = takenIn(options.absorbed, list), { tracked } = chatFields(options.fields, stored), base = underNewNames(normalizeBondPeople(stored?.people || []), tracked), states = [], tail = options.tail?.index;
   let saved = Number.isSafeInteger(tail) && options.tail.keys?.length && tail <= last ? tail : -1;
   for (const reply of list) if (reply && taken.has(reply.key) && reply.index > saved) saved = reply.index;
   // What the author changed by hand stands from the reply it was changed at.
   for (const person of base) for (const entry of person.log) if (entry.kind === 'edit' && entry.at - 1 > saved) saved = Math.min(last, entry.at - 1);
-  const { fields } = projectBonds(stored, list, { ...options, onReply(index, view) {
+  const { fields, kept } = projectBonds(stored, list, { ...options, onReply(index, view) {
     if (states.at(-1)?.index === index) states.pop();
-    states.push({ index, people: view.people.map(asLeft) });
+    states.push({ index, people: shownPeople(view).map(asLeft) });
   } });
-  const start = base.map(asLeft), earlier = new Map(), before = index => {
-    const people = base.map(person => asOf(person, index + 1, fields)).filter(Boolean), since = list.filter(reply => reply && reply.index <= index && !taken.has(reply.key));
-    return (since.length ? projectBonds({ ...stored, people }, since, { ...options, absorbed: [] }).people : people).map(asLeft);
+  const start = shownPeople({ people: base, kept }).map(asLeft), earlier = new Map(), before = index => {
+    const people = base.map(person => asOf(person, index + 1, tracked)).filter(Boolean), since = list.filter(reply => reply && reply.index <= index && !taken.has(reply.key));
+    return shownPeople({ people: since.length ? projectBonds({ ...stored, people }, since, { ...options, absorbed: [] }).people : people, kept }).map(asLeft);
   };
   return { fields, at(index) {
     if (index < saved) {
@@ -771,13 +823,15 @@ export function bondsHistory(stored, replies, { last = Infinity, ...options } = 
   } };
 }
 
-// Changes the story asked for that counted for less, in words.
+// Changes the story asked for that counted for less, or for more, in words.
 export const LIMIT_TEXT = Object.freeze({
   cap: 'more than one reply can move it',
   budget: 'it already moved as much as it can over the last few replies',
   top: 'it is already high, so rises count for less',
   cooldown: 'a turning point already counted for this recently',
   range: 'it reached the end of its range',
+  harm: `serious harm costs at least ${STANDING_RULES.harm[0]} points`,
+  unforgivable: 'something that cannot be forgiven costs two titles at once',
 });
 export const shown = value => finite(value) ? (Number.isInteger(value) ? String(value) : value.toFixed(1).replace(/\.0$/, '')) : String(value ?? '');
 export const signed = value => (value > 0 ? '+' : value < 0 ? '−' : '±') + shown(Math.abs(value));
@@ -797,8 +851,21 @@ export function startingPeople(people, cast) {
   return found;
 }
 function personLine(person, fields) {
-  const parts = fields.map(field => { const value = valueOf(person, field); return `${field.label} ${numeric(field) && value !== null ? `${Math.round(value)}${field.type === 'meter' ? `/${field.max}` : ''}` : value || (numeric(field) ? 'not set' : 'no words yet')}${unstarted(person, field) ? ' (first number not set)' : ''}`; });
+  const parts = fields.map(field => { const value = valueOf(person, field); if (field.type === 'standing' && value !== null) return `${field.label} ${standingShown(value)} (${titleOf(value, field.titles)}${unstarted(person, field) ? ', first number not set' : ''})`; return `${field.label} ${numeric(field) && value !== null ? `${Math.round(value)}${field.type === 'meter' ? `/${field.max}` : ''}` : value || (numeric(field) ? 'not set' : 'no words yet')}${unstarted(person, field) ? ' (first number not set)' : ''}`; });
   return `${person.name}: ${parts.join(', ')}`;
+}
+// Standing for the story: what it is, with the chat's own titles, and what moves it.
+const NEUTRAL_TITLE = 4;
+function standingMeaning({ label, min, max, titles }, name) {
+  const from = titles.map((title, i) => `${title} ${(i - NEUTRAL_TITLE) * STANDING_RULES.tier}`).filter((_, i) => i !== NEUTRAL_TITLE).join(', ');
+  return `- ${label}: where ${name} stands with them all in all, from ${min} to ${max}. It weighs the trackers, what happened between them, how ${name} treated them and theirs, and how they met. Titles begin at ${from}; less than ${STANDING_RULES.tier} either way is ${titles[NEUTRAL_TITLE]}.`;
+}
+function standingMoves({ label }, name) {
+  const { reply, deed, harm } = STANDING_RULES;
+  return [
+    `- ${label} starts at 0 for a stranger, about 20 for someone ${name} just saved, about -20 for someone ${name} robbed, further out for old friends, family or enemies.`,
+    `- It follows deeds, by 1 to ${reply} a reply: an insult costs 1 to ${reply}, and kind words alone do not raise it reply after reply. Saving their life: up to +${deed} major. Serious harm: -${harm[0]} to -${harm[1]} major. What cannot be forgiven, such as killing someone they love, costs two titles: Name.${label}: -50 unforgivable (what happened). Mark a deed once, when it happens, and not if their first number holds it already.`,
+  ];
 }
 // What the story model receives each reply while Bonds tracking is on.
 export function bondsPrompt(view, { user = '', present = [], naming = false } = {}) {
@@ -811,15 +878,16 @@ export function bondsPrompt(view, { user = '', present = [], naming = false } = 
   // People in the scene with no bond yet are listed too, so the story sees them as someone who can have one.
   const starting = startingPeople(view.people, here.map(item => ({ name: item, present: true }))).slice(0, PROMPT.people);
   const listed = ranked.slice(0, Math.max(PROMPT.people - starting.length, ranked.filter(person => here.some(item => sameOne(item, person.name))).length));
-  const lines = [];
-  for (const person of listed) {
+  const lines = [], people = shownPeople({ ...view, people: listed });
+  for (const person of people) {
     lines.push(personLine(person, fields));
     const recent = person.log.filter(entry => entry.kind !== 'edit' && (!entry.field || findField(fields, entry.field))).slice(-BONDS_LIMITS.recent);
     if (recent.length) lines.push(`- Recent: ${recent.map(entry => entry.kind === 'known' ? `reply ${entry.at} first numbers (${entry.reason})` : entry.kind === 'set' ? `reply ${entry.at} ${entry.field} became ${entry.text}` : `reply ${entry.at} ${entry.field} ${signed(entry.applied)} (${entry.reason})`).join('; ')}`);
   }
   for (const person of starting) lines.push(`${person.name}: in the scene, ${fields.some(numeric) ? 'no numbers' : 'nothing written'} yet`);
-  const counted = fields.filter(numeric), measured = field => `- ${field.label}${field.type === 'text' ? ' (a few words)' : field.type === 'list' ? ' (a list)' : field.type === 'number' ? ' (a count)' : ''}: ${meaningFor(field, name)}`;
-  const first = counted.slice(0, 6).map(field => `${field.label} [number]`).join(', ') + (counted.length > 6 ? ', …' : '');
+  const counted = fields.filter(numeric), overall = fields.find(field => field.type === 'standing'), felt = counted.filter(field => field !== overall);
+  const measured = field => field === overall ? standingMeaning(field, name) : `- ${field.label}${field.type === 'text' ? ' (a few words)' : field.type === 'list' ? ' (a list)' : field.type === 'number' ? ' (a count)' : ''}: ${meaningFor(field, name)}`;
+  const first = [...felt.slice(0, 6).map(field => `${field.label} [number]`), ...(felt.length > 6 ? ['…'] : []), ...(overall ? [`${overall.label} [number]`] : [])].join(', ');
   return [
     `Bonds tracking: how each other character feels about ${name}, carried between replies. Feelings only: never clothing, posture or place.`,
     '<Current_Bonds>',
@@ -827,15 +895,18 @@ export function bondsPrompt(view, { user = '', present = [], naming = false } = 
     '</Current_Bonds>',
     fields.some(field => field.type === 'meter') ? `What each tracker measures${counted.length < fields.length ? '. A number goes' : ','} from 0 (none of it) to its maximum (as strong as it gets):` : 'What each tracker measures:',
     ...fields.map(measured),
-    'How bonds move, the same way for every tracker:',
+    `How bonds move${felt.length || !overall ? `, the same way for every tracker${overall ? ` but ${overall.label}` : ''}` : ''}:`,
     ...(counted.length ? [
       `- First numbers: when a character with no numbers yet first deals with ${name}, and wherever a tracker is still "not set", write a Start line with a number for each. Take them from who that character is: their temper, their place in the world, and what they already know of, heard about or lived through with ${name}. No two characters start alike: a wary guard, a curious child, an old friend and a sworn enemy each begin somewhere else.`,
       `- Every reply, check each character who dealt with ${name}: what passed between them, and what did it leave that character feeling? Move the trackers it touched, up or down, and leave the others. A real exchange, such as help, teasing, shared work, a confidence, rudeness or worry, usually moves one of them by 1 or 2. Someone who only stood by, or an exchange with nothing personal in it, moves nothing.`,
+    ] : []),
+    ...(felt.length ? [
       '- Small talk, a compliment, one favour or a shared meal is worth 1, at most 2. The same kind of gesture again earns less, and one that is expected earns nothing. A lie, a threat, cruelty or help that cost something is worth 3 to 5.',
       '- One reply moves a tracker by 5 at most. Only a real turning point, such as a rescue, a confession or a betrayal, goes further, up to 15: mark it rarely, with the word major right after the number: Name.Field: +8 major (what happened).',
       '- The higher a number already is, the harder it is to raise. Strangers do not become close within a scene, and nobody reaches the top in a day.',
-      ...(counted.some(field => field.type === 'meter' && field.max !== 100) ? ['- These amounts are for a tracker out of 100. Scale them for one with another maximum.'] : []),
+      ...(felt.some(field => field.type === 'meter' && field.max !== 100) ? ['- These amounts are for a tracker out of 100. Scale them for one with another maximum.'] : []),
     ] : []),
+    ...(overall ? standingMoves(overall, name) : []),
     ...(counted.length < fields.length ? ['- A tracker kept in words is written once the story shows it, and again only when it changes, with the reason.'] : []),
     `When something changed, add this ${BLOCK_PLACEMENT}, inside an HTML comment the reader never sees, one line for each change, with the reason in brackets:`,
     '<!--',

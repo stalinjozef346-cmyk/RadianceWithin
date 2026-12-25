@@ -2,7 +2,7 @@ import { card, esc, bdi, field, icon } from './ui.js';
 import { currencyHint } from './world-currency.js';
 import { QUEST_STATUSES, QUEST_KINDS, GIVER_KINDS, REWARD_MODES, QUEST_LIMITS, cleanQuestText, normalizeQuests, getQuests, setQuests, questProgress, questView, withQuestProgress } from './quest-model.js';
 import { bondsView } from './bonds-panels.js';
-import { bondsTracked, signed } from './bonds-model.js';
+import { bondsTracked, shownPeople, signed } from './bonds-model.js';
 import { OWN_GOAL, dueShown, questBond, questsHost, questsProjection, questsPrompt } from './quest-tracking.js';
 import { systemOn } from './systems.js';
 import { worldView } from './world-panels.js';
@@ -34,7 +34,7 @@ const statusLabel = record => record.status === 'ready' ? 'Ready to report' : la
 const rewardLabel = record => record.reward.mode === 'unspecified' ? 'Not specified' : record.reward.mode === 'none' ? record.kind === 'chore' ? 'No reward, just helping out' : 'No reward offered' : record.reward.text;
 // Everyone's bonds in this chat, or null while Bonds is not tracked here.
 function bondPeople(state) {
-  try { return state.nativeMode && bondsTracked(state.values) ? bondsView(state).people : null; } catch { return null; }
+  try { return state.nativeMode && bondsTracked(state.values) ? shownPeople(bondsView(state)) : null; } catch { return null; }
 }
 // The story time now, for what is left of a deadline. The window brings it with the journal.
 function storyNow(state) {

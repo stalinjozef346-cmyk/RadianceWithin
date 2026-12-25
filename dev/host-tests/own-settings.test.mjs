@@ -176,7 +176,9 @@ test('chats of 0.4.2 keep everybody’s bond numbers in a branch, with one set o
     h.st.characterId = at; h.st.chat = story();
     const { bridge, v } = await page(h), view = projectBonds(storedBonds(v), bridge.readBonds().replies, { fields: v['blockFields.bonds'] });
     h.close();
-    return Object.fromEntries(view.fields.map(field => [field.label, valueOf(view.people[0], field)]));
+    // Standing is newer than these chats: it is there, and nobody has a number for it yet.
+    assert.equal(valueOf(view.people[0], view.fields.find(field => field.type === 'standing')), null);
+    return Object.fromEntries(view.fields.filter(field => field.type !== 'standing').map(field => [field.label, valueOf(view.people[0], field)]));
   };
   let h = await old(start(40, 30), start(20, 30));
   assert.deepEqual(await numbers(h, 0), { Affection: 43, Trust: 30 });
