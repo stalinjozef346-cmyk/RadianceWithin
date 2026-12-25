@@ -1,11 +1,14 @@
-// The preset versions bundled with the extension: one engine and chain of thought with two writing
-// styles. The first is the default; the second has the shorter style and is offered as an option.
+// The preset versions bundled with the extension. The first is the default. Radiant Rays is a lighter
+// preset with an engine, chain of thought and writing style of its own; the Experimental version has
+// the default's engine with a shorter writing style.
 const holoEngine = 'Radiance Within Holo Alpha 1 - Core Engine and CoT.json';
 export const RELEASES = Object.freeze([
   Object.freeze({ id: 'builtin-holo-alpha-1', name: 'Radiance Within Holo Alpha 1', engineName: holoEngine,
     styleName: 'Radiance Within Holo Alpha 1 - Writing Style.txt', note: 'The full writing style' }),
+  Object.freeze({ id: 'builtin-radiant-rays-3.4', name: 'Radiant Rays V3.4', engineName: 'Radiant Rays V3.4 - Core Engine and CoT.json',
+    styleName: 'Radiant Rays V3.4 - Writing Style.txt', note: 'This preset is a lighter version, aimed at weaker LLMs like GLM' }),
   Object.freeze({ id: 'builtin-holo-alpha-1-experimental', name: 'Radiance Within Holo Alpha 1 Experimental', engineName: holoEngine,
-    styleName: 'Radiance Within Holo Alpha 1 Experimental - Writing Style.txt', note: 'A shorter writing style, with the same engine and reasoning' }),
+    styleName: 'Radiance Within Holo Alpha 1 Experimental - Writing Style.txt', note: 'Holo Alpha 1 with a shorter writing style, the same engine and reasoning' }),
 ]);
 export const releaseName = RELEASES[0].name;
 export const engineName = RELEASES[0].engineName;
@@ -16,7 +19,9 @@ export const olderReleaseNames = Object.freeze(['Radiance Within v3.2.1']);
 export const sourceHashes = Object.freeze({
   [engineName]: '7600e5233023e2f1cb922732bc17609f2a1f4637d2691605797177f0572273a1',
   [styleName]: 'c03d8986ec01b24304b2c5c1707367932b13a2acf95607d48cb4e65ecc4ed6b1',
-  [RELEASES[1].styleName]: '8debc60ee55b98213c689ec4cd3fd1ad7df873e45ac94124172a57d73510ba92',
+  'Radiant Rays V3.4 - Core Engine and CoT.json': 'fc7e8cb998a469ba2910e035f574d5a79f37c143c022e011b028fa168a569cf5',
+  'Radiant Rays V3.4 - Writing Style.txt': '6073fdea5e9f95cc99467e6b5948df7ebd9d4550d5aa7ee6c094797e31b72876',
+  'Radiance Within Holo Alpha 1 Experimental - Writing Style.txt': '8debc60ee55b98213c689ec4cd3fd1ad7df873e45ac94124172a57d73510ba92',
 });
 export const storyTypes = Object.freeze(['normal', 'continue', 'swipe', 'regenerate']);
 const prefix = 'radiance-within-holo-';

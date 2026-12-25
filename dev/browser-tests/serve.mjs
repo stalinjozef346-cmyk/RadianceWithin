@@ -11,7 +11,8 @@ const ui = resolve(here, variant === 'baseline' ? '../../megumin-ui/dist' : '../
 const ticket = randomUUID();
 const types = { '.html':'text/html', '.js':'text/javascript', '.css':'text/css', '.png':'image/png', '.woff2':'font/woff2', '.json':'application/json', '.txt':'text/plain; charset=utf-8' };
 const extensionFiles = new Set(['map-witness.js','sha256.js','story-runtime-approvals.js','story-runtime-context.js','story-language.js',
-  'story-runtime-witness.js','release/Radiance Within Holo Alpha 1.json','release/Radiance Within Holo Alpha 1 Experimental.json','release/contract.js','release/engine-format.js',
+  'story-runtime-witness.js','release/Radiance Within Holo Alpha 1.json','release/Radiance Within Holo Alpha 1 Experimental.json','release/Radiant Rays V3.4.json','release/sources/Radiant Rays V3.4 - Core Engine and CoT.json','release/sources/Radiant Rays V3.4 - Writing Style.txt',
+  'release/contract.js','release/engine-format.js',
   'release/frame.js','release/version-store.js','release/sources/Radiance Within Holo Alpha 1 - Core Engine and CoT.json',
   'release/sources/Radiance Within Holo Alpha 1 - Writing Style.txt','release/sources/Radiance Within Holo Alpha 1 Experimental - Writing Style.txt']);
 let origin;

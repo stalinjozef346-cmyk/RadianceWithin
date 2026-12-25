@@ -177,11 +177,19 @@ test('versions: built-in by default, import, switch, rename, keep the style, del
   assert.equal(damaged.active().engine.p2, '');
 });
 
-test('both bundled versions can be used, the longer one by default, with one engine and a style each', async () => {
+test('the three bundled versions can be used, the first one by default, each with its own style and engine', async () => {
   const store = memoryStore();
   await store.ensureLoaded();
-  const [full, short] = BUILTINS;
-  assert.deepEqual(store.state().versions.map(v => [v.label, v.active]), [['Radiance Within Holo Alpha 1', true], ['Radiance Within Holo Alpha 1 Experimental', false]]);
+  const [full, rays, short] = BUILTINS;
+  assert.deepEqual(store.state().versions.map(v => [v.label, v.active]), [['Radiance Within Holo Alpha 1', true], ['Radiant Rays V3.4', false], ['Radiance Within Holo Alpha 1 Experimental', false]]);
+  // Radiant Rays is a preset of its own: its engine, its reasoning and its style, and it leaves as its own files.
+  assert.ok(store.setActive(rays.id));
+  assert.match(rays.note, /lighter version, aimed at weaker LLMs like GLM/);
+  for (const key of ['p1', 'p3', 'p4', 'p5', 'p6', 'cot']) assert.notEqual(store.active().engine[key], builtin.engine[key], key);
+  assert.ok(store.state().versions[1].stats.tokens < store.state().versions[2].stats.tokens * 0.9);
+  const files = store.exportFiles(rays.id);
+  assert.deepEqual([files.engineName, files.styleName, JSON.parse(files.engineText).label], [rays.engineFile, rays.styleFile, rays.label]);
+  for (const [name, text] of [[files.engineName, files.engineText], [files.styleName, files.styleText]]) assert.equal(text, await readFile(new URL(name, sources), 'utf8'));
   assert.ok(store.setActive(short.id));
   assert.equal(store.active().label, short.label);
   assert.equal(store.active().engine, store.get(full.id) && builtin.engine);
@@ -199,6 +207,12 @@ test('the built-in loader checks the release checksums, with a pure SHA-256 wher
   const store = createVersionStore({ read: () => null, write: () => {}, loadBuiltin: () => loadBuiltinSources(sources, bad) });
   assert.equal(await store.ensureLoaded(), false);
   assert.match(store.state().builtinError, /checksum/);
+  // A missing file of another preset leaves only that one out, and Dev mode names it.
+  const partly = createVersionStore({ read: () => ({ activeId: 'builtin-radiant-rays-3.4' }), write: () => {}, loadBuiltin: () => loadBuiltinSources(sources, async url => String(url).includes('Radiant%20Rays') ? new Response('', { status: 404 }) : fileFetch(url)) });
+  assert.equal(await partly.ensureLoaded(), true);
+  assert.deepEqual(partly.state().versions.map(v => v.id), ['builtin-holo-alpha-1', 'builtin-holo-alpha-1-experimental']);
+  assert.match(partly.state().builtinError, /^Radiant Rays V3\.4 could not be read/);
+  assert.equal(partly.active().label, 'Radiance Within Holo Alpha 1');
   const original = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
   Object.defineProperty(globalThis, 'crypto', { value: {}, configurable: true });
   try {

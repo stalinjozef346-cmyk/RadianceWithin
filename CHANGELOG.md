@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.3 (2026-12-25)
+
+- A new preset comes with the extension: **Radiant Rays V3.4**. It is a lighter version, aimed at weaker LLMs like GLM, with about 42,500 tokens instead of 53,800. Choose it on the Preset page of Radiance Within with "Use this preset". Radiance Within Holo Alpha 1 is still the preset you start with, and nothing changes until you pick another one.
+- If the files of one of the other presets are missing or damaged, only that preset is left out, and Dev mode names it. Before, none of them loaded.
+- When SillyTavern's server is not running, the Radiance Within window no longer opens empty with a Close button that does nothing. It says that it could not load, and it closes.
+
+All tests passed on this version. Radiant Rays V3.4 was tried in SillyTavern with one real story reply, the first of a new chat: the AI received the whole preset, and World State, abilities, seeds, a character's thought and the dialogue color were recorded. That reply came from a strong model. The preset has not been tried with GLM or another weaker model here, so reports about it are welcome. The window that could not load was tested with a simulated page only.
+
+If you find a mistake, please open an issue and say what the reply contained and what the extension showed.
+
 ## 0.6.2 (2026-12-25)
 
 - Character State can now stand in the World State window. On the Settings page or the Blocks page of Radiance Within, choose "Under each reply" (as before) or "In the World State window", where it is a tab of its own with the thoughts and bonds of the newest reply. Both cost the same tokens: the bar is drawn by the extension, and the AI writes the thoughts and bonds either way. To save tokens, switch off the parts you do not use, such as Character thoughts or Bonds.

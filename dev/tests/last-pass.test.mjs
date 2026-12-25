@@ -151,7 +151,7 @@ test('Dev mode says that a preset made of [[tags]] needs no install; the Preset 
   for (const action of ['use', 'read', 'export', 'rename', 'remove', 'import']) assert.match(live, new RegExp(`data-action="dev:${action}"`), action);
   assert.doesNotMatch(live, /dev:compare|What changed|How a version is read|dev:follow/);
   const page = renderStory('preset', state);
-  assert.match(page, /<h2>Writing styles<\/h2><\/div>/, 'the title stands alone');
+  assert.match(page, /<h2>Presets<\/h2><\/div>/, 'the title stands alone');
   assert.match(page, /data-action="dev:use" data-id="b2"/);
   assert.doesNotMatch(page, /Preset version|Both come with the extension/);
 });

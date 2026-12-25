@@ -133,3 +133,20 @@ test('the old choice to follow another extension is taken out of the settings, t
     assert.deepEqual(extensionSettings['Megumin-Suite'], other, 'the other extension keeps its own settings');
   }
 });
+
+test('a workspace that could not load (SillyTavern’s server was off) says so and can still be closed', async () => {
+  const h = await mount({ characters: characters() });
+  const { frame, dialog } = await h.open();
+  // The browser shows its own error page in the frame: a page of another origin, where every read throws.
+  const blocked = () => { throw new DOMException('Blocked a frame from accessing a cross-origin frame.', 'SecurityError'); };
+  frame.contentWindow = new Proxy({}, { get: blocked, has: blocked });
+  for (const loaded of frame.listeners.load) loaded();
+  assert.match(dialog.children[0].children[0].textContent, /could not load\. Check that SillyTavern is still running/);
+  h.close();
+  assert.equal(h.document.body.children.some(node => node.id === 'radiance-within-dialog'), false, 'closed');
+  const again = await h.open();
+  assert.ok(again.bridge, 'and it opens again');
+  for (const loaded of again.frame.listeners.load) loaded();
+  assert.equal(again.status, 'Radiance Within');
+  h.close();
+});

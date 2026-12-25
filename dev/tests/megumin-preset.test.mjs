@@ -119,6 +119,13 @@ test('The player’s pronouns and language reach their tags with every version; 
       assert.equal(handed.has(tag), false);
     }
   }
+  // A bundled preset with an engine of its own sends that engine, not the first one's.
+  assert.ok(store.setActive('builtin-radiant-rays-3.4'));
+  const rays = store.active(), sent = cards();
+  await live.fillMegumin(sent);
+  assert.notEqual(rays.engine.p1, builtin.engine.p1);
+  assert.ok(allText(sent).includes(rays.engine.p1.trim().slice(0, 60)) && allText(sent).includes(rays.engine.cot.trim().slice(0, 60)));
+  assert.equal(live.innerChatter(), rays.engine.npc_inner_chatter.trim());
   personal = null;
   const without = cards(), handed = await live.fillMegumin(without);
   assert.equal(at(without, '[[Language]]'), `${MEGUMIN_TAGS.indexOf('[[Language]]')}\nend`);

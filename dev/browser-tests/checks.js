@@ -197,7 +197,7 @@ async function run() {
     await nav('preset','devmode');
     await ready(() => page().querySelector('.dm-version') || page().querySelector('.callout.warning'));
     expect(!page().querySelector('.dm-page .callout.warning'), 'Dev mode reported: ' + page().querySelector('.dm-page .callout.warning')?.textContent);
-    expect(all('.dm-version').length === 2 && /Holo Alpha 1/.test(one('.dm-inuse-label').textContent), 'Built-in version missing: ' + one('.dm-inuse-label')?.textContent);
+    expect(all('.dm-version').length === 3 && /Holo Alpha 1/.test(one('.dm-inuse-label').textContent), 'Built-in version missing: ' + one('.dm-inuse-label')?.textContent);
     expect(/12 sections/.test(one('.dm-inuse-meta').textContent), 'Unexpected section count: ' + one('.dm-inuse-meta').textContent);
     await click('[data-action="dev:view"][data-view="reader"]');
     await ready(() => page().querySelector('.dm-document'));

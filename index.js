@@ -349,9 +349,14 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
   if ('radianceWorkspaceFor' in hostWindow) throw new Error('Radiance workspace bridge already in use.');
   Object.defineProperty(hostWindow, 'radianceWorkspaceFor', {configurable: true, value: workspaceFor});
 
+  // The workspace's window, or null while the browser shows an error page there instead (SillyTavern's
+  // server was off): that page belongs to nobody here, and reading anything of it throws.
+  function windowOf(frame) {
+    try { return typeof frame.contentWindow.Event === 'function' ? frame.contentWindow : null; } catch { return null; }
+  }
   function dismiss(force = false) {
-    if (active && !force) {
-      const frameWindow = active.frame.contentWindow;
+    const frameWindow = active && !force ? windowOf(active.frame) : null;
+    if (frameWindow) {
       const closing = new frameWindow.Event('radiance-before-close', {cancelable: true});
       if (!frameWindow.dispatchEvent(closing)) return;
     }
@@ -430,6 +435,9 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
       ...(home ? Object.fromEntries(CHAT_READERS.map(name => [name, () => null])) : {}),
     });
     active = session;
+    frame.addEventListener('load', () => {
+      if (active === session && status && !windowOf(frame)) status.textContent = 'The workspace could not load. Check that SillyTavern is still running, then close this window and open it again.';
+    });
     // Quick access opens the workspace on the page picked there.
     frame.src = page ? `${editorUrl.href}&page=${encodeURIComponent(page)}` : editorUrl.href;
     status.textContent = 'Radiance Within';
@@ -767,8 +775,8 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
   for (const event of ['CHAT_CHANGED', 'CHAT_LOADED', 'PERSONA_CHANGED']) on(event, changedOwner);
   function notifyFrame() {
     if (active && active.scope === currentScope()) {
-      const frame = active.frame.contentWindow;
-      frame.dispatchEvent(new frame.Event('radiance-story-updated'));
+      const frame = windowOf(active.frame);
+      frame?.dispatchEvent(new frame.Event('radiance-story-updated'));
     }
   }
   // Continue rewrites the continued reply's dates, which name its blocks. Keep the

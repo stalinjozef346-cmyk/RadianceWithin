@@ -2,7 +2,7 @@
 // versions, the first of them the default, and are never stored. Storage is supplied by the caller: SillyTavern's extension
 // settings in the host (as Megumin keeps its custom engines), browser storage in the preview.
 import { BLOCK_FIELDS, ENGINE_FIELDS, LIMITS, checkVersion, cleanLabel, stats } from './engine-format.js';
-import { RELEASES, engineName, styleName, sourceHashes } from './contract.js';
+import { RELEASES, engineName, sourceHashes } from './contract.js';
 import { sha256Hex } from '../sha256.js';
 
 export const BUILTINS = Object.freeze(RELEASES.map(release => Object.freeze({
@@ -24,13 +24,27 @@ export async function loadBuiltinSources(base = new URL('./sources/', import.met
     }
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   };
-  const [engineText, style, ...more] = await Promise.all([engineName, styleName, ...RELEASES.slice(1).map(release => release.styleName)].map(read));
-  const result = checkVersion({ engineText, styleText: style });
-  if (!result.ok) throw new Error('The built-in version could not be read.');
-  // The other built-in versions share the engine and bring a writing style of their own.
-  const styles = Object.fromEntries(RELEASES.slice(1).map((release, index) => [release.id, more[index].replace(/^\uFEFF/, '')]));
-  // The original engine bytes come along, so exporting the built-in gives back the very file.
-  return { engine: result.version.engine, style: result.version.style, engineText, styles };
+  const files = new Map();
+  const file = name => files.get(name) ?? files.set(name, read(name)).get(name);
+  const load = async release => {
+    const [engineText, styleText] = await Promise.all([file(release.engineName), file(release.styleName)]);
+    const result = checkVersion({ engineText, styleText });
+    if (!result.ok) throw new Error('The built-in version could not be read.');
+    // The original engine bytes come along, so exporting the built-in gives back the very file.
+    return { engine: result.version.engine, style: result.version.style, engineText };
+  };
+  const [first, ...others] = await Promise.allSettled(RELEASES.map(load));
+  if (first.status === 'rejected') throw first.reason;
+  // The other built-in versions bring a writing style, and some of them an engine, of their own.
+  // One whose files are missing or damaged is left out and named; the first still works.
+  const styles = {}, engines = {}, missing = [];
+  for (const [index, { value }] of others.entries()) {
+    const release = RELEASES[index + 1];
+    if (!value) { missing.push(release.name); continue; }
+    styles[release.id] = value.style;
+    if (release.engineName !== engineName) engines[release.id] = { engine: value.engine, engineText: value.engineText };
+  }
+  return { ...first.value, styles, engines, missing };
 }
 
 function sanitizeStored(entry) {
@@ -44,8 +58,9 @@ function sanitizeStored(entry) {
     style: typeof entry.style === 'string' ? entry.style : '' };
 }
 
-// read(): the stored object or null; write(object): persist it; loadBuiltin(): Promise<{engine, style, styles}>,
-// where styles holds the writing style of each other built-in version by its id.
+// read(): the stored object or null; write(object): persist it; loadBuiltin(): Promise<{engine, style, styles, engines, missing}>,
+// where styles holds the writing style of each other built-in version by its id, engines the engine
+// of those that do not share the first one's, and missing the names of those that could not be read.
 export function createVersionStore({ read, write, loadBuiltin, now = () => new Date().toISOString(), makeId }) {
   const loaded = new Map(); // built-in id → its text
   let builtinError = null;
@@ -73,11 +88,11 @@ export function createVersionStore({ read, write, loadBuiltin, now = () => new D
     async ensureLoaded() {
       if (loaded.size) return true;
       if (!loading) {
-        loading = Promise.resolve().then(loadBuiltin).then(({ engine, style, engineText, styles }) => {
-          const file = typeof engineText === 'string' ? { engineText } : {};
-          loaded.set(BUILTIN_ID, { ...BUILTIN, engine, style, ...file });
-          for (const item of BUILTINS.slice(1)) if (typeof styles?.[item.id] === 'string') loaded.set(item.id, { ...item, engine, style: styles[item.id], ...file });
-          builtinError = null;
+        loading = Promise.resolve().then(loadBuiltin).then(({ engine, style, engineText, styles, engines, missing }) => {
+          const shared = { engine, ...(typeof engineText === 'string' ? { engineText } : {}) };
+          loaded.set(BUILTIN_ID, { ...BUILTIN, ...shared, style });
+          for (const item of BUILTINS.slice(1)) if (typeof styles?.[item.id] === 'string') loaded.set(item.id, { ...item, ...(engines?.[item.id] ?? shared), style: styles[item.id] });
+          builtinError = missing?.length ? `${missing.join(' and ')} could not be read from the extension folder. Copy the extension's files again.` : null;
           return true;
         }).catch(error => { builtinError = error?.message || 'The built-in version could not be loaded.'; loading = null; return false; });
       }
