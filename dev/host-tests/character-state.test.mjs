@@ -319,6 +319,19 @@ test('Everyone can be shown instead of the scene, in every bar', async () => {
   st.host.dispose();
 });
 
+test('In the World State window instead, no reply has a bar until it is under the replies again', async () => {
+  const { st, page, bridge, says } = await open();
+  assert.equal(bridge.setDock({ people: 'window' }), true); await settle();
+  assert.equal(page.bars(), '----');
+  await says(next(1));
+  assert.equal(page.bars(), '------');
+  bridge.setDock({ people: 'reply' }); await settle();
+  assert.equal(page.bars(), '-c-c-O');
+  assert.match(page.text(5), /Thought 1\.[^]*reason 1/);
+  assert.deepEqual(st.errors, []);
+  st.host.dispose();
+});
+
 test('Whoever was met in passing leaves the full list after a while, unless they wait for a quest, and older bars keep them', async () => {
   const start = `She points at the stall.${hidden(world('Mira.Mood: Wary'), bond('Mira.Known: Affection 38, Trust 52 (old friends)', 'Otto.Start: Trust 12 (a tobacconist)', 'Runa.Start: Trust 15 (a herbalist)'), '<Quests_Update>\nOffered: Moonleaf for Runa | Type: Task | From: Runa | Reward: 20 silver | Goals: Bring five moonleaves\n</Quests_Update>')}`;
   const chat = Array.from({ length: 32 }, (_, n) => n % 2 ? said(n === 1 ? start : next(n), n) : you('I walk on.', n));

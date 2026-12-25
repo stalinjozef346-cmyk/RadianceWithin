@@ -62,7 +62,7 @@ test('A first fill is asked for in full, without the words of later changes', ()
   for (const field of ['Date', 'Season', 'Clock', 'Loc', 'Wx', 'Atmosphere', 'Scene phase', 'Arc', 'Ari.Outfit', 'Ari.Position', 'Ari.Condition', 'Ari.Hands', 'Name.Outfit', 'Name.Position', 'Name.Mood', 'Name.Agenda', 'Name.Hands', 'Name.Opinion', 'Thread+']) assert.ok(lines.split('\n').some(line => line.startsWith(`${field}: `)), field);
   // Afterwards the lines are those of a change again.
   const later = ask(after([['Date: 1 May, Year 417\nClock: 21:05\nLoc: Halden\nScene phase: Building\nArc: Setup']]));
-  assert.match(later, /^Date: the full date with day, month and year, only when a new day begins$/m);
+  assert.match(later, /^Date: the full date with weekday, day, month and year, only when a new day begins$/m);
   assert.match(later, /When a new day begins, also write Date\..*Write them only when that shifts\..*Most replies need only a few lines\.$/s);
   assert.match(block(later, 'World_Update'), /^Left: Name$/m);
   // The example copied word for word records nothing, whichever it is.
@@ -74,7 +74,7 @@ test('A first fill is asked for in full, without the words of later changes', ()
 
 test('Each request asks for the date until the day, the month and the year are recorded', () => {
   const missing = ask(after([['Clock: 21:05\nLoc: Halden']]));
-  assert.match(missing, /^Date: the full date with day, month and year$/m);
+  assert.match(missing, /^Date: the full date with weekday, day, month and year$/m);
   assert.match(missing, /No date is recorded yet: write Date in full in this reply\./);
   assert.match(ask(after([['Loc: Halden\nDate: 1 May']])), /“1 May”, is missing its year: write Date in full in this reply\./);
   assert.doesNotMatch(ask(after([['Loc: Halden\nDate: 1 May, Year 417']])), /write Date in full/);

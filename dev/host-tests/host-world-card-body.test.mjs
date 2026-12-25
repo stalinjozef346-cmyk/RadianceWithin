@@ -97,7 +97,9 @@ test('The pop-up World State tab is the workspace reply panel, with the place, a
   assert.match(html, /<div class="rp-scene-box is-date" title="Day 2">[^]*?<strong>Day 2<\/strong><small>[^]*?Late autumn<\/small><\/div>/, 'a day count alone is shown as written');
   // A full date in Day, Month and Year, and a missing year marked.
   const dated = date => renderWorldCard({ ...data, view: { ...data.view, scene: { ...data.view.scene, date } } }, { tab: 'world', scene: { blocks: [{ id: 'world' }] }, values: {} });
-  assert.match(dated('Monday, 1 May, Year 417'), /<div class="rp-date-parts"><div><small>Day<\/small><strong>1<\/strong><\/div><div><small>Month<\/small><strong>May<\/strong><\/div><div><small>Year<\/small><strong>417<\/strong><\/div><\/div><small>Monday<\/small>/);
+  assert.match(dated('Monday, 1 May, Year 417'), /<div class="rp-date-parts"><div><small>Day<\/small><strong>Monday - 1<\/strong><\/div><div><small>Month<\/small><strong>May<\/strong><\/div><div><small>Year<\/small><strong>417<\/strong><\/div><\/div>(?!<small>Monday)/);
+  assert.match(dated('2 May, Year 417'), /<strong>Tuesday - 2<\/strong>/);
+  assert.match(dated('14 Emberfall 812'), /<small>Day<\/small><strong>14<\/strong>/);
   assert.match(dated('May 1'), /<small>Year<\/small><strong class="is-unset">—<\/strong>/);
   // The atmosphere is labelled.
   assert.match(html, /<div class="rp-scene-mood"><span class="rp-scene-label">[^]*?Atmosphere<\/span><p>Hushed<\/p><\/div>/);
@@ -165,7 +167,7 @@ test('The pop-up World State tab: the date in parts, a free-worded phase with no
   const scene = { blocks: [{ id: 'world' }] };
   const view = { scene: { date: 'Monday, 3rd of Frostmoon, Year 417', clock: '18:45', arc: 'Crisis', pace: 'a slow burn' }, items: [], player: { outfit: 'Grey tracksuit' }, cast: [{ name: 'Emilia', present: true, mood: 'Calm, attentive and quietly amused by the whole commotion' }] };
   const html = renderWorldCard({ view, user: 'Subaru' }, { tab: 'world', scene });
-  assert.match(html, /<div class="rp-date-parts"><div><small>Day<\/small><strong>3<\/strong><\/div><div><small>Month<\/small><strong>Frostmoon<\/strong><\/div><div><small>Year<\/small><strong>417<\/strong><\/div><\/div><small>Monday<\/small>/);
+  assert.match(html, /<div class="rp-date-parts"><div><small>Day<\/small><strong>Monday - 3<\/strong><\/div><div><small>Month<\/small><strong>Frostmoon<\/strong><\/div><div><small>Year<\/small><strong>417<\/strong><\/div><\/div>(?!<small>Monday)/);
   // A phase from the list lights its step; one in the story's own words shows no bar.
   assert.match(html, /Arc phase<\/span><strong>Crisis<\/strong><div class="w-phase-bar" role="img" aria-label="Arc phase: step 4 of 5, Crisis">/);
   assert.match(html, /Scene phase<\/span><strong>a slow burn<\/strong><\/div>/);

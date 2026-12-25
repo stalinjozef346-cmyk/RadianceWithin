@@ -3,7 +3,7 @@
 // "when" is as free: "within 3 days", "May 7, 09:00", "by the end of the week". What
 // it says is counted only when it plainly gives a day; a time tied to something else
 // ("two days after the wedding", "the night of the full moon") is left to the story.
-import { MONTHS, MONTH_DAYS, WEEK, clockMinutes, dateParts, monthIndex, splitTime } from './world-clock.js';
+import { MONTHS, MONTH_DAYS, WEEK, clockMinutes, dateParts, monthIndex, splitTime, weekdayOf } from './world-clock.js';
 
 const DAY = 1440;
 const squash = value => String(value ?? '').replace(/\s+/g, ' ').trim();
@@ -18,7 +18,7 @@ const point = ({ count = null, day = 0, month = '', year = null, weekday = -1, m
 export function pointOf(value) {
   const { date, clock } = splitTime(value), parts = dateParts(date);
   // "Tag 12" counts the days as "Day 12" does; in "Month 3, Day 12" it is a day of that month.
-  return point({ count: parts.count ? Number(parts.count) : parts.day ? null : storyDay(value), day: Number(parts.day) || 0, month: parts.month, year: parts.year === '' ? null : parseInt(parts.year, 10), weekday: WEEK.indexOf(parts.weekday.toLowerCase()), minutes: clock ? clockMinutes(clock) : null });
+  return point({ count: parts.count ? Number(parts.count) : parts.day ? null : storyDay(value), day: Number(parts.day) || 0, month: parts.month, year: parts.year === '' ? null : parseInt(parts.year, 10), weekday: WEEK.indexOf(weekdayOf(date).toLowerCase()), minutes: clock ? clockMinutes(clock) : null });
 }
 const dated = at => at.count !== null || at.ofYear !== null || !!(at.day && at.month);
 // Days from one point to another, or null when nothing says so.

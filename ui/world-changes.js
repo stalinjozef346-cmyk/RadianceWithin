@@ -6,6 +6,7 @@
 // left out, as the pop-up leaves them out.
 import { isStoryReply } from './reply-blocks.js';
 import { DETAIL_PART, NPC_FIELDS, PLAYER_FIELDS, SCENE_PART, placeOf } from './world-model.js';
+import { sameDate } from './world-clock.js';
 
 const text = value => typeof value === 'string' ? value.trim() : '';
 const fold = value => text(value).normalize('NFKC').toLowerCase().replace(/^(?:the|a|an)\s+/, '').replace(/\s+/g, ' ');
@@ -25,7 +26,7 @@ export function worldChanges(before, after, { at = 0, off = [], world = true, in
     for (const [id, label] of CHANGE_SCENE) {
       if (!on(SCENE_PART[id])) continue;
       const from = text(a[id]), to = text(b[id]);
-      if (to && fold(from) !== fold(to)) out.scene.push({ id, label, from, to });
+      if (to && fold(from) !== fold(to) && !(id === 'date' && sameDate(from, to))) out.scene.push({ id, label, from, to });
     }
     if (on('player')) {
       for (const field of PLAYER_FIELDS) {

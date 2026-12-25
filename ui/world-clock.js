@@ -99,7 +99,7 @@ const escaped = words => words.map(word => word.replace(/[.*+?^${}()|[\]\\]/g, '
 let tables = null;
 function names() {
   if (tables) return tables;
-  const months = new Map(), days = new Map();
+  const months = new Map(), days = new Map(), weeks = new Map();
   const add = (map, list, dot) => list.forEach((name, at) => { const key = name.toLowerCase(); if (/\p{L}/u.test(name)) (map.get(key) ?? map.set(key, []).get(key)).push({ at, list, dot }); });
   add(months, TITLED.map(month => month.slice(0, 3)), false);
   add(months, TITLED.map(month => month.slice(0, 3).replace('Sep', 'Sept')), false);
@@ -109,14 +109,19 @@ function names() {
     try {
       for (const month of ['long', 'short']) {
         const dates = parts({ day: 'numeric', month }, 12, i => Date.UTC(2024, i, 15));
-        add(months, said(dates, 'month'), dates[0].some((part, i) => part.type === 'literal' && part.value.startsWith('.') && dates[0][i - 1]?.type === 'day'));
+        const list = said(dates, 'month');
+        weeks.set(list, language);
+        add(months, list, dates[0].some((part, i) => part.type === 'literal' && part.value.startsWith('.') && dates[0][i - 1]?.type === 'day'));
       }
       // 1 January 2024 was a Monday.
-      add(days, said(parts({ weekday: 'long' }, 7, i => Date.UTC(2024, 0, 1 + i)), 'weekday'), false);
+      const week = said(parts({ weekday: 'long' }, 7, i => Date.UTC(2024, 0, 1 + i)), 'weekday');
+      add(days, week, false);
+      for (const [list, own] of weeks) if (own === language) weeks.set(list, week);
     } catch { /* a language this browser does not know */ }
   }
   for (const language of ['ja', 'zh', 'ko']) try { const format = new Intl.DateTimeFormat(language, { weekday: 'long', timeZone: 'UTC' }); add(days, Array.from({ length: 7 }, (_, i) => format.format(Date.UTC(2024, 0, 1 + i))), false); } catch { /* as above */ }
-  return tables = { months, days, month: escaped([...months.keys()]), day: escaped([...days.keys()]) };
+  // weeks: the names of the weekdays that go with each list of months.
+  return tables = { months, days, weeks, month: escaped([...months.keys()]), day: escaped([...days.keys()]) };
 }
 // Of the languages that share a word, the one that writes it this way ("31. Mai", "31 mai").
 const named = (map, word, dot = false) => { const found = map.get(word.toLowerCase()) ?? []; return [...found].sort((a, b) => (b.list[b.at] === word) + (b.dot === dot) - (a.list[a.at] === word) - (a.dot === dot))[0] ?? null; };
@@ -211,6 +216,57 @@ export function dateParts(date) {
   const month = !found.month ? '' : MONTHS.includes(said(found.month).toLowerCase()) ? same(said(found.month), MONTHS[found.at]) : !/^\d+$/.test(said(found.month)) ? said(found.month) : /[月월]/.test(text) ? `${said(found.month)}${/월/.test(text) ? '월' : '月'}` : TITLED[found.at];
   const count = said(found.count);
   return { weekday: found.weekday?.list === WEEK ? same(said(found.weekday), WEEK[found.weekday.at]) : said(found.weekday), day: /^0\d$/.test(said(found.day)) ? said(found.day).slice(1) : said(found.day), month, year: said(found.year), count, text };
+}
+
+// The weekday of a date: the one the line names, or the one its day, month and year fall on in our
+// calendar. '' when nobody can know: a year or a day is missing, or the month is only this world's.
+const tidy = date => String(date ?? '').replace(/\s+/g, ' ').trim();
+// The day in our calendar a line's day, month and year are, in days since 1970; null when it says too little.
+function dayNumber(text, found) {
+  const year = found.year?.text.trim() ?? '', day = Number(found.day?.text), at = found.month ? found.at : -1;
+  if (at < 0 || !/^\d{1,6}(?:\s*(?:AD|CE))?$/i.test(year) || !(day >= 1) || /[月월]/.test(text) || (/^\d+$/.test(found.month.text) && year.length < 3)) return null;
+  const when = new Date(0);
+  when.setUTCFullYear(parseInt(year, 10), at, day);
+  return when.getUTCMonth() === at && when.getUTCDate() === day ? Math.round(when.getTime() / 86400000) : null;
+}
+// 1 January 1970 was a Thursday.
+const weekAt = number => ((number + 3) % 7 + 7) % 7;
+export function weekdayOf(date) {
+  const text = tidy(date);
+  if (!text) return '';
+  const found = readDate(text), capital = word => word.charAt(0).toLocaleUpperCase() + word.slice(1);
+  if (found.weekday) return capital(dateParts(text).weekday);
+  const own = /^(\p{Lu}[\p{L}'’]*day)\s*,/u.exec(text);
+  if (own) return own[1];
+  const number = dayNumber(text, found);
+  if (number === null) return '';
+  const list = found.list && found.list !== TITLED && names().weeks.get(found.list), name = (Array.isArray(list) ? list : WEEK)[weekAt(number)];
+  return capital(name);
+}
+// The date with its weekday in front, as the AI is told it.
+export function datedInFull(date) {
+  const text = String(date ?? '').trim(), weekday = weekdayOf(text);
+  return weekday && !text.toLowerCase().includes(weekday.toLowerCase()) ? `${weekday}, ${text}` : text;
+}
+
+// "2 May, Year 417" and "Wednesday, 2 May, Year 417" are one day.
+export function sameDate(a, b) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const one = dateParts(a), other = dateParts(b);
+  return !!(one.day && one.month && one.year) && ['day', 'month', 'year', 'count'].every(part => one[part].toLowerCase() === other[part].toLowerCase());
+}
+// The story's own week goes on: after "Friday, 2 May, Year 417", "3 May, Year 417" is a Saturday,
+// whatever our calendar says about that year.
+export function keepWeek(before, date) {
+  const was = tidy(before), now = tidy(date);
+  if (!was || !now) return date;
+  const from = readDate(was), to = readDate(now);
+  if (from.weekday?.list !== WEEK || to.weekday || weekdayOf(now) === '') return date;
+  const start = dayNumber(was, from), end = dayNumber(now, to);
+  if (start === null || end === null || weekAt(start) === from.weekday.at) return date;
+  const word = WEEK[((from.weekday.at + end - start) % 7 + 7) % 7];
+  return `${word[0].toUpperCase()}${word.slice(1)}, ${now}`;
 }
 
 // Moves a calendar line on by whole days, where it says which day it is:

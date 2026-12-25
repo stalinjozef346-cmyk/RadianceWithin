@@ -126,6 +126,10 @@ test('The tabs of the window follow the shown blocks, with the ones that come by
   assert.deepEqual(windowTabs([], { abilities: true }), ['abilities']);
   assert.deepEqual(windowTabs(['world', 'inventory'], { abilities: true, layout: false }), ['world', 'inventory', 'abilities']);
   assert.deepEqual(windowTabs([]), []);
+  // Character State as a tab: after the World State, and only while there is something of it.
+  assert.deepEqual(windowTabs(['world', 'inventory', 'chatter', 'bonds'], { people: true }), ['world', 'people', 'layout', 'inventory']);
+  assert.deepEqual(windowTabs(['inventory', 'bonds'], { people: true }), ['people', 'inventory']);
+  assert.deepEqual(windowTabs(['world'], { people: true }), ['world', 'layout']);
   const html = renderLivePanels({ nativeMode: true, values: {} }, { blocks: [{ id: 'blk_1', label: 'Garden', desc: 'x', custom: true }], tab: 'blk_1', panels: { custom: { blk_1: { at: -1, rows: [{ label: 'Hedge', value: '40/100' }], text: null } } }, world: { cast: [], items: [] } });
   assert.match(html, /Hedge<\/dt><dd><span class="rp-custom-meter">/);
   assert.match(html, /What it starts at\. The next story reply writes it\./);

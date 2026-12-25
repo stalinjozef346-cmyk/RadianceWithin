@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.2 (2026-12-25)
+
+- Character State can now stand in the World State window. On the Settings page or the Blocks page of Radiance Within, choose "Under each reply" (as before) or "In the World State window", where it is a tab of its own with the thoughts and bonds of the newest reply. Both cost the same tokens: the bar is drawn by the extension, and the AI writes the thoughts and bonds either way. To save tokens, switch off the parts you do not use, such as Character thoughts or Bonds.
+- The date shows the weekday beside the day, such as "Monday - 2". A date without a weekday gets the right one from the calendar, and the AI is told it. In a calendar the story made up, the AI is asked for the weekday when it is not known. Monday to Sunday are then counted on by the extension; names of the story's own, such as "Thornsday", come from the AI each time.
+- Character thoughts are private: characters no longer answer each other's thoughts, and each thought is meant to differ from what the character shows. This settles a conflict with the preset.
+
+All tests passed on this version. It was also tried in SillyTavern with one real story reply (Radiance Within V1.0 Alpha): with Character State in the World State window, the tab showed the thought and the bonds of the new reply and no bar stood under the replies; the AI wrote the new date with its weekday, and the window showed "Wednesday - 3". That reply had one thought only, so thoughts of several characters in one scene, and calendars the story made up, were tested with written examples only.
+
+If you find a mistake, please open an issue and say what the reply contained and what the extension showed.
+
 ## 0.6.1 (2026-12-25)
 
 - Bonds no longer fills up with people you only passed by. Somebody met in one or two replies, such as a shopkeeper you never visit again, is set aside after 30 messages without them: they leave the list and the AI is no longer told about them. Nothing is deleted. If you meet them again, they come back with their old numbers. Whoever gave you a quest that is still open, had a turning point with you or was edited by hand always stays. The AI is also told to give first numbers only to somebody who has a part in the story.

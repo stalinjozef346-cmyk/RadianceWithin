@@ -26,7 +26,7 @@ import { attachReplyVeil } from './ui/reply-veil.js';
 import { attachHostButtons } from './host-buttons.js';
 import { attachCharacterState } from './host-character-state.js';
 import { freshChatState, normalizeState } from './ui/workspace-state.js';
-import { dockSettings } from './ui/world-dock.js';
+import { dockSettings, peopleInWindow } from './ui/world-dock.js';
 import { isStoryReply, replyStamps, stamp } from './ui/reply-blocks.js';
 import { PREFERENCES_KEY, keepOwnSettings, keepStarts, preferencesKey, preferencesOf, sameSettings, shareSettings, withPreferences, withStarts } from './preferences.js';
 import { branchValues } from './chat-branch.js';
@@ -296,6 +296,8 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
     (ctx.extensionSettings.radianceWithin ??= {}).dock = dockSettings({...dock(), ...patch});
     ctx.saveSettingsDebounced?.();
     buttons?.dockChanged?.();
+    buttons?.refresh?.();
+    characterState?.refresh();
     return true;
   }
   // What the trackers read the story from. A swipe or a regeneration is told the story without the
@@ -551,13 +553,14 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
       readAbilities: () => abilities?.view() ?? null,
       readLayout: () => ({worldState: worldState?.read(), colors: palette?.read()}),
       readColors: () => palette?.speakers() ?? null,
+      readPeople: () => characterState?.panel() ?? null,
       presetName: () => selectedPresetName(getContext()),
       readDock: dock, chatKey: currentScope});
-    // Character thoughts and Bonds in a bar at the end of each reply.
+    // Character thoughts and Bonds in a bar at the end of each reply, or in a tab of the window.
     characterState = attachCharacterState({document, hostWindow, local: storage, getContext,
       // Without the time of the save: every page opened in the workspace saves it anew.
       readState: () => { const scope = currentScope(); return scope ? `${scope}\n${settled.getItem(scope)?.replace(/"lastSaved":"[^"]*",?/, '')}` : null; },
-      openWorkspace: (page, from) => { void openEditor(page, from); }, scene, bonds, world: worldState, palette});
+      openWorkspace: (page, from) => { void openEditor(page, from); }, scene, bonds, world: worldState, palette, inWindow: () => peopleInWindow(dock())});
     void versionStore.ensureLoaded();
     try { live.register(); } catch { /* The section check reports a missing slot. */ }
     const cleanup = await attachRuntime(getContext(), {live});

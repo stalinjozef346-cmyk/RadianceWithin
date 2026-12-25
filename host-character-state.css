@@ -2,6 +2,9 @@
    window's look: its cards, meters and colors (ui/live-panels.css, ui/bonds.css), on its own dark
    ground in every theme. The bar's own width decides its columns, not the screen's. */
 .radiance-cstate { container: radiance-cstate / inline-size; margin: 8px var(--mes-right-spacing, 30px) 8px 0; border: 1px solid #8c79609c; border-radius: 14px; background: #0d1d2f; overflow: hidden; }
+/* As a tab of the World State window it has the window's own frame and room. */
+.radiance-cstate.is-tab { margin: 0; border: 0; border-radius: 0; background: none; }
+.radiance-cstate.is-tab > .radiance-cstate-body { padding: 0; }
 /* SillyTavern gives every element the theme's text shadow. */
 .radiance-cstate * { text-shadow: none; }
 /* Document style indents the text, not the message. */
@@ -78,7 +81,7 @@ body.documentstyle #chat .radiance-cstate { margin-left: 20px; margin-right: 0; 
   .radiance-cstate .rp-bond-words { display: flex; flex-wrap: wrap; gap: 2px 16px; width: auto; }
   .radiance-cstate .rp-bond-words > div { display: block; }
   .radiance-cstate .rp-bond-words :is(dt, dd) { display: inline; }
-  .radiance-cstate .rp-bond-words dt { margin-right: 6px; }
+  .radiance-cstate .rp-bond-words dt { display: inline-block; max-width: 100%; margin-right: 6px; }
   .radiance-cstate .rp-bond-main { padding-top: 10px; }
 }
 /* Narrower, it stands at the right of the name, in line with everybody else's; the mood and the words

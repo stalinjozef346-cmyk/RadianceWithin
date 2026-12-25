@@ -8,6 +8,7 @@ import { miniPage } from './mini-dom.mjs';
 import { Sim, makeContext, tick } from './st-sim.mjs';
 import { mountHost } from '../extension/index.js';
 import { dockRoom, dockSpot, heldReads, watchDock } from '../extension/host-dock.js';
+import { normalizeState } from '../extension/ui/workspace-state.js';
 import { DOCK_SIZE, dockSettings, renderDock } from '../extension/ui/world-dock.js';
 
 const hidden = text => `Mira looks up. "There you are," she says.\n<!--\n${text.trim()}\n-->`;
@@ -97,7 +98,7 @@ function shownTo(win) {
   const tab = id => { win.querySelector(`[data-rw-tab="${id}"]`).click(); return win.querySelector(`[data-rw-panel="${id}"]`); };
   const was = win.querySelector('.rp-tab.active').dataset.rwTab, world = tab('world'), lines = [];
   lines.push(`Clock: ${text(world, '.is-time strong')}`, `Loc: ${text(world, '.is-place strong')}`, `Wx: ${text(world, '.is-weather strong')}`, `Atmosphere: ${text(world, '.rp-scene-mood p')}`);
-  lines.push(`Date: ${world.querySelectorAll('.rp-date-parts strong').map(node => flat(node.textContent)).join(' ')}`);
+  lines.push(`Date: ${world.querySelectorAll('.rp-date-parts strong').map(node => flat(node.textContent).replace(/^\S+ - (?=\d)/, '')).join(' ')}`);
   for (const card of world.querySelectorAll('.rp-character')) {
     const name = text(card, 'h4') || text(card, 'h3') || text(card, 'strong');
     const mood = text(card, '.rp-character-mood');
@@ -230,16 +231,16 @@ test('NO, the way it comes: nothing of it is on the page; YES and NO again take 
   const none = () => { assert.equal(h.win(), null); assert.equal(h.find('radiance-dock-tab'), null); };
   none();
   const bridge = await h.bridge();
-  assert.deepEqual(bridge.dock, { on: false, size: 100, side: 'right', room: 'panel' });
+  assert.deepEqual(bridge.dock, { on: false, size: 100, side: 'right', people: 'reply', room: 'panel' });
   assert.equal(bridge.setDock({ on: true }), true);
   assert.ok(h.win().classList.contains('is-docked'), 'behind the open workspace');
-  assert.deepEqual(h.ctx.extensionSettings.radianceWithin.dock, { on: true, size: 100, side: 'right' });
+  assert.deepEqual(h.ctx.extensionSettings.radianceWithin.dock, { on: true, size: 100, side: 'right', people: 'reply' });
   bridge.setDock({ size: 120, side: 'left' });
   assert.equal(h.win().style['--dock-size'], '1.2');
   assert.equal(h.win().dataset.side, 'left');
   bridge.setDock({ on: false });
   none();
-  assert.deepEqual(h.ctx.extensionSettings.radianceWithin.dock, { on: false, size: 120, side: 'left' }, 'size and side are kept for the next time');
+  assert.deepEqual(h.ctx.extensionSettings.radianceWithin.dock, { on: false, size: 120, side: 'left', people: 'reply' }, 'size and side are kept for the next time');
   // The window opens and closes as it always did.
   h.find('radiance-within-hud-button').click();
   assert.equal(h.win().classList.contains('is-docked'), false);
@@ -390,10 +391,10 @@ test('It is the same in every chat of the account, shows the open one, and says 
   away.host.dispose();
 });
 
-test('What was saved is always three choices that hold, and the page says them in plain words', () => {
-  assert.deepEqual(dockSettings(null), { on: false, size: 100, side: 'right' });
-  assert.deepEqual(dockSettings({ on: 'yes', size: 'big', side: 'top' }), { on: false, size: 100, side: 'right' });
-  assert.deepEqual(dockSettings({ on: true, size: 500, side: 'left' }), { on: true, size: DOCK_SIZE.most, side: 'left' });
+test('What was saved is always choices that hold, and the page says them in plain words', () => {
+  assert.deepEqual(dockSettings(null), { on: false, size: 100, side: 'right', people: 'reply' });
+  assert.deepEqual(dockSettings({ on: 'yes', size: 'big', side: 'top', people: 'both' }), { on: false, size: 100, side: 'right', people: 'reply' });
+  assert.deepEqual(dockSettings({ on: true, size: 500, side: 'left' }), { on: true, size: DOCK_SIZE.most, side: 'left', people: 'reply' });
   assert.equal(dockSettings({ size: 1 }).size, DOCK_SIZE.least);
   const off = renderDock({ on: false });
   assert.match(off, /Open in the Background <span class="sys-state"><b class="">YES<\/b>\/<b class="is-now">NO<\/b>/);
@@ -409,6 +410,30 @@ test('What was saved is always three choices that hold, and the page says them i
   assert.match(renderDock({ on: true, room: 'panel' }, 'World State is off.'), /<p class="dock-note" role="status">World State is off\.<\/p>/);
   for (const text of [on, renderDock({ on: true, room: 'tab' }), renderDock({ on: true, room: 'none' })]) assert.doesNotMatch(text, /—|Megumin/);
   assert.equal(renderDock(null), '', 'nothing to set where there is no SillyTavern around it');
+});
+
+test('Character State as a tab of the window shows what the bar under the newest reply would', async () => {
+  const more = (thought, change) => `She pours.\n<!--\n<World_Update>\nMira.Mood: Pleased\nOffscreen: Юлия (in the yard)\n</World_Update>\n<Bonds_Update>\n${change}\n</Bonds_Update>\n<NPC_Inner_Chatter>\n- Mira: ${thought}\n</NPC_Inner_Chatter>\n-->`;
+  const h = await open(), bridge = await h.bridge(), state = { ...normalizeState(bridge.load() ?? bridge.fresh(), { strict: false, nativeMode: true }), nativeMode: true };
+  Object.assign(state.values, { 'blockStack.order': ['world', 'inventory', 'quests', 'body', 'bonds', 'chatter'] });
+  bridge.save({ schemaVersion: 3, values: state.values, subtabs: {}, activeTab: 'world' }); await h.settle();
+  const tab = () => h.win().querySelector('[data-rw-tab="people"]'), text = () => h.win().querySelector('[data-rw-panel="people"]').textContent.replace(/\s+/g, ' ').trim(), click = async node => { node.click(); await h.settle(); };
+  assert.equal(tab(), null);
+  bridge.setDock({ people: 'window' }); await h.settle();
+  assert.ok(tab(), 'beside the others at once');
+  await click(tab());
+  await h.st.userSays('I say sorry.'); await h.st.generate('normal', { text: more('He said sorry.', 'Mira.Start: Affection 20, Trust 30 (a guest)\nЮлия.Start: Affection 5, Trust 9 (a stranger)') }); await h.settle();
+  assert.match(text(), /Character thoughts[^]*Mira[^]*He said sorry\.[^]*Bonds[^]*Mira/);
+  await h.st.userSays('Go on.'); await h.st.generate('normal', { text: more('He stays.', 'Mira.Trust: +1 (you stayed)') }); await h.settle();
+  assert.match(text(), /He stays\.[^]*you stayed/);
+  assert.doesNotMatch(text(), /He said sorry|Юлия/);
+  await click(h.win().querySelector('[data-rp-bonds="all"]'));
+  assert.match(text(), /Юлия/);
+  await click(h.win().querySelector('[data-rp-bonds="here"]'));
+  assert.doesNotMatch(text(), /Юлия/);
+  bridge.setDock({ people: 'reply' }); await h.settle();
+  assert.equal(tab(), null);
+  h.host.dispose();
 });
 
 test('A moment is held only while a reply is written', () => {

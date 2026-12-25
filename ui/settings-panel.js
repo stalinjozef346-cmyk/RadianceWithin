@@ -1,5 +1,6 @@
 import { esc, field, icon, card, select, switchRow } from './ui.js';
 import { SYSTEMS, systemRow } from './systems.js';
+import { renderPeoplePlace } from './world-dock.js';
 import { LANGUAGES, LANGUAGE_KEY, LANGUAGE_LENGTH, MIXED, PRONOUNS, PRONOUNS_KEY, isListedLanguage, languageDefaults, languageLabel, readLanguage, storyLanguage } from '../story-language.js';
 
 export const settingsDefaults = { ...languageDefaults };
@@ -53,7 +54,8 @@ export function renderSettings(state) {
     '<p class="settings-note">Your preset and engine version are already the same everywhere. What a story has tracked always stays with that chat.</p>', 'settings-reach') : '';
   // Every system's switch in one place. Each is the same one its own page shows.
   const systems = card('Systems', 'While a system is off, nothing about it is sent to the AI or read from replies. What it has recorded is kept.', `<div class="sys-list">${SYSTEMS.map(system => systemRow(state, system.id)).join('')}</div>`);
-  return reach + renderLanguageCard(state) + systems + (!chat ? card('Workspace', 'Each chat has a workspace of its own.', '<p>Open a chat to export, import or reset its workspace.</p>') : card('Workspace', workspace, `<div class="button-row">
+  const people = renderPeoplePlace(state.nativeMode ? state.host?.dock : null);
+  return reach + renderLanguageCard(state) + (people ? card('Character State', 'Where you see Character thoughts and Bonds, in every chat.', people, 'people-place') : '') + systems + (!chat ? card('Workspace', 'Each chat has a workspace of its own.', '<p>Open a chat to export, import or reset its workspace.</p>') : card('Workspace', workspace, `<div class="button-row">
     <button type="button" class="btn" data-action="export">${icon('download')}Export workspace</button>
     <button type="button" class="btn" data-action="import">${icon('upload')}Import workspace</button>
     <button type="button" class="btn btn-subtle" data-action="reset">${icon('reset')}Reset workspace</button>

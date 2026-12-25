@@ -5,7 +5,7 @@ import { questView } from './quest-model.js';
 import { phaseRow } from './world-panels.js';
 import { DETAIL_PART, NPC_FIELDS, PLAYER_FIELDS, SCENE_PART, formatAmount, wealthRows, conditionOf, placeLabel } from './world-model.js';
 import { changeHistory, itemTitle } from './inventory-log.js';
-import { addMinutes, CLOCK_GAP_CAP, dateParts } from './world-clock.js';
+import { addMinutes, CLOCK_GAP_CAP, dateParts, weekdayOf } from './world-clock.js';
 import { changeText } from './bonds-panels.js';
 import { shown, signed, valueOf } from './bonds-model.js';
 import { renderStanding } from './standing.js';
@@ -22,6 +22,7 @@ import { isHex, readableOn } from './speaker-colors.js';
 // thoughts and Bonds are in the bar under each reply (renderCharacterState).
 const BUILTIN_BLOCKS = [
   { id: 'world', label: 'World State', symbol: 'pin' },
+  { id: 'people', label: 'Character State', symbol: 'message' },
   { id: 'inventory', label: 'Inventory', symbol: 'archive' },
   { id: 'quests', label: 'Quests & Tasks', symbol: 'flag' },
   { id: 'body', label: 'Body State', symbol: 'activity' },
@@ -85,11 +86,12 @@ export function renderLiveWorld(state, model, live) {
   if (on('clock')) boxes.push(`<div class="rp-scene-box is-time${running ? ' is-live' : ''}"><span class="rp-scene-label">${icon('clock')}Time${running ? '<span class="rp-live-dot" title="Running in real time" aria-label="Running in real time"></span>' : ''}</span>${world.scene.clock ? `<strong${running ? clockAttrs(world.clock) : ''}>${esc(world.scene.clock)}</strong>` : unset}${tool('time')}</div>`);
   if (on('date') || on('season')) {
     const date = on('date') ? world.scene.date : '', season = on('season') ? world.scene.season : '';
-    // The date as Day, Month and Year; a calendar line it cannot split is shown as written.
+    // The date as Day, Month and Year, the day with its weekday ("Monday - 2"); a calendar line it cannot split is shown as written.
     const parts = dateParts(date), split = parts.day || parts.month || parts.year;
     const cell = (label, value) => `<div><small>${esc(label)}</small><strong${value ? '' : ' class="is-unset"'}>${esc(value || '—')}</strong></div>`;
-    const extra = [parts.weekday, parts.count ? `Day ${parts.count} of the story` : ''].filter(Boolean).join(' · ');
-    const body = date ? (split ? `<div class="rp-date-parts">${cell('Day', parts.day)}${cell('Month', parts.month)}${cell('Year', parts.year)}</div>${extra ? `<small>${esc(extra)}</small>` : ''}` : `<strong>${esc(date)}</strong>`) : on('date') ? unset : season ? `<strong>${esc(season)}</strong>` : unset;
+    const weekday = split && parts.day ? weekdayOf(date) : '', day = weekday ? `${weekday} - ${parts.day}` : parts.day;
+    const extra = [parts.day ? '' : parts.weekday, parts.count ? `Day ${parts.count} of the story` : ''].filter(Boolean).join(' · ');
+    const body = date ? (split ? `<div class="rp-date-parts">${cell('Day', day)}${cell('Month', parts.month)}${cell('Year', parts.year)}</div>${extra ? `<small>${esc(extra)}</small>` : ''}` : `<strong>${esc(date)}</strong>`) : on('date') ? unset : season ? `<strong>${esc(season)}</strong>` : unset;
     boxes.push(`<div class="rp-scene-box is-date"${date ? ` title="${esc(date)}"` : ''}><span class="rp-scene-label">${icon('book')}${on('date') ? 'Date' : 'Season'}${tool('scene', 'date')}</span>${body}${date && season ? `<small>${icon('sun')}${esc(season)}</small>` : ''}</div>`);
   }
   if (on('location')) boxes.push(`<div class="rp-scene-box is-place"><span class="rp-scene-label">${icon('pin')}Location${tool('scene', 'location')}</span>${world.scene.location ? `<strong>${esc(world.scene.location)}</strong>` : unset}</div>`);
@@ -321,6 +323,7 @@ function renderQuests(state, idPrefix) {
 
 function renderBlock(state, model, block, live) {
   if (block.id === 'world') return renderWorld(state, model, { ...live, paused: live.paused?.world });
+  if (block.id === 'people') return `<div class="radiance-cstate is-tab"><div class="radiance-cstate-body">${live.people.html || '<div class="rp-panel-empty">Nothing to show yet. The next story reply says what the people in the scene think and feel.</div>'}</div></div>`;
   if (block.id === 'inventory') return renderInventory(state, model, { ...live, paused: live.paused?.inventory, worldPaused: live.paused?.world });
   if (block.id === 'quests') return renderQuests(state, 'rw-hud-quests');
   if (block.id === 'body') return renderBody(state, 'rw-hud-body', live);
@@ -335,7 +338,7 @@ function renderBlock(state, model, block, live) {
 // the latest reply's own panels and the blocks your block stack shows, in its order.
 export function renderLivePanels(state, live) {
   const given = (Array.isArray(live?.blocks) ? live.blocks : []).filter(block => block?.id);
-  const blocks = windowTabs(given.map(block => block.id), { abilities: !!live?.abilities?.view, layout: systemOn(state.values, 'layout') }).map(id => {
+  const blocks = windowTabs(given.map(block => block.id), { abilities: !!live?.abilities?.view, layout: systemOn(state.values, 'layout'), people: !!live?.people }).map(id => {
     const own = BUILTIN_BLOCKS.find(item => item.id === id), block = given.find(item => item.id === id);
     return own ? { ...own } : { ...block, symbol: 'blocks', label: block.label || block.tag || 'Block' };
   });

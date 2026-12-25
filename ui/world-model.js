@@ -26,7 +26,7 @@
 // the scene with it. The first change the author makes takes everything the
 // story has done so far into the stored values (see absorbed keys).
 import { BLOCK_PLACEMENT, locateHiddenBlocks, replyKey, takenIn } from './reply-blocks.js';
-import { addMinutes, clockLine, clockMinutes, clockValue, dateParts, formatClock, latestOf, rollDate, splitTime, storyClock, withinPart } from './world-clock.js';
+import { addMinutes, clockLine, clockMinutes, clockValue, dateParts, datedInFull, formatClock, latestOf, keepWeek, rollDate, sameDate, splitTime, storyClock, weekdayOf, withinPart } from './world-clock.js';
 import { byShorterName, isDescribed, nameBook, nameLine, namingRule, underName } from './story-names.js';
 
 export const WORLD_KEY = /^w[0-9a-f]{16}$/;
@@ -482,7 +482,7 @@ const NO_SEASON = /^(?:unknown|none|unclear|unspecified|undetermined|not (?:yet 
 const PLACEHOLDERS = new Set(['the new time', 'the new place', 'the new weather', 'the scene’s new mood', "the scene's new mood", 'a word or two', 'what they want right now',
   'what they hold', 'where they went', 'a new open goal', 'a goal that is settled', '#number of a goal that is settled or no longer matters', 'item name xn (where it is kept)', 'item name (the new place it is kept)', 'item name xn', 'item name', 'where it is kept', 'the new place it is kept', 'how they got it', 'where it went', 'what it was for',
   'the new total of a currency that changed, such as 12 silver', 'name = where they went',
-  'the new date, only when a new day begins', 'the full date with day, month and year, only when a new day begins', 'the full date with day, month and year', 'the new time as hh:mm on a 24-hour clock', 'hh:mm', 'where they went, back soon', 'name = where they went, back soon',
+  'the new date, only when a new day begins', 'the full date with weekday, day, month and year, only when a new day begins', 'the full date with weekday, day, month and year', 'the full date with day, month and year, only when a new day begins', 'the full date with day, month and year', 'the new time as hh:mm on a 24-hour clock', 'hh:mm', 'where they went, back soon', 'name = where they went, back soon',
   'early simmer, building, midpoint tension, climax or breather', 'setup, escalation, complication, crisis or resolution',
   'the new season, only when it turns', 'the season',
   'the time as hh:mm on a 24-hour clock', 'where the scene is', 'the weather', 'the scene’s mood', "the scene's mood", 'what they wear', 'where they are', 'an open goal', 'an open question or tension', 'a new open question or tension', '#number of a thread that is settled or no longer matters']);
@@ -1140,11 +1140,11 @@ function applyCardGroup(view, group, { skipPart, isPlayer, room, running, dated 
     const split = splitTime(feeds === 'date' ? latestOf(value) : clockLine(value));
     const date = feeds === 'clock' ? '' : dateSaid(feeds === 'date' && !split.clock ? latestOf(value) : split.date, feeds === 'date').date ?? '';
     const before = view.scene.date;
-    if (date && !skipPart.has('date')) view.scene.date = clip(date, SIZE.date);
+    if (date && !skipPart.has('date')) view.scene.date = clip(keepWeek(before, date), SIZE.date);
     // "Afternoon" while the clock already reads 15:55 leaves it running.
     const within = split.part && withinPart(clockMinutes(view.scene.clock), split.part);
     if (feeds !== 'date' && split.clock && !within && !skipPart.has('clock') && group.index >= (view.clockIndex ?? -1)) {
-      const step = clockStep(view, split.clock, group.index, { running, newDay: Boolean(date) && !skipPart.has('date') && view.scene.date !== before });
+      const step = clockStep(view, split.clock, group.index, { running, newDay: Boolean(date) && !skipPart.has('date') && !sameDate(view.scene.date, before) });
       // A block that names the day itself has already moved it on, or says it is still the same one.
       if (step === 'roll' && !date && !dated) view.scene.date = rollDate(view.scene.date, 1);
       if (step !== 'keep') { view.scene.clock = split.clock; view.clockIndex = group.index; }
@@ -1358,7 +1358,7 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
     const at = reply.index + 1, part = reply.part === 'inventory' ? 'inventory' : reply.part === 'world' ? 'world' : null;
     const replacement = reply.index === replacedAt;
     // Whether this reply gives a new date, wherever its Date line stands.
-    const dates = givenDates(reply.ops), daysOn = !dates.length && reply.ops.some(op => op?.op === 'days'), newDay = daysOn || dates.some(date => date !== view.scene.date);
+    const dates = givenDates(reply.ops), daysOn = !dates.length && reply.ops.some(op => op?.op === 'days'), newDay = daysOn || dates.some(date => !sameDate(date, view.scene.date));
     let world = false, inventory = false;
     if (part === 'world') { turn ??= { at, from: view.scene.location, replies: [], listed: false }; turn.replies.push(reply); }
     if (Number.isSafeInteger(reply.dropped) && reply.dropped > 0) { if (part === 'inventory') view.droppedInventory += reply.dropped; else view.droppedWorld += reply.dropped; }
@@ -1382,7 +1382,8 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
           if ((step === 'roll' || op.nextDay) && !dates.length && !daysOn) { view.scene.date = rollDate(view.scene.date, 1); world = true; }
           view.clockIndex = reply.index;
         }
-        if (view.scene[op.field] !== op.value) { view.scene[op.field] = op.value; world = true; }
+        const value = op.field === 'date' ? clip(keepWeek(view.scene.date, op.value), SIZE.date) : op.value;
+        if (view.scene[op.field] !== value) { view.scene[op.field] = value; world = true; }
       } else if (op.op === 'days') {
         if (!daysOn || skipPart.has('date') || !view.scene.date || !Number.isSafeInteger(op.days)) continue;
         const next = rollDate(view.scene.date, op.days);
@@ -1617,7 +1618,7 @@ export function worldPrompt(view, { user = '', world = true, inventory = true, o
   const npcFields = NPC_FIELDS.filter(field => on(DETAIL_PART[field.id]));
   const lines = [];
   if (world) {
-    for (const field of SCENE_FIELDS) if (on(SCENE_PART[field.id]) && view.scene[field.id]) lines.push(line(field.line, view.scene[field.id]));
+    for (const field of SCENE_FIELDS) if (on(SCENE_PART[field.id]) && view.scene[field.id]) lines.push(line(field.line, field.id === 'date' ? datedInFull(view.scene.date) : view.scene[field.id]));
     if (on('player')) for (const field of playerFields) if (view.player[field.id]) lines.push(line(`${name}.${field.line}`, view.player[field.id]));
     if (on('cast')) {
       for (const person of recentlyActive(view)) {
@@ -1656,12 +1657,13 @@ export function worldPrompt(view, { user = '', world = true, inventory = true, o
   // With Location switched off, the first thing recorded ends the first fill.
   const empty = world && (on('location') ? !view.scene.location && !view.cast.length && !Object.values(view.player).some(value => typeof value === 'string' && value) : !lines.length);
   const tag = empty ? 'World_State' : 'World_Update';
-  // The pop-up shows the day, the month and the year: a date is asked for until it holds all three.
-  const date = dateParts(view.scene.date), fullDate = !!(date.day && date.month && date.year);
+  // The pop-up shows the day with its weekday, the month and the year: a date is asked for until it
+  // holds them all.
+  const date = dateParts(view.scene.date), threeParts = !!(date.day && date.month && date.year), fullDate = threeParts && !!weekdayOf(view.scene.date);
   const block = [], goal = quests ? 'question or tension' : 'goal';
   if (world) {
     block.push(`<${tag}>`);
-    if (ask('date')) block.push(`Date: the full date with day, month and year${fullDate ? ', only when a new day begins' : ''}`);
+    if (ask('date')) block.push(`Date: the full date with weekday, day, month and year${fullDate ? ', only when a new day begins' : ''}`);
     if (ask('season')) block.push(empty && !view.scene.season ? 'Season: the season' : 'Season: the new season, only when it turns');
     if (ask('clock')) block.push(`Clock: the ${empty && !view.scene.clock ? '' : 'new '}time as HH:MM on a 24-hour clock`);
     if (ask('location')) block.push(`Loc: ${empty ? 'where the scene is' : 'the new place'}, from the room out, with what kind of building it is, such as kitchen, ground floor, Red Lion inn, Old Town`);
@@ -1703,9 +1705,9 @@ export function worldPrompt(view, { user = '', world = true, inventory = true, o
       : empty && !view.scene.clock ? '' : 'The clock does not run on its own: write Clock whenever this reply moves time on, with the new time.');
     if (on('player') && ask('condition') && body) rules.push('Condition is a passing state, such as tired or soaked; injuries belong to Body State.');
     if (ask('date')) {
-      rules.push('Date is the full date in the story’s own calendar: the day, the month and the year, such as 1 May, Year 417. Take the year from the lorebook or the story when they give one; otherwise choose one that fits the setting and keep counting from it.' +
+      rules.push('Date is the full date in the story’s own calendar: the weekday, the day, the month and the year, such as Monday, 1 May, Year 417. Take the year from the lorebook or the story when they give one; otherwise choose one that fits the setting and keep counting from it.' +
         (!view.scene.date ? (empty ? '' : ' No date is recorded yet: write Date in full in this reply.') : ' When a new day begins, also write Date.' +
-          (fullDate ? '' : ` The date recorded now, “${view.scene.date}”, is missing its ${[!date.day && 'day', !date.month && 'month', !date.year && 'year'].filter(Boolean).join(' and ')}: write Date in full in this reply.`)));
+          (fullDate ? '' : ` The date recorded now, “${view.scene.date}”, is missing its ${[threeParts && 'weekday', !date.day && 'day', !date.month && 'month', !date.year && 'year'].filter(Boolean).join(' and ')}: write Date in full in this reply.`)));
     }
     if (ask('season')) rules.push(`Season is the time of year in the story’s own calendar. Write it ${view.scene.season ? 'only when the season turns' : 'once the story makes it clear'}; one day’s weather never changes it.`);
     if (ask('pace') || ask('arc')) rules.push(`${ask('pace') ? 'Scene phase is where this scene stands' : ''}${ask('pace') && ask('arc') ? '; ' : ''}${ask('arc') ? `${ask('pace') ? 'Arc' : 'Arc is'} where the larger story stands` : ''}.${(ask('pace') && !view.scene.pace) || (ask('arc') && !view.scene.arc) ? '' : ` Write ${ask('pace') && ask('arc') ? 'them' : 'it'} only when that shifts.`}`);

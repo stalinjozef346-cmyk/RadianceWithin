@@ -21,7 +21,7 @@ import {handleBondsAction,handleBondsInput} from './bonds-panels.js';
 import {renderAbilities,handleAbilitiesAction} from './abilities.js';
 import {handleSeedsAction,renderSeedsSection} from './seeds.js';
 import {renderWritingCheck,handleWritingAction} from './writing-check.js';
-import {DOCK_SIZE,dockSettings,renderDock} from './world-dock.js';
+import {DOCK_SIZE,dockSettings,peopleInWindow,renderDock} from './world-dock.js';
 import {shownBlocks,windowTabs} from './reply-panels.js';
 import {releaseName} from '../release/contract.js';
 import {STORAGE_KEY,LEGACY_STORAGE_KEYS,EXPORT_FORMAT,defaultValues,freshState,normalizeState,freshChatState} from './workspace-state.js';
@@ -240,7 +240,7 @@ function hostDock(){try{return nativeMode?state.host?.dock??null:null;}catch{ret
 function renderDockRows(){
  const dock=hostDock();if(!dock)return '';
  dockRoom=dock.room;
- const ids=windowTabs(shownBlocks(state.values).map(block=>block.id),{abilities:systemOn(state.values,'abilities'),layout:systemOn(state.values,'layout')});
+ const ids=windowTabs(shownBlocks(state.values).map(block=>block.id),{abilities:systemOn(state.values,'abilities'),layout:systemOn(state.values,'layout'),people:peopleInWindow(dock)});
  return renderDock(dock,noChat()?'There is nothing to show in it until you open a chat.':!ids.length?'Everything in the window is off or hidden, so there is nothing to show in it.':systemOn(state.values,'world')?'':'World State is off, so its tab is not in the window.');
 }
 function setDock(patch){
@@ -472,6 +472,7 @@ async function action(name,el={dataset:{}}){
   case'system:toggle':toggleSystem(el.dataset.system);return;
   case'dock:toggle':{const on=!dockSettings(hostDock()).on;if(setDock({on})){render();toast(`Open in the Background is ${on?'on':'off'}.`);}return;}
   case'dock:side':if(setDock({side:el.dataset.side}))render();return;
+  case'dock:people':{const people=el.dataset.place==='window'?'window':'reply';if(setDock({people})){render();toast(people==='window'?'Character State is a tab of the World State window now.':'Character State is under each reply now.');}return;}
   case'dock:size-reset':if(setDock({size:DOCK_SIZE.usual}))render();return;
   case'getting-started':openGettingStarted();return;
   case'search':openSearch();return;

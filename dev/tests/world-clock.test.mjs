@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import {
   OFFSCREEN_LAPSE, OFFSCREEN_LIMIT, cardFeed, cardSignature, cardValue, normalizeCard, parseWorldReply, presentNames, projectWorld, storedWorld, worldPrompt,
 } from '../extension/ui/world-model.js';
-import { CLOCK_GAP_CAP, addMinutes, dateParts, liveClock, playedMinutes, rollDate, splitTime, storyClock } from '../extension/ui/world-clock.js';
+import { CLOCK_GAP_CAP, addMinutes, dateParts, datedInFull, keepWeek, liveClock, playedMinutes, rollDate, sameDate, splitTime, storyClock, weekdayOf } from '../extension/ui/world-clock.js';
 import { findStatusBlock, readStatusValues } from '../extension/ui/card-status.js';
 import { attachWorld, createCardReader, createWorldReader, findCardStatus, stableStamp, worldProjection } from '../extension/native-world.js';
 import { INTERCEPTOR_KEY, attachHistoryFilter, stripHiddenHistory } from '../extension/history-filter.js';
@@ -379,12 +379,41 @@ test('The date in parts for the pop-up, and replies asked for the full date with
     [['1', 'May', '', ''], ['21', 'June', '', '417'], ['21', 'June', '1452 AD', ''], ['3', 'Frostmoon', '12', ''], ['3', 'Frostmoon', '1240', ''], ['1', 'May', '417', ''], ['', '', '', '1']]);
   const stored = storedWorld({ 'demo.world.location': 'Market', 'demo.world.date': 'May 1' });
   const text = worldPrompt(projectWorld(stored, []), { user: 'Subaru' });
-  assert.match(text, /^Date: the full date with day, month and year$/m);
-  assert.match(text, /Date is the full date in the story’s own calendar: the day, the month and the year, such as 1 May, Year 417\./);
+  assert.match(text, /^Date: the full date with weekday, day, month and year$/m);
+  assert.match(text, /Date is the full date in the story’s own calendar: the weekday, the day, the month and the year, such as Monday, 1 May, Year 417\./);
   assert.match(text, /The date recorded now, “May 1”, is missing its year: write Date in full in this reply\./);
   const full = worldPrompt(projectWorld(storedWorld({ 'demo.world.location': 'Market', 'demo.world.date': '1 May, Year 417' }), []), { user: 'Subaru' });
   assert.doesNotMatch(full, /is missing its/);
-  assert.match(full, /^Date: the full date with day, month and year, only when a new day begins$/m);
+  assert.match(full, /^Date: the full date with weekday, day, month and year, only when a new day begins$/m);
   // The example line copied word for word changes nothing.
-  assert.equal(parseWorldReply('<!--\n<World_Update>\nDate: the full date with day, month and year, only when a new day begins\n</World_Update>\n-->'), null);
+  assert.equal(parseWorldReply('<!--\n<World_Update>\nDate: the full date with weekday, day, month and year, only when a new day begins\n</World_Update>\n-->'), null);
+});
+
+test('The weekday of a date is the one it names or the one it falls on, and nobody guesses it for a calendar of this world only', () => {
+  const said = { 'Monday, 1 May, Year 417': 'Monday', '2 May, Year 417': 'Tuesday', '2024-01-01': 'Monday', '29 February 2024': 'Thursday', '2 мая, год 417': 'Вторник', 'Thornsday, 14 Emberfall 812': 'Thornsday', 'Friday, 2 May, Year 417': 'Friday' };
+  for (const [date, weekday] of Object.entries(said)) assert.equal(weekdayOf(date), weekday, date);
+  for (const date of ['', '14 Emberfall 812', '1 May', 'Day 3', '31 February 417', '23.12.26']) assert.equal(weekdayOf(date), '', date);
+  assert.equal(datedInFull('2 May, Year 417'), 'Tuesday, 2 May, Year 417');
+  assert.equal(datedInFull('Monday, 1 May, Year 417'), 'Monday, 1 May, Year 417');
+  assert.equal(datedInFull('Day 3'), 'Day 3');
+  assert.ok(sameDate('2 May, Year 417', 'Tuesday, 2 May, Year 417'));
+  assert.ok(!sameDate('2 May, Year 417', '3 May, Year 417'));
+  assert.ok(!sameDate('Day 3', 'Day 4'));
+  // The story's own week goes on.
+  assert.equal(keepWeek('Friday, 2 May, Year 417', '5 May, Year 417'), 'Monday, 5 May, Year 417');
+  assert.equal(keepWeek('Tuesday, 2 May, Year 417', '3 May, Year 417'), '3 May, Year 417');
+});
+
+test('The AI is told the weekday, writing the same day with it is no new day, and the next day follows', () => {
+  const reply = (index, lines) => ({ key: `w${index}`, index, part: 'world', ops: parseWorldReply(`<!--\n<World_Update>\n${lines}\n</World_Update>\n-->`).blocks[0].ops });
+  const after = replies => projectWorld(storedWorld({ ...storyDefaults }), replies, { user: 'Kai', latest: 9 });
+  const first = [reply(1, 'Date: 2 May, Year 417\nClock: 21:00\nLoc: Inn')];
+  assert.match(worldPrompt(after(first), { user: 'Kai' }), /^Date: Tuesday, 2 May, Year 417$/m);
+  assert.doesNotMatch(worldPrompt(after(first), { user: 'Kai' }), /is missing its/);
+  // The clock of the same evening goes on: 21:30 is not the day after.
+  const same = after([...first, reply(3, 'Date: Tuesday, 2 May, Year 417\nClock: 21:30')]);
+  assert.equal(same.scene.date, 'Tuesday, 2 May, Year 417'); assert.equal(same.scene.clock, '21:30');
+  assert.equal(after([...first, reply(3, 'Date: Friday, 2 May, Year 417'), reply(5, 'Date: 3 May, Year 417')]).scene.date, 'Saturday, 3 May, Year 417');
+  // A calendar of this world only: the AI is asked for the weekday.
+  assert.match(worldPrompt(after([reply(1, 'Date: 14 Emberfall 812\nLoc: Inn')]), { user: 'Kai' }), /“14 Emberfall 812”, is missing its weekday: write Date in full in this reply\./);
 });

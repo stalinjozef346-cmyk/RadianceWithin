@@ -52,7 +52,7 @@ const clockless = html => String(html).replace(/(<strong data-rp-clock[^>]*>)[^<
 // The workspace systems reached from Quick access, in the workspace's order.
 // World State and the blocks of your block stack (Inventory, Quests
 // & Tasks, Body State) are tabs of the World State pop-up; the Notebook, which
-// no tab shows, is here. Bonds are in the bar under each reply, with their Edit button.
+// no tab shows, is here. Bonds are in Character State, with their Edit button.
 export const QUICK_PAGES = Object.freeze([
   {id: 'abilities', title: 'Abilities', icon: 'fa-wand-sparkles'},
   {id: 'family', title: 'Family Tree', icon: 'fa-sitemap'},
@@ -79,14 +79,14 @@ export const RELEASE_MESSAGES = Object.freeze({
 });
 
 export function attachHostButtons({document, hostWindow, local, readValues = () => ({}), openWorkspace = () => {},
-  releaseActive = () => true, useRelease = async () => ({state: 'unavailable'}), readWorld = () => null, readScene = () => null, readBody = () => null, readQuests = () => null, readLayout = () => null, readAbilities = () => null, readColors = () => null, presetName = () => undefined,
+  releaseActive = () => true, useRelease = async () => ({state: 'unavailable'}), readWorld = () => null, readScene = () => null, readBody = () => null, readQuests = () => null, readLayout = () => null, readAbilities = () => null, readColors = () => null, readPeople = () => null, presetName = () => undefined,
   readDock = () => null, chatKey = () => null}) {
   const form = document.getElementById('leftSendForm');
   if (!form) return {chatChanged() {}, workspaceOpening() {}, dispose() {}};
   const body = document.body;
   // While a reply is being written the window beside the chat reads what that reply was told.
-  const held = heldReads({readWorld, readScene, readBody, readQuests, readLayout, readAbilities, readColors}, () => body.dataset?.generating === 'true');
-  ({readWorld, readScene, readBody, readQuests, readLayout, readAbilities, readColors} = held.reads);
+  const held = heldReads({readWorld, readScene, readBody, readQuests, readLayout, readAbilities, readColors, readPeople}, () => body.dataset?.generating === 'true');
+  ({readWorld, readScene, readBody, readQuests, readLayout, readAbilities, readColors, readPeople} = held.reads);
   const read = key => { try { return local?.getItem(key) ?? null; } catch { return null; } };
   const write = (key, value) => { try { local?.setItem(key, value); } catch { /* Kept for this visit only. */ } };
   const cleanups = [];
@@ -253,6 +253,8 @@ export function attachHostButtons({document, hostWindow, local, readValues = () 
       if (tab) { showTab(tab); return; }
       const more = event.target.closest?.('[data-rp-more]');
       if (more) { openCard(more); return; }
+      const whose = event.target.closest?.('[data-rp-bonds]')?.dataset.rpBonds;
+      if (whose) { remember({bondsAll: whose === 'all'}); drawNative(); return; }
       if (bodyClick(event.target) || questClick(event.target) || layoutClick(event.target)) return;
       // A panel's own button names the workspace page it opens.
       const nav = event.target.closest?.('[data-nav]');
@@ -407,17 +409,18 @@ export function attachHostButtons({document, hostWindow, local, readValues = () 
   const panelShown = () => hud.content.querySelector('[data-rw-panel]')?.dataset.rwPanel;
   // Without Megumin's panels the window shows Radiance Within's own World State.
   function drawNative() {
-    let data = null, scene = null, values = null, abilities = null, colorOf = null, active = true, name;
+    let data = null, scene = null, values = null, abilities = null, colorOf = null, people = null, active = true, name;
     try { data = readWorld(); } catch { data = null; }
     try { scene = readScene(); } catch { scene = null; }
     try { abilities = readAbilities(); } catch { abilities = null; }
     try { colorOf = readColors(); } catch { colorOf = null; }
+    try { people = readPeople(); } catch { people = null; }
     try { values = readValues(); } catch { values = null; }
     // Body State and the quest journal as the story left them: the stored values with the replies' reports applied.
     for (const projection of [readBody, readQuests]) try { const projected = projection(); if (projected && values) values = {...values, ...projected}; } catch { /* The stored values stand. */ }
     try { active = releaseActive() !== false; } catch { active = true; }
     try { name = presetName(); } catch { name = undefined; }
-    const html = renderWorldCard(data ? {...data, active, presetName: name} : null, {tab: hud.tab, scene, values, megumin: meguminPresent(), folds: folds(), layout: hud.tab === 'layout' && systemOn(values, 'layout') ? readLayout() : null, abilities, colorOf});
+    const html = renderWorldCard(data ? {...data, active, presetName: name} : null, {tab: hud.tab, scene, values, megumin: meguminPresent(), folds: folds(), layout: hud.tab === 'layout' && systemOn(values, 'layout') ? readLayout() : null, abilities, colorOf, people: people && {html: people[saved().bondsAll === true ? 'all' : 'here']}});
     hud.bodyValues = values;
     // The running clock's minutes move on their own (tickLiveClocks), so they alone are no reason to redraw.
     const same = clockless(html);
@@ -484,7 +487,7 @@ export function attachHostButtons({document, hostWindow, local, readValues = () 
   function focusKey(root) {
     const active = document.activeElement;
     if (!active || !root.contains(active)) return null;
-    for (const name of ['rwTab', 'focusKey', 'text', 'nav', 'act']) if (active.dataset?.[name]) return {name, value: active.dataset[name]};
+    for (const name of ['rwTab', 'focusKey', 'text', 'rpBonds', 'nav', 'act']) if (active.dataset?.[name]) return {name, value: active.dataset[name]};
     return {name: '', value: ''};
   }
   function findFocus(root, key) {

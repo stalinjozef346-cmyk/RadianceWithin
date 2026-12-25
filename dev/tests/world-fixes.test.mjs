@@ -158,11 +158,13 @@ test('Dates are read in any calendar and language, and roll over at midnight', (
   assert.deepEqual(['May', 'мая', 'Dezember', '12月', 'Emberfall', ''].map(monthIndex), [4, 4, 11, 11, -1, -1]);
 });
 
-test('In a calendar of its own or in another language the story’s day advances, its prompt asks for nothing more, and seeds come due', async () => {
+test('In a calendar of its own or in another language the story’s day advances, its prompt asks for no more than an unknown weekday, and seeds come due', async () => {
   for (const [first, last, next] of [['14 Emberfall, Year 812', '19 Emberfall, Year 812', '15 Emberfall, Year 812'], ['2026-12-23', '2026-12-28', '2026-12-24'], ['1. Mai, Jahr 417', '6. Mai, Jahr 417', '2. Mai, Jahr 417'], ['5月1日、417年', '5月6日、417年', '5月2日、417年'], ['29 мая 417 года', '3 июня 417 года', '30 мая 417 года']]) {
     const told = story().turn(`Date: ${first}\nClock: 23:40\nLoc: Inn`, 'Items: nothing', 'Planted: S1 | threat | The raiders strike the inn | When: within 3 days | Known: no');
     assert.equal(told.turn('Clock: 00:20').view().scene.date, next);
-    assert.doesNotMatch((await told.ask())['radiance-within:world-state'], /is missing its/);
+    // A calendar of its own, or one written in signs, does not say which weekday it is.
+    const ask = (await told.ask())['radiance-within:world-state'];
+    if (/Emberfall|月/.test(first)) assert.match(ask, /is missing its weekday: write/); else assert.doesNotMatch(ask, /is missing its/);
     assert.match((await told.turn(`Date: ${last}\nClock: 09:00`).ask())['radiance-within:seeds'], /- S1 [^\n]*its time has passed/, first);
   }
 });

@@ -8,6 +8,7 @@ import { systemOf, systemOn } from './systems.js';
 import { leaveSystem, switchSystem, withBlock } from './system-switch.js';
 import { bondsTracked } from './bonds-model.js';
 import { notebookOn } from './notebook-model.js';
+import { peopleInWindow, renderPeoplePlace } from './world-dock.js';
 
 export const BLOCKS = [
   { id: 'world', name: 'World State', symbol: 'globe', page: 'world', open: 'Open World State', desc: 'Time, place, weather, and everyone in the scene: their mood, agenda, what is in their hands, and their opinion of you.' },
@@ -17,7 +18,7 @@ export const BLOCKS = [
   { id: 'chatter', name: 'Character thoughts', symbol: 'language', desc: 'What the people in the scene really think. Only you read it; your character never hears it.' },
   { id: 'bonds', name: 'Bonds', symbol: 'heart', page: 'bonds', open: 'Open Bonds', desc: 'How each character feels about you. Every change needs a reason and comes a little at a time, so feelings grow believably.' },
 ];
-const AUTOMATIC = { layout: { name: 'Building Layout', symbol: 'home', with: 'Comes with World State' }, abilities: { name: 'Abilities', symbol: 'wand', with: 'Has its own switch' } };
+const AUTOMATIC = { layout: { name: 'Building Layout', symbol: 'home', with: 'Comes with World State' }, abilities: { name: 'Abilities', symbol: 'wand', with: 'Has its own switch' }, people: { name: 'Character State', symbol: 'message', with: 'Character thoughts and Bonds' } };
 const DEFAULT_ORDER = ['world', 'inventory', 'quests', 'body', 'bonds'];
 export const BLOCK_LIMITS = Object.freeze({ name: 60, tag: 40, desc: 2000, content: 16000, blocks: 40 });
 
@@ -27,6 +28,7 @@ const order = state => get(state, 'blockStack.order', DEFAULT_ORDER);
 const visibilityKey = id => `blockStack.overrides.${id}.visibility`;
 const allBlocks = state => [...BLOCKS, ...customBlocks(state).map(block => ({ ...block, name: block.label, symbol: 'blocks', custom: true }))];
 const visibilityOf = (state, block) => get(state, visibilityKey(block.id), block.visibility || 'open') === 'hidden' ? 'hidden' : 'open';
+const dockOf = state => { try { return state.nativeMode ? state.host?.dock ?? null : null; } catch { return null; } };
 const hostBlocks = state => { try { return state.nativeMode ? state.host?.blocks ?? null : null; } catch { return null; } };
 
 function statusOf(state, block) {
@@ -48,23 +50,24 @@ function saysNow(entry) {
 function blockRow(state, block, at, last, says) {
   const id = `data-id="${esc(block.id)}"`, name = esc(block.name), move = (step, symbol, off) => btn(icon('down', symbol), `story:block-${step}`, `${id} data-focus-key="block:${esc(block.id)}:${step}" title="Move ${name} ${step}" aria-label="Move ${name} ${step}" ${off ? 'disabled' : ''}`, 'btn icon-btn small');
   const tools = [block.page ? `<button type="button" class="btn small" data-nav="${block.page}">${esc(block.open)}</button>` : '', block.id === 'bonds' ? btn('Edit trackers', 'bonds:trackers', id, 'btn small') : '', block.custom ? btn('Edit', 'story:block-edit', id, 'btn small') : ''].join('');
-  return `<article class="s-block-row"><div class="s-block-head"><span class="s-block-symbol">${icon(block.symbol)}</span><div><h3>${name}</h3><span class="s-block-status">${esc(statusOf(state, block))}</span></div><div class="s-block-order">${move('up', 's-up-icon', at === 0)}${move('down', '', last)}</div></div><p>${esc(block.desc || 'Your own block.')}</p>${says}<div class="s-block-controls"><span class="select-wrap"><select data-setting="${esc(visibilityKey(block.id))}" aria-label="${name}: ${BAR_BLOCKS.includes(block.id) ? 'part of the Character State bar' : 'tab in the World State window'}">${[['open', 'Shown'], ['hidden', 'Hidden']].map(([value, label]) => `<option value="${value}" ${value === visibilityOf(state, block) ? 'selected' : ''}>${label}</option>`).join('')}</select>${icon('down')}</span>${tools}${btn('Remove', 'story:block-remove', `${id} aria-label="Remove ${name}"`, 'btn small text-danger')}</div></article>`;
+  return `<article class="s-block-row"><div class="s-block-head"><span class="s-block-symbol">${icon(block.symbol)}</span><div><h3>${name}</h3><span class="s-block-status">${esc(statusOf(state, block))}</span></div><div class="s-block-order">${move('up', 's-up-icon', at === 0)}${move('down', '', last)}</div></div><p>${esc(block.desc || 'Your own block.')}</p>${says}<div class="s-block-controls"><span class="select-wrap"><select data-setting="${esc(visibilityKey(block.id))}" aria-label="${name}: ${BAR_BLOCKS.includes(block.id) ? 'part of Character State' : 'tab in the World State window'}">${[['open', 'Shown'], ['hidden', 'Hidden']].map(([value, label]) => `<option value="${value}" ${value === visibilityOf(state, block) ? 'selected' : ''}>${label}</option>`).join('')}</select>${icon('down')}</span>${tools}${btn('Remove', 'story:block-remove', `${id} aria-label="Remove ${name}"`, 'btn small text-danger')}</div></article>`;
 }
 export function renderBlocks(state) {
   const all = allBlocks(state), active = order(state).map(id => all.find(block => block.id === id)).filter(Boolean), available = all.filter(block => !order(state).includes(block.id));
   const written = hostBlocks(state)?.panels?.custom ?? {};
   const kept = keptBlocks(state.values), shown = kept.filter(block => !block.hidden).map(block => block.id);
-  const tabs = windowTabs(shown, { abilities: systemOn(state.values, 'abilities'), layout: systemOn(state.values, 'layout') }), bar = BAR_BLOCKS.filter(id => shown.includes(id)), hidden = active.filter(block => !shown.includes(block.id));
+  const dock = dockOf(state), inWindow = peopleInWindow(dock);
+  const tabs = windowTabs(shown, { abilities: systemOn(state.values, 'abilities'), layout: systemOn(state.values, 'layout'), people: inWindow }), bar = BAR_BLOCKS.filter(id => shown.includes(id)), hidden = active.filter(block => !shown.includes(block.id));
   const notShown = hidden.length ? `<p class="s-stack-hidden">Not shown: ${esc(hidden.map(block => block.name).join(', '))}.</p>` : '';
   const tab = id => { const auto = AUTOMATIC[id], block = auto ?? all.find(item => item.id === id); return `<li><span class="s-stack-summary-icon">${icon(block.symbol)}</span><span>${esc(block.name)}</span>${auto ? `<span class="s-stack-summary-status is-quiet">${esc(auto.with)}</span>` : ''}</li>`; };
-  return `<div class="s-block-layout"><div>${card('Your blocks', 'Each one is a tab in the World State window. Character thoughts and Bonds are in the Character State bar under each reply instead. Hidden takes a block out of sight; Remove stops the story from keeping it.',
+  return `<div class="s-block-layout"><div>${card('Your blocks', 'Each one is a tab in the World State window. Character thoughts and Bonds are together in Character State instead. Hidden takes a block out of sight; Remove stops the story from keeping it.',
     active.length ? `<div class="s-block-stack">${active.map((block, at) => blockRow(state, block, at, at === active.length - 1, block.custom ? saysNow(written[block.id]) : '')).join('')}</div>`
       : `<div class="s-empty"><h3>No blocks yet</h3><p>Add one below. Until then, the story keeps nothing here.</p></div>`)}
  ${card('Add a block', available.length ? 'Blocks you took out are here, with everything they had.' : 'Every ready-made block is in use. Make one of your own for anything else you want the story to keep.',
     `${available.length ? `<div class="s-preset-chips">${available.map(block => btn(`${icon(block.symbol)} ${esc(block.name)}`, 'story:block-add', `data-id="${esc(block.id)}"`, 's-chip')).join('')}</div>` : ''}${btn(`${icon('plus')} Create custom block`, 'story:block-new', '', 'btn secondary')}`)}</div>
  <div>${card('World State window', tabs.length ? `${tabs.length} ${tabs.length === 1 ? 'tab' : 'tabs'}, in this order.` : '',
     tabs.length ? `<ol class="s-stack-summary">${tabs.map(tab).join('')}</ol>${notShown}` : '<div class="s-preview-launch"><p>No tab is shown. Add a block, switch one on, or set one to Shown.</p></div>')}
- ${bar.length ? card('Character State bar', 'Under each reply.', `<ol class="s-stack-summary">${bar.map(tab).join('')}</ol>`) : ''}
+ ${bar.length ? card('Character State', inWindow ? 'A tab of the World State window.' : 'Under each reply.', `<ol class="s-stack-summary">${bar.map(tab).join('')}</ol>${renderPeoplePlace(dock)}`, 'people-place') : ''}
  ${card('What a reply is asked for', 'Character thoughts and your custom blocks are written by each story reply, where the story never shows them.', `<div class="s-card-actions">${btn(`${icon('eye')} See what the AI receives`, 'story:block-prompt', 'data-focus-key="blocks:prompt"', 'btn secondary')}</div>`)}
  </div></div>`;
 }

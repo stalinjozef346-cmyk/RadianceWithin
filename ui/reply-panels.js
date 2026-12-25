@@ -61,15 +61,18 @@ export const inStack = (values, id) => isRecord(values) && Array.isArray(values[
 // could read hidden thoughts, so those are not written.
 export const panelBlocks = values => keptBlocks(values).filter(block => block.custom || (Object.hasOwn(PANEL_TAGS, block.id) && !block.hidden));
 
-// Shown in the Character State bar under each reply, in this order, and never in the window.
+// Shown together as Character State, in this order: in a bar under each reply, or as one tab of the
+// window (world-dock.js).
 export const BAR_BLOCKS = Object.freeze(['chatter', 'bonds']);
 // The tabs of the World State window for the shown blocks, by id. Building Layout and
 // Abilities are no blocks, each has its own switch: the floor plan follows the World State,
-// and what your body can do comes after how it is.
-export function windowTabs(ids, { abilities = false, layout = true } = {}) {
+// and what your body can do comes after how it is. people: Character State is a tab too, after
+// the World State.
+export function windowTabs(ids, { abilities = false, layout = true, people = false } = {}) {
   const tabs = ids.filter(id => !BAR_BLOCKS.includes(id));
   if (layout && tabs.includes('world')) tabs.splice(tabs.indexOf('world') + 1, 0, 'layout');
   if (abilities) tabs.splice((['body', 'inventory', 'world'].map(id => tabs.indexOf(id)).find(at => at >= 0) ?? tabs.length - 1) + 1, 0, 'abilities');
+  if (people && ids.some(id => BAR_BLOCKS.includes(id))) tabs.splice(tabs.indexOf('world') + 1, 0, 'people');
   return tabs;
 }
 
@@ -277,7 +280,7 @@ export function panelPrompt(blocks, { user = '', char = '', previous = null, not
       const own = clipLines(plainWords(filled(chatter, names), PANEL_TAGS.chatter), LIMITS.template);
       skeleton.push('<NPC_Inner_Chatter>', own || `- [Name]: [what they really think, or say behind ${who}'s back]`, '</NPC_Inner_Chatter>');
       if (own) rules.push(`Character thoughts (<NPC_Inner_Chatter>): fill it in as it says, one line for each, and start every line with "- ". Never ${who}'s own thoughts, and nobody acts on these thoughts as if ${who} had heard them. Call everyone what the lists call them, never by a name ${who} has not learned${notebook ? ', and never let one tell a truth the Author\'s Notebook still hides' : ''}.`);
-      else rules.push(`Character thoughts (<NPC_Inner_Chatter>): what the characters in the scene really think, which ${who} never hears. With two or more present, a few lines they trade behind ${who}'s back with their public face dropped: what they really think, want, side with or hold against someone. With one, a stray thought in their own head: a feeling, a regret, a judgment, a memory. With nobody there, None. 30 words at most each, one line each that starts with "- ", honest and unguarded, and different from what they show. Never ${who}'s own thoughts. Nobody acts on these thoughts as if ${who} had heard them. Call everyone what the lists call them, never by a name ${who} has not learned${notebook ? ', and never let one tell a truth the Author\'s Notebook still hides' : ''}.`);
+      else rules.push(`Character thoughts (<NPC_Inner_Chatter>): what the characters in the scene really think with their public face dropped: what they feel, want, regret, remember, side with or hold against someone. One line each that starts with "- ", 30 words at most, different from what they show. A thought is private: nobody hears it, so none answers another. With nobody there, None. Never ${who}'s own thoughts. Nobody acts on these thoughts as if ${who} had heard them. Call everyone what the lists call them, never by a name ${who} has not learned${notebook ? ', and never let one tell a truth the Author\'s Notebook still hides' : ''}.`);
       const last = previous?.chatter;
       if (Array.isArray(last) && last.length) rules.push(`The thoughts from the last reply, for continuity only; write new ones, never copy or repeat them: ${last.map(item => item.name ? `${item.name}: ${item.text}` : item.text).join(' | ')}`);
     } else if (block.custom) {
