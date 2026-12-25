@@ -107,6 +107,15 @@ export function takeReplies(values, name, replies, valuesOf, max = 20000) {
   }
   return { ...patch, [`${name}.absorbed`]: [...new Set([...(Array.isArray(taken) ? taken : []), ...replies.map(reply => reply.key)])].slice(-max), ...(tailed(values, name) ? { [`${name}.tailIndex`]: index, [`${name}.tailKeys`]: keys } : {}), [`${name}.before`]: before };
 }
+// Two entries made one: the same is done to what the newest reply had changed, so once that reply is
+// swiped away the joined entry stands as it would without it. remake(values): the parts as they become.
+export function remade(values, name, remake) {
+  const now = remake(values), before = values[`${name}.before`];
+  if (!isRecord(before) || !isRecord(before.values)) return now;
+  const was = remake(sinceLast(values, name, [])), notes = { ...before.values };
+  for (const part of PARTS[name]) if (Object.hasOwn(now, part)) { if (same(now[part], was[part])) delete notes[part]; else notes[part] = structuredClone(changes(now[part], was[part])); }
+  return { ...now, [`${name}.before`]: { ...before, values: notes } };
+}
 // What the player took out of the records leaves the note too: nothing of it is kept anywhere.
 export function forget(values, name) {
   const before = values?.[`${name}.before`];

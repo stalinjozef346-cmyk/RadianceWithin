@@ -14,6 +14,7 @@ import { storyTime } from './native-story-time.js';
 import { hiddenMark, isStoryReply } from './ui/reply-blocks.js';
 import { attachStorySlot } from './native-story-slot.js';
 import { sinceLast } from './ui/last-reply.js';
+import { namesOf } from './ui/story-names.js';
 
 const SLOT = 'radiance-within:reputation';
 
@@ -56,7 +57,7 @@ export function attachReputation({ getContext, currentScope, storage, isReleaseS
   const enabled = scope => fameOn(values(scope));
   const userName = () => { const name = getContext().name1; return typeof name === 'string' ? name.trim().slice(0, 80) : ''; };
   // Everyone the chat knows by name: a line about one of them is no group.
-  const peopleOf = (v, found) => [...new Set([...list(v['world.cast']), ...list(v['bonds.people'])].map(person => person?.name).filter(name => typeof name === 'string').concat(rivalNames(v), found))];
+  const peopleOf = (v, found) => [...new Set([...list(v['world.cast']), ...list(v['bonds.people'])].flatMap(person => person ? namesOf(person) : []).filter(name => typeof name === 'string').concat(rivalNames(v), found))];
   // The stored records with the replies' reports on top.
   function fameOf(values, chat, skip, user) {
     const found = read(chat, { skip }), v = sinceLast(values, 'reputation', fameTracking(values) ? found.replies : null);

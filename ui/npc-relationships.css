@@ -285,7 +285,7 @@
 .nr-status{display:flex;align-items:flex-start;gap:7px;font-size:.8125rem;line-height:1.65;color:#9db1c5;margin:14px 0 4px}
 .nr-status>.icon{width:14px;height:14px;margin-top:3px;flex-shrink:0}
 .nr-status>span{min-width:0;overflow-wrap:anywhere}
-.nr-find-out{padding:0 0 18px}
+.nr-find-out{display:flex;flex-wrap:wrap;gap:6px 22px;padding:0 0 18px}
 .nr-detail-remove{justify-content:space-between}
 .nr-event-why{display:flex;align-items:flex-start;gap:8px;padding:12px 0 0;border-top:1px solid #bfd7e31a}
 .nr-event-why>.icon{width:15px;height:15px;flex-shrink:0;margin-top:6px;color:#bfc0a9}

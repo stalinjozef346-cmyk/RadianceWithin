@@ -88,9 +88,9 @@ export function attachWriting({ getContext, currentScope, storage, isReleaseSele
     if (!scope || currentScope() !== scope) return null;
     try { const v = JSON.parse(storage.getItem(scope))?.values; return v && typeof v === 'object' ? v : null; } catch { return null; }
   }
-  function findings(v, chat, skip, window = writingWindow(v?.['writing.window'])) {
+  function findings(v, chat, skip, window = writingWindow(v?.['writing.window']), own = v?.['writing.own']) {
     const ignore = Array.isArray(v?.['writing.ignore']) ? v['writing.ignore'] : [];
-    return scanWriting(read(chat, { skip, window, tags: customBlockTags(v) }), { names: chatNames(getContext()), ignore, player: String(getContext().name1 ?? '').slice(0, 80) });
+    return scanWriting(read(chat, { skip, window, tags: customBlockTags(v) }), { names: chatNames(getContext()), ignore, own, player: String(getContext().name1 ?? '').slice(0, 80) });
   }
   // The note this reply should see. A swipe or regeneration replaces the
   // last reply, so that reply is not read; nor is anything when the player's
@@ -112,13 +112,13 @@ export function attachWriting({ getContext, currentScope, storage, isReleaseSele
   const slot = attachStorySlot({ getContext, currentScope, isReleaseSelected, name: SLOT, isOn: scope => writingNoteOn(values(scope)), write: noteFor });
   return {
     // What the check finds in the active transcript now, for the workspace page.
-    // asked: the number of replies chosen on the page, also before it is saved.
-    read(asked) {
+    // asked, own: the number of replies and the phrases chosen on the page, also before they are saved.
+    read(asked, own) {
       const v = values(currentScope()), chat = getContext().chat;
       const window = writingWindow(asked ?? v?.['writing.window']);
       if (!writingOn(v) || !Array.isArray(chat)) return { on: writingOn(v), findings: [], scanned: 0, window, latest: Array.isArray(chat) ? chat.length : 0 };
       const replies = read(chat, { window, tags: customBlockTags(v) });
-      return { on: true, findings: findings(v, chat, -1, window), scanned: replies.filter(reply => isStoryText(reply.text) && holdsProse(reply.text)).length, window, latest: chat.length, note: writingNoteOn(v) };
+      return { on: true, findings: findings(v, chat, -1, window, own ?? v?.['writing.own']), scanned: replies.filter(reply => isStoryText(reply.text) && holdsProse(reply.text)).length, window, latest: chat.length, note: writingNoteOn(v) };
     },
     refresh: slot.refresh,
     dispose: slot.dispose,

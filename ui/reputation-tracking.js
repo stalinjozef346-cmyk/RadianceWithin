@@ -12,6 +12,7 @@ import { BLOCK_PLACEMENT, locateHiddenBlocks, plainWidth, replyKey, takenIn } fr
 import { REPUTATION_LIMITS, normalizeReputationAudiences, normalizeReputationRecords, reputationView } from './reputation-model.js';
 import { isNobody, plainRow, saysNoNews, spelledSum } from './loose-lines.js';
 import { isPlayerName, wealthEntries } from './world-model.js';
+import { namesOf, withAlso } from './story-names.js';
 
 export const FAME_KEY = /^f[0-9a-f]{16}$/;
 export const FAME_ABSORBED_MAX = 20000;
@@ -51,19 +52,42 @@ export function isOneOf(name, people) {
   const proper = said.length > 1 && !/[’']s\b/.test(name) && squash(name).split(' ').every(word => /^\p{Lu}/u.test(word));
   return people.some(other => { const theirs = words(other); return said.every(word => word.length > 2 && theirs.includes(word)) || (proper && theirs.length === 1 && said.includes(theirs[0])); });
 }
+// By the name shown first, and then by every name a joined group has.
+const isGroup = (item, name) => namesOf(item).some(own => sameGroup(own, name));
 function findGroup(audiences, name) {
-  const exact = audiences.find(item => fold(item.name) === fold(name)) ?? audiences.find(item => sameGroup(item.name, name));
+  const exact = audiences.find(item => fold(item.name) === fold(name)) ?? audiences.find(item => namesOf(item).some(own => fold(own) === fold(name))) ?? audiences.find(item => sameGroup(item.name, name)) ?? audiences.find(item => isGroup(item, name));
   if (exact) return exact;
   // "The mansion servants" when only one mansion is known, but never the citizens of a city whose knights are.
   const said = core(name);
   if (said.length) {
-    const fuller = audiences.filter(item => groupKind(item.name) === groupKind(name) && said.every(word => core(item.name).includes(word)));
+    const fuller = audiences.filter(item => namesOf(item).some(own => groupKind(own) === groupKind(name) && said.every(word => core(own).includes(word))));
     return fuller.length === 1 ? fuller[0] : null;
   }
   // "The villagers" when only one village is known.
   const roots = words(name).map(word => word.slice(0, 6)).filter(root => root.length === 6);
-  const near = audiences.filter(item => words(item.name).some(word => roots.includes(word.slice(0, 6))));
+  const near = audiences.filter(item => namesOf(item).some(own => words(own).some(word => roots.includes(word.slice(0, 6)))));
   return near.length === 1 ? near[0] : null;
+}
+// The player says that two groups are one. The older one stays. name: the one to show from now on; names:
+// what both were called. What reached either has reached it, and what both had heard counts once.
+export function joinGroups({ audiences, records }, one, two, name, names = []) {
+  const found = audiences.filter(item => [one, two].includes(item.id)), [kept, other] = found;
+  if (!kept || one === two) return { audiences, records };
+  const joined = withAlso({ ...kept, name: clip(name, REPUTATION_LIMITS.name), description: kept.description || other?.description || '' }, [...found.flatMap(namesOf), ...names], REPUTATION_LIMITS.name);
+  const next = audiences.flatMap(item => item === kept ? [joined] : item === other ? [] : [item]);
+  if (!other) return { audiences: next, records };
+  const latest = record => Math.max(record.at ?? 0, ...(record.log ?? []).map(entry => entry.at ?? 0)), notice = record => fold([record.bounty.issuer, record.bounty.jurisdiction, record.bounty.currency].join('|'));
+  const again = (a, b) => a.kind === b.kind && (fold(a.title) === fold(b.title) || a.eventId === b.eventId && (a.kind === 'deed' || a.kind === 'bounty' && notice(a) === notice(b)));
+  const moved = records.map(record => ({ ...record, audienceIds: [...new Set(record.audienceIds.map(id => id === other.id ? kept.id : id))],
+    ...(record.bounty && names.some(said => fold(said) === fold(record.bounty.jurisdiction)) ? { bounty: { ...record.bounty, jurisdiction: joined.name } } : {}) }));
+  // Of the same news told twice, the newer account stands here.
+  for (const [index, record] of moved.entries()) {
+    const twin = moved.slice(0, index).find(item => item.audienceIds.includes(kept.id) && again(item, record));
+    if (!twin || !record.audienceIds.includes(kept.id)) continue;
+    const old = latest(record) > latest(twin) ? twin : record;
+    old.audienceIds = old.audienceIds.filter(id => id !== kept.id);
+  }
+  return { audiences: next, records: moved.filter(record => record.audienceIds.length) };
 }
 
 // --------------------------------------------------------------- headlines --
@@ -370,7 +394,7 @@ export function projectFame(stored, replies, { absorbed = [], tail = null, playe
     if (!op.groups.length) {
       // A listed headline without a group is that record, and the group may stand without its label.
       const listed = findRecord(records, op.title, { least: .67, kinds: [kind] }) ?? (certaintyOf(op.fields.about || '') ? findRecord(records, op.title, { least: .67 }) : null), cells = [op.fields.about, ...(op.fields.cells ?? [])].filter(Boolean);
-      const group = cells.find(cell => audiences.some(item => sameGroup(item.name, cell))) ?? (op.fields.placed ? cells.find(cell => words(cell).length <= 6 && !/[.!?]$/.test(cell) && !/^(?:by|with|in|at|on|after|before|he|she|they|it|his|her|their|for|from|when|while|to|because|without)\b/i.test(cell)) : null);
+      const group = cells.find(cell => audiences.some(item => isGroup(item, cell))) ?? (op.fields.placed ? cells.find(cell => words(cell).length <= 6 && !/[.!?]$/.test(cell) && !/^(?:by|with|in|at|on|after|before|he|she|they|it|his|her|their|for|from|when|while|to|because|without)\b/i.test(cell)) : null);
       const said = certaintyOf(op.fields.certainty || op.fields.about || '');
       // After the group a line of bare cells goes on with who told it, and ends with what it was about.
       if (group) { const rest = [...new Set(cells)].filter(cell => cell !== group); op = { ...op, groups: [group], fields: { ...op.fields, about: rest.at(-1) ?? '', ...(rest.length > 1 && !op.fields.source ? { source: rest[0] } : {}) } }; }

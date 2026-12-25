@@ -2,6 +2,7 @@
 // it is. These validators enforce the declared knowledge boundaries for records
 // you write and for those the story reports (see reputation-tracking.js).
 import { isPlace } from './message-place.js';
+import { withAlso } from './story-names.js';
 const metadata = entries => Object.freeze(entries.map(entry => Object.freeze(entry)));
 export const RECORD_KINDS = metadata([
   { id: 'deed', label: 'Known deed' }, { id: 'rumor', label: 'Rumor' },
@@ -70,7 +71,7 @@ export function normalizeReputationAudiences(value, { strict = false } = {}) {
     const kind = enumValue(item.kind, new Set(['place', 'faction', 'circle']), `${path} kind`, strict);
     const description = text(own(item, 'description') ? item.description : '', REPUTATION_LIMITS.description, `${path} description`, strict);
     if (!recordId || name === null || !kind || description === null) continue;
-    result.push({ id: recordId, name, kind, description }); ids.add(recordId);
+    result.push(withAlso({ id: recordId, name, kind, description }, item.also, REPUTATION_LIMITS.name)); ids.add(recordId);
   }
   return result;
 }

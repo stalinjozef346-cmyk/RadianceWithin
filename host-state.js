@@ -1,3 +1,5 @@
+import { normalizeOwnPhrases } from './ui/own-phrases.js';
+
 // Stored separately from ST settings, presets, chat files and the standalone preview.
 const KEY_PREFIX = 'radiance-within:host-manual:v1:';
 const MAX_CODE_UNITS = 4_000_000;
@@ -158,9 +160,9 @@ export function openWorkspace({key, storage, rawStorage = storage, isCurrent, ha
       assertCurrent();
       return parseForFrame(JSON.stringify(readColors?.() ?? null));
     },
-    readWriting(window) {
+    readWriting(window, own) {
       assertCurrent();
-      return parseForFrame(JSON.stringify(readWriting?.(['6', '10', '20'].includes(window) ? window : undefined) ?? null));
+      return parseForFrame(JSON.stringify(readWriting?.(['6', '10', '20'].includes(window) ? window : undefined, Array.isArray(own) ? normalizeOwnPhrases(own) : undefined) ?? null));
     },
     // Adds and selects the Radiance Within preset (Prompts only; samplers stay as they are).
     // The SillyTavern lore this chat is reading, for Abilities and story currencies.

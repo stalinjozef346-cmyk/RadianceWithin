@@ -422,7 +422,7 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
       readQuests: () => quests?.read(),
       readColors: () => palette?.read(),
       readBlocks: () => scene?.read() ?? null,
-      readWriting: window => writing?.read(window),
+      readWriting: (window, own) => writing?.read(window, own),
       useRelease: options => useRelease(getContext, options),
       presetEdited: async () => selectedMode(getContext()) === 'release' && !await matchesRelease(getContext()),
       readActiveLore: () => readActiveLore(getContext),

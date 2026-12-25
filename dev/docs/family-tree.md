@@ -31,6 +31,7 @@ Nothing is written to the chat's saved values by a reply. The page and the promp
 - Titles, `Jr.`, numbers and `Old`/`Young` tell people apart. For a similar name the tie decides: the same place in the family is the same person; another place, sex or generation is somebody new. When it could be several, nobody changes and the page counts it as unclear.
 - Someone unnamed goes by the tie (`Subaru's mother`) and gets the name later.
 - One pair keeps one family link. A second, different one is ignored. An "other relatives" link from the story makes room for a closer one.
+- The player can join two members who are one person (`joinMembers`): the older entry stays, "You" always does, with the ties and details of both, and `also` keeps the other names, up to 8. A line under any of them finds the entry. Of two family ties to the same person the older entry's stands.
 - What the player removed or rewrote stays that way (`removed` on the family: `person:…` and `tie:…` marks, at most 60). Adding the person or tie by hand lifts the mark.
 
 ## Records

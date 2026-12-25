@@ -15,8 +15,10 @@
 // Pure: no DOM, no host. The workspace and the native prompt slot both use it.
 import { BLOCK_PLACEMENT, locateHiddenBlocks, plainWidth, replyKey, takenIn } from './reply-blocks.js';
 import { isPlayerName, presentNames, sameName } from './world-model.js';
-import { JOINED, namedBlocks, nameBook, nameLine, namingRule, sameOne, underName } from './story-names.js';
+import { JOINED, alsoOf, isAlso, namedBlocks, nameBook, nameLine, namesOf, namingRule, sameOne, underName } from './story-names.js';
 export { sameOne };
+// Whether a name means this person, by any name they go by here.
+export const isCalled = (person, name) => namesOf(person).some(own => sameOne(own, name));
 import { meaningFor, tellsPast } from './bond-trackers.js';
 import { STANDING, STANDING_RULES, askedStanding, clampStanding, isTitle, standingChange, standingField, standingOf, standingShown, titleIndex, titleNumber, titleOf } from './standing.js';
 import { isPlace } from './message-place.js';
@@ -155,7 +157,8 @@ export function normalizeBondPeople(value, { strict = false } = {}) {
         else fail(strict, `${path}.values.${key}`, 'a number or text');
       }
     } else if (item.values !== undefined) fail(strict, `${path}.values`, 'an object');
-    const person = { name, values, log: normalizeLog(item.log, `${path}.log`, strict) };
+    const person = { name, values, log: normalizeLog(item.log, `${path}.log`, strict) }, also = alsoOf(item.also, name, BONDS_LIMITS.name);
+    if (also.length) person.also = also;
     for (const key of ['addedAt', 'updatedAt']) if (isPlace(item[key]) && item[key] !== 0) person[key] = item[key];
     result.push(person);
   }
@@ -171,7 +174,7 @@ export const storedBonds = values => ({ people: normalizeBondPeople(isRecord(val
 export const baseOf = values => !isRecord(values) ? {} : isRecord(values['bonds.base']) ? normalizeBase(values['bonds.base']) : oldStarts(values['blockFields.bonds']);
 // What is saved back: the people, without the "Reply N" badges of this view.
 export function bondsValues(view) {
-  return { 'bonds.people': view.people.map(person => ({ name: person.name, values: { ...person.values }, log: trimLog(person.log.map(entry => ({ ...entry }))) })) };
+  return { 'bonds.people': view.people.map(person => ({ name: person.name, ...(person.also?.length ? { also: [...person.also] } : {}), values: { ...person.values }, log: trimLog(person.log.map(entry => ({ ...entry }))) })) };
 }
 
 // Everybody without what these trackers held.
@@ -634,7 +637,7 @@ function setValue(person, field, value) {
 export function findPerson(people, name) {
   const near = nearPerson(people, name);
   if (near || !words(name).length) return near;
-  const same = people.filter(person => sameOne(person.name, name));
+  const same = people.filter(person => isCalled(person, name));
   return same.length === 1 ? same[0] : null;
 }
 // Which trackers a line means: "Trust", "Trust in Kai", "Trust level", or each of "Trust & Affection".
@@ -691,11 +694,11 @@ function eachName(people, name, known) {
   return proper.length === parts.length && (parts.length > 2 || JOINED.test(name) || parts.every(part => !/\s/.test(part))) ? parts : [name];
 }
 function nearPerson(people, name) {
-  const exact = people.find(person => sameName(person.name, name));
+  const exact = people.find(person => sameName(person.name, name)) ?? people.find(person => isAlso(person, name));
   if (exact) return exact;
   const said = words(name);
   if (!said.length) return null;
-  const partial = people.filter(person => said.every(word => words(person.name).includes(word)));
+  const partial = people.filter(person => namesOf(person).some(own => said.every(word => words(own).includes(word))));
   return partial.length === 1 ? partial[0] : null;
 }
 
@@ -707,6 +710,49 @@ function startAt(person, field, value) {
   const first = round1(field.type === 'standing' ? clampStanding(value, STANDING_RULES.start) : field.type === 'meter' ? Math.max(0, Math.min(field.max * START_CEILING, value)) : Math.max(-1e6, Math.min(1e6, value)));
   setValue(person, field, first);
   return `${field.label} ${first}`;
+}
+// Two entries of one person become one: this one, with what the other gained.
+function addPerson(kept, other, fields) {
+  const stands = new Set();
+  for (const field of fields) {
+    const said = other.values?.[field.label];
+    if (said === undefined) continue;
+    if (!numeric(field)) { setValue(kept, field, said); continue; }
+    const own = valueOf(kept, field), theirs = valueOf(other, field), mine = (person, kind) => person.log.filter(entry => entry.kind === kind && fold(entry.field) === fold(field.label)), set = person => mine(person, 'edit').at(-1)?.at ?? -Infinity;
+    const gained = (person, since = -Infinity) => mine(person, 'change').filter(entry => finite(entry.applied) && entry.at > since).reduce((sum, entry) => sum + entry.applied, 0);
+    if (theirs === null) continue;
+    let next = theirs;
+    if (own !== null) {
+      // A number set by hand stands, with what the first entry gained after it, and so does a first number the first entry never had.
+      if (set(other) > set(kept)) next = theirs + gained(kept, set(other));
+      else if (unstarted(kept, field) && !unstarted(other, field)) next = theirs + own;
+      // Otherwise what the other entry gained since its own first number.
+      else next = own + (finite(field.start) && !other.log.some(entry => entry.kind === 'known') ? theirs - field.start : gained(other));
+      if (!unstarted(kept, field)) stands.add(fold(field.label));
+    }
+    setValue(kept, field, round1(within(field, next)));
+  }
+  // The first numbers the other entry was given were not counted, so the history does not name them.
+  const theirLog = other.log.map(entry => { const all = entry.kind === 'known' ? startsIn(entry.text) : [], left = all.filter(([label]) => !stands.has(fold(label))); if (left.length === all.length) return entry; return { ...entry, text: left.map(start => start.join(' ')).join(', ') }; });
+  kept.log = [...kept.log, ...theirLog].sort((a, b) => a.at - b.at); trimLog(kept.log);
+  const also = alsoOf([...namesOf(kept), ...namesOf(other)], kept.name, BONDS_LIMITS.name).filter(name => kept.also?.includes(name) || other.also?.includes(name));
+  if (also.length) kept.also = also; else delete kept.also;
+}
+// The player says that two entries are one person. name: the one to show from now on; the other stays a
+// name that later replies find them by. Whoever was known first keeps their numbers, and what the other
+// entry gained comes on top. at: the message it was said at. One of the two may have no bond yet.
+export function joinPeople(people, one, two, name, { fields = [], at = 0 } = {}) {
+  const found = [one, two].map(said => people.find(person => sameName(person.name, said))).filter(Boolean);
+  if (!found.length || sameName(one, two)) return people;
+  const since = person => person.log[0]?.at ?? Infinity, [first, second] = found.length > 1 && since(found[1]) < since(found[0]) ? [found[1], found[0]] : found;
+  const kept = { ...first, values: { ...first.values }, log: first.log.map(entry => ({ ...entry })) }, shownName = clip(name, BONDS_LIMITS.name);
+  if (second) addPerson(kept, second, fields);
+  kept.name = shownName;
+  const also = alsoOf([...found.flatMap(namesOf), one, two], shownName, BONDS_LIMITS.name), other = also.find(item => [one, two].some(said => sameName(said, item))) ?? '';
+  if (also.length) kept.also = also; else delete kept.also;
+  kept.log.push({ at, kind: 'edit', field: '', text: clip(`Joined with ${other} by you`, BONDS_LIMITS.starts), reason: '' });
+  trimLog(kept.log);
+  return people.flatMap(person => person === found[0] ? [kept] : person === found[1] ? [] : [person]);
 }
 // onReply(index, view): called after each update that counted, for the history below.
 export function projectBonds(stored, replies, { fields = [], absorbed = [], tail = null, playerNames = [], onReply = null } = {}) {
@@ -730,7 +776,7 @@ export function projectBonds(stored, replies, { fields = [], absorbed = [], tail
     // Every word of the persona's name, in any order and with or without a title, or one of its words alone.
     // A title with only part of the name ("Mrs. Tanaka") can be a relative, so it stays a person.
     const all = words(name.replace(/\./g, ' ')), said = all.filter(word => !TITLES.has(word));
-    if (!said.length || !said.every(word => personaWords.has(word)) || view.people.some(person => sameName(person.name, name))) return false;
+    if (!said.length || !said.every(word => personaWords.has(word)) || view.people.some(person => sameName(person.name, name) || isAlso(person, name))) return false;
     return names.some(persona => words(persona).every(word => said.includes(word))) || (all.length === 1 && said.length === 1);
   };
   const present = new Set(list.map(reply => reply?.key));
@@ -755,18 +801,8 @@ export function projectBonds(stored, replies, { fields = [], absorbed = [], tail
     }
     trimLog(person.log);
   };
-  // Two entries of one person become one: the older one, with what the newer one gained.
   const join = (kept, other) => {
-    for (const field of tracked) {
-      const said = other.values?.[field.label];
-      if (said === undefined) continue;
-      if (!numeric(field)) { setValue(kept, field, said); continue; }
-      // What the newer entry gained since its own first number.
-      const own = valueOf(kept, field), gained = other.log.filter(entry => entry.kind === 'change' && fold(entry.field) === fold(field.label) && finite(entry.applied)).reduce((sum, entry) => sum + entry.applied, 0);
-      const next = own === null ? said : round1(own + (finite(field.start) && !other.log.some(entry => entry.kind === 'known') ? said - field.start : gained));
-      setValue(kept, field, within(field, next));
-    }
-    kept.log = [...kept.log, ...other.log].sort((a, b) => a.at - b.at); trimLog(kept.log);
+    addPerson(kept, other, tracked);
     view.people.splice(view.people.indexOf(other), 1);
   };
   const book = nameBook();
@@ -802,9 +838,12 @@ export function projectBonds(stored, replies, { fields = [], absorbed = [], tail
         book.add(op.name, op.to);
         const known = findPerson(view.people, op.name), other = underName(view.people, op.to, known);
         if (!known) continue;
+        // Under another name of somebody the player joined, it is one more name; the one the player chose stays.
+        if (!other && known.also && !sameName(known.name, op.name) && isAlso(known, op.name)) { if (!isCalled(known, op.to)) { known.also = alsoOf([...known.also, op.to], known.name, BONDS_LIMITS.name); changed = true; } continue; }
         const kept = other && (other.addedAt || 0) < (known.addedAt || 0) ? other : known;
         if (other) join(kept, kept === known ? other : known);
         kept.name = clip(op.to, BONDS_LIMITS.name); changed = true;
+        if (kept.also && !(kept.also = alsoOf(kept.also, kept.name, BONDS_LIMITS.name)).length) delete kept.also;
         continue;
       }
       const said = findPerson(view.people, op.name) ? op.name : book.of(op.name);
@@ -824,7 +863,7 @@ export function projectBonds(stored, replies, { fields = [], absorbed = [], tail
       if (op.op === 'known') {
         // The first numbers of somebody new, and of a tracker added since; never new ones for what they already have.
         // Somebody new whose name could be one of several people has none of them yet.
-        if (fresh && view.people.some(other => sameOne(other.name, op.name))) { event('known-late', at); continue; }
+        if (fresh && view.people.some(other => isCalled(other, op.name))) { event('known-late', at); continue; }
         const set = [], given = new Set();
         let late = false;
         for (let item of Array.isArray(op.values) ? op.values : []) {
@@ -936,9 +975,9 @@ export const leastMissed = people => people.reduce((least, person) => !least || 
 // Who is left out at message `at`: met in passing, not in the scene now (here: the names), and waiting for
 // nothing. askers: names whoever gave a quest that is still open, asked only when there is somebody to leave out.
 export function setAside(people, fields, { at, here = [], askers = null } = {}) {
-  const found = people.filter(person => inPassing(person, fields, at) && !here.some(name => sameOne(name, person.name)));
+  const found = people.filter(person => inPassing(person, fields, at) && !here.some(name => isCalled(person, name)));
   const waiting = found.length && askers?.() || [];
-  return waiting.length ? found.filter(person => !waiting.some(name => sameOne(name, person.name))) : found;
+  return waiting.length ? found.filter(person => !waiting.some(name => isCalled(person, name))) : found;
 }
 
 // A person as one reply left them: their numbers, and the changes of the last reply that moved any.
@@ -1042,7 +1081,7 @@ export function startingPeople(people, cast) {
   const found = [];
   for (const person of Array.isArray(cast) ? cast : []) {
     const name = typeof person?.name === 'string' ? person.name.trim() : '', opinion = typeof person?.opinion === 'string' ? person.opinion.trim() : '';
-    if (!name || !person.present && !opinion || [...people, ...found].some(other => sameOne(other.name, name))) continue;
+    if (!name || !person.present && !opinion || [...people, ...found].some(other => isCalled(other, name))) continue;
     found.push({ name: clip(name, BONDS_LIMITS.name), values: {}, log: [], starting: true, present: !!person.present });
   }
   return found;
@@ -1073,10 +1112,10 @@ export function bondsPrompt(view, { user = '', present = [], naming = false, at 
   const here = (Array.isArray(present) ? present : []).filter(item => typeof item === 'string' && item.trim());
   // People in the scene first, then whoever changed most recently.
   const aside = setAside(view.people, view.tracked ?? fields, { at, here, askers });
-  const ranked = view.people.filter(person => !aside.includes(person)).sort((a, b) => Number(here.some(item => sameOne(item, b.name))) - Number(here.some(item => sameOne(item, a.name))) || (b.updatedAt || b.addedAt || 0) - (a.updatedAt || a.addedAt || 0));
+  const ranked = view.people.filter(person => !aside.includes(person)).sort((a, b) => Number(here.some(item => isCalled(b, item))) - Number(here.some(item => isCalled(a, item))) || (b.updatedAt || b.addedAt || 0) - (a.updatedAt || a.addedAt || 0));
   // People in the scene with no bond yet are listed too, so the story sees them as someone who can have one.
   const starting = startingPeople(view.people, here.map(item => ({ name: item, present: true }))).slice(0, PROMPT.people);
-  const listed = ranked.slice(0, Math.max(PROMPT.people - starting.length, ranked.filter(person => here.some(item => sameOne(item, person.name))).length));
+  const listed = ranked.slice(0, Math.max(PROMPT.people - starting.length, ranked.filter(person => here.some(item => isCalled(person, item))).length));
   const lines = [], people = shownPeople({ ...view, people: listed }), told = at => at < 0 ? 'earlier' : `reply ${at}`;
   for (const person of people) {
     lines.push(personLine(person, fields));

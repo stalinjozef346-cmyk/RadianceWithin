@@ -13,7 +13,7 @@ The current deliverable is a standalone interface with local state. It is not an
 | Preset Configuration | `preset` | Preset & Thinking | `mode`, `model`, `thinkEffort`, `customThinkEffort`; no enablement switch |
 | Preset Configuration | `style` | Writing | `activeStyleId`, `aiRule`, `customStyles`; ratio controls removed |
 | Preset Configuration | `addons` | Language & models | `userLanguage`, `userPronouns`, `addons.color`, `onomatopoeia.enabled`, local `dialogueColors.assignments` drafts |
-| Preset Configuration | `writing` | Writing Check | `writing.enabled`, `writing.note`, `writing.window`, `writing.ignore`; findings read from the chat by the host, never written back; see [writing-check.md](writing-check.md) |
+| Preset Configuration | `writing` | Writing Check | `writing.enabled`, `writing.note`, `writing.window`, `writing.ignore`, `writing.own`; findings read from the chat by the host, never written back; see [writing-check.md](writing-check.md) |
 | Extension Configuration | `preview` | Response preview | Read-only presentation of existing configuration and scene data; no native profile field |
 | Extension Configuration | `blocks` | Blocks | Retained `blockStack`, `statBlocks`, compatibility IDs; no historic-block filtering switch |
 | Extension Configuration | `world` | World State | `demo.world.*`, `world.player`, `world.cast`, `world.tracking`, `world.absorbed`, `world.off`, `world.clockRuns`, `world.card`, `world.cardTitle`, `world.savedAt`, `world.savedStamp`, `world.savedCard`; also holds the sealed Planted Seeds section (`seeds.*`); chat-owned; see [world-state.md](world-state.md) |

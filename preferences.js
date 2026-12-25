@@ -18,7 +18,7 @@ const EXACT = new Set([
   'bodyState.enabled', 'bodyState.tracking', 'questState.tracking', 'familyTree.enabled', 'familyTree.tracking', 'npcRelations.enabled', 'npcRelations.tracking', 'abilities.enabled', 'abilities.tracking',
   'reputation.enabled', 'reputation.tracking', 'rivalState.enabled', 'rivalState.tracking',
   'seeds.enabled', 'seeds.planting', 'layout.enabled',
-  'writing.enabled', 'writing.note', 'writing.window',
+  'writing.enabled', 'writing.note', 'writing.window', 'writing.own',
 ]);
 export const carried = key => typeof key === 'string' && (EXACT.has(key) || /^blockStack\.overrides\.[^.]+\.visibility$/.test(key));
 

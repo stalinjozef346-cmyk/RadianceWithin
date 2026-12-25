@@ -72,6 +72,7 @@ Reading rules:
 - A text or list field is set as written: `Mira.Status: friends (after the duel)`.
 - Lines about the player are left out and counted: `{{user}}`, `you`, a name followed by `(you)` or `(me)`, the persona's name in any word order, with or without a title (`Mr. Kai Tanaka`), or one of its words alone (`Kai`), also with a possessive or an honorific suffix (`Kai’s`, `Kai-kun`, `Tanaka-san`). A title with only part of the persona's name (`Mrs. Tanaka`) can be a relative, so it stays a person. Fields Bonds does not have are left out and counted as well.
 - A name matches exactly (ignoring a leading "the"), or the single person whose name holds every word said. Up to 40 people.
+- The player can join two entries of one person (`joinPeople`). The joined one keeps the other name in `also`, up to 8, and a line under any of these names finds it. Whoever was known first keeps their numbers, with what the other gained on top; a number set by hand stands.
 - Each block has its own key. The author's first edit on the page takes the story's changes so far into the stored values; a later swipe or regeneration of the last reply taken in does not count its changes again.
 
 ## Stored values (per chat workspace)
@@ -79,7 +80,7 @@ Reading rules:
 | Key | Meaning |
 |---|---|
 | `blockFields.bonds` | The fields: `{ label, type, max?, start, pace? }`, pace `slow`, `steady` or `quick` for meters and numbers. |
-| `bonds.people` | Up to 40: `{ name, values: { field: number or text }, log: [{ at, kind, field, requested?, applied?, from?, to?, text?, reason, major?, limit? }] }`, each person's changes from the last 40 messages, which the pace reads, and the 40 newest before them, at most 300; past 300 the oldest go first, but never a turning point still in its cooldown, and changes the budget reads go last. |
+| `bonds.people` | Up to 40: `{ name, also?, values: { field: number or text }, log: [{ at, kind, field, requested?, applied?, from?, to?, text?, reason, major?, limit? }] }`, each person's changes from the last 40 messages, which the pace reads, and the 40 newest before them, at most 300; past 300 the oldest go first, but never a turning point still in its cooldown, and changes the budget reads go last. |
 | `bonds.tracking` | Story tracking for this chat. On by default. |
 | `bonds.absorbed`, `bonds.tailIndex`, `bonds.tailKeys` | Reply blocks already taken in (`b` + 16 hex digits, up to 20,000, so a long chat never counts an old reply twice), and the latest one, as for World State. |
 

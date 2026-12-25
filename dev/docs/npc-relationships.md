@@ -51,6 +51,7 @@ Truth and knowledge are apart. A change counts as unseen unless the line plainly
 - `New` for a couple that is already there only fills in or raises it.
 - What the player corrected stays until a `Changed` line moves it.
 - Words that name no romance never change what two people are.
+- The player can take back what the character knows of a couple, whole or for one moment (`hideRelationship`). What happened stays recorded.
 - What the player removed is not brought back (`removed`: `person:…` and `tie:…` marks, at most 60). Adding it by hand lifts the mark.
 - A name that could be two people changes nobody and is counted as unclear. Two offices (Captain Voss, Dr. Voss) or a doubled first name (Anna, Anna-Lena) are two people.
 

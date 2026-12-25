@@ -318,6 +318,18 @@ export function appendRelationshipEvent(data, connectionId, event) {
   connection.events.push(next); return strictData(result);
 }
 
+// Your character does not know after all: of one moment, or of the whole couple. What happened stays, only
+// the entries that say they found out go.
+export function hideRelationship(data, connectionId, sequence = null) {
+  const next = normalizeRelationshipData(data, { strict: true }), connection = next.connections.find(item => item.id === connectionId);
+  if (!connection) throw new TypeError('This couple is no longer recorded.');
+  const meant = asOf => sequence === null || asOf === sequence;
+  if (meant(0)) connection.baseline.visibility = 'offscreen';
+  connection.events = connection.events.filter(event => event.kind !== 'discovery' || !meant(event.asOf));
+  for (const event of connection.events) if (event.kind !== 'discovery' && meant(event.sequence)) event.visibility = 'offscreen';
+  return normalizeRelationshipData(next, { strict: true });
+}
+
 function removalTarget(value) {
   if (!isRecord(value)) throw new TypeError('Choose a relationship record to remove.');
   const kind = option(value.kind, new Set(['actor', 'connection', 'event']), 'Removal kind', true);

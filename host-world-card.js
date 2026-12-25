@@ -7,7 +7,7 @@
 // Who was in a scene, for the bar under each reply (host-character-state.js), is here too.
 import { renderLivePanels } from './ui/live-panels.js';
 import { sceneTime } from './ui/world-clock.js';
-import { sameOne, setAside, startingPeople } from './ui/bonds-model.js';
+import { isCalled, sameOne, setAside, startingPeople } from './ui/bonds-model.js';
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 const filled = value => typeof value === 'string' && value.trim() !== '';
@@ -23,7 +23,7 @@ function sceneNames(data) {
   const cast = Array.isArray(data?.view?.cast) ? data.view.cast : null;
   return cast ? cast.filter(person => person?.present).map(person => String(person.name ?? '')).filter(name => foldName(name)) : null;
 }
-const isHere = (name, here) => here.some(other => sameOne(name, other));
+const isHere = (person, here) => here.some(name => isCalled(person, name));
 // at: the number of the reply's message, from which people met in passing are left out; askers: see setAside.
 export function bondsHere(bonds, data, { at = null, askers = null } = {}) {
   const all = Array.isArray(bonds?.view?.people) ? bonds.view.people : [];
@@ -32,7 +32,7 @@ export function bondsHere(bonds, data, { at = null, askers = null } = {}) {
   const here = unknown ? null : sceneNames(data);
   const aside = setAside(all, bonds?.view?.fields ?? [], { at, here: here ?? [], askers }), people = all.filter(person => !aside.includes(person));
   if (!here) return { people, here: people, away: [], starting: [], known: false };
-  const present = people.filter(entry => isHere(entry.name, here));
+  const present = people.filter(entry => isHere(entry, here));
   const everyone = (Array.isArray(data?.view?.cast) ? data.view.cast : []).filter(person => person && foldName(person.name));
   // Met, but with no bond yet.
   const starting = startingPeople(all, everyone);
@@ -40,13 +40,13 @@ export function bondsHere(bonds, data, { at = null, askers = null } = {}) {
   const moods = {}, opinions = {};
   if (!list(data?.off).includes('feelings')) {
     for (const entry of [...people, ...starting]) {
-      const match = [...everyone].sort((a, b) => Number(!!b.present) - Number(!!a.present)).find(person => sameOne(entry.name, person.name) && filled(person.mood));
+      const match = [...everyone].sort((a, b) => Number(!!b.present) - Number(!!a.present)).find(person => isCalled(entry, person.name) && filled(person.mood));
       if (match) moods[entry.name] = match.mood.trim();
     }
   }
   if (!list(data?.off).includes('opinion')) {
     for (const entry of [...people, ...starting]) {
-      const match = [...everyone].sort((a, b) => Number(!!b.present) - Number(!!a.present)).find(person => sameOne(entry.name, person.name) && filled(person.opinion));
+      const match = [...everyone].sort((a, b) => Number(!!b.present) - Number(!!a.present)).find(person => isCalled(entry, person.name) && filled(person.opinion));
       if (match) opinions[entry.name] = match.opinion.trim();
     }
   }
@@ -55,7 +55,7 @@ export function bondsHere(bonds, data, { at = null, askers = null } = {}) {
 // Who sent a reply, when that is somebody of the story and not a narrator's card; '' otherwise.
 export const senderOf = (message, data, people = []) => {
   const name = typeof message?.name === 'string' ? message.name.trim() : '';
-  return name && [...list(data?.view?.cast), ...people].some(person => foldName(person?.name) && sameOne(name, person.name)) ? name : '';
+  return name && [...list(data?.view?.cast), ...people].some(person => foldName(person?.name) && isCalled(person, name)) ? name : '';
 };
 // Each thinker's mood in the World State, matched as Bonds matches names ("Emilia"
 // is "Emilia the half-elf"): whoever is here first. None while the World State is

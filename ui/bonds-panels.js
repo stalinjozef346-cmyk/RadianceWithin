@@ -6,7 +6,7 @@
 import { icon as sharedIcon, esc, card, badge, get, initialOf, switchRow } from './ui.js';
 import {
   BONDS_ABSORBED_MAX, BONDS_LIMITS, LIMIT_TEXT, STEPS, baseOf, bondFields, bondsPrompt, bondsValues, trimLog,
-  dropBondFields, isRaised, leastMissed, projectBonds, renameBondFields, sameOne, scaleBondFields, setAside, shown, shownFields, shownPeople, signed, startingPeople, storedBonds, valueOf,
+  dropBondFields, isCalled, isRaised, joinPeople, leastMissed, normalizeBondPeople, projectBonds, renameBondFields, scaleBondFields, setAside, shown, shownFields, shownPeople, signed, startingPeople, storedBonds, valueOf,
 } from './bonds-model.js';
 import { STANDING, STANDING_RULES, STANDING_TITLES, TITLE_MAX, normalizeStanding, renderStanding, standingOf, titleRange } from './standing.js';
 import { TRACKER_NAMES, isClear, meaningOf, meaningShown, nameProblem } from './bond-trackers.js';
@@ -14,7 +14,9 @@ import { sameName } from './world-model.js';
 import { worldView } from './world-panels.js';
 import { keepsCast } from './world-model.js';
 import { systemOn } from './systems.js';
-import { sinceLast, takeReplies } from './last-reply.js';
+import { remade, sinceLast, takeReplies } from './last-reply.js';
+import { alsoOf } from './story-names.js';
+import { alsoField, alsoKept, keptName, openJoinConfirm, openJoinPicker } from './join-entries.js';
 import { openAskers, questsProjection, questsTracked } from './quest-tracking.js';
 import { placeText } from './message-place.js';
 
@@ -93,6 +95,8 @@ function carryLastReply(values, carry) {
   const before = values['bonds.before'], people = before?.values?.['bonds.people'];
   if (people) values['bonds.before'] = { ...before, values: { ...before.values, 'bonds.people': { had: carry(people.had), was: carry(people.was) } } };
 }
+// The message a change of your own is written down at.
+const lastPlace = (api, view) => Math.max(0, ...view.people.flatMap(entry => entry.log.map(item => item.at)), view.lastUpdate || 0, api.state.host?.bonds?.reply || 0);
 function save(api, view, message, focus) {
   Object.assign(api.state.values, bondsValues(view));
   api.closeModal();
@@ -151,12 +155,12 @@ function standing(person, field) {
   const last = person.log.findLast(entry => entry.kind === 'change' && entry.field === field.label);
   return renderStanding(valueOf(person, field), field.titles, { reason: last ? `Last change: ${signed(last.applied ?? 0)}, ${last.reason}` : '' });
 }
-function personCard(person, fields, here) {
+function personCard(person, fields, here, company = false) {
   const recent = person.log.slice(-4).reverse(), fresh = person.starting && !recent.length, overall = fields.find(field => field.type === 'standing'), others = fields.filter(field => field !== overall);
-  return `<article class="b-person"><header><span class="w-initial" aria-hidden="true">${esc(initialOf(person.name))}</span><div><h4>${esc(person.name)}</h4>${here ? '<span class="b-here">In the scene</span>' : ''}</div>${Number.isSafeInteger(person.updatedAt) ? `<span class="w-updated">${icon('spark')}${esc(placeText(person.updatedAt))}</span>` : ''}</header>
+  return `<article class="b-person"><header><span class="w-initial" aria-hidden="true">${esc(initialOf(person.name))}</span><div><h4>${esc(person.name)}</h4>${here ? '<span class="b-here">In the scene</span>' : ''}${person.also?.length ? `<small class="j-known">Also ${esc(person.also.join(', '))}</small>` : ''}</div>${Number.isSafeInteger(person.updatedAt) ? `<span class="w-updated">${icon('spark')}${esc(placeText(person.updatedAt))}</span>` : ''}</header>
     ${fresh ? '' : `${overall ? standing(person, overall) : ''}${others.length ? `<div class="b-meters">${others.map(field => meter(field, valueOf(person, field))).join('')}</div>` : ''}`}
     ${recent.length ? `<div class="b-recent"><span>Recent changes</span><ul>${recent.map(changeRow).join('')}</ul></div>` : `<p class="b-quiet">${fresh ? 'No first impression of you yet. The story gives them their own numbers once something personal happens between you.' : 'No changes yet.'}</p>`}
-    <div class="w-actions">${btn(`${icon('edit')} Edit`, 'bonds:person-edit', `${nameAttr(person.name)} ${focusAttr('person', person.name, 'edit')}`, 'btn small')}${person.starting ? '' : btn('Remove', 'bonds:person-remove', nameAttr(person.name), 'btn small text-danger')}</div></article>`;
+    <div class="w-actions">${btn(`${icon('edit')} Edit`, 'bonds:person-edit', `${nameAttr(person.name)} ${focusAttr('person', person.name, 'edit')}`, 'btn small')}${company ? btn('Join with…', 'bonds:join', `${nameAttr(person.name)} ${focusAttr('person', person.name, 'join')}`, 'btn small') : ''}${person.starting ? '' : btn('Remove', 'bonds:person-remove', nameAttr(person.name), 'btn small text-danger')}</div></article>`;
 }
 const TYPE_TEXT = { number: 'a count', text: 'a few words', list: 'a list' };
 const minus = text => text.replace(/-/g, '−');
@@ -176,9 +180,14 @@ function trackerCard(state, fields) {
     (fields.some(field => field.type === 'meter' || field.type === 'number') ? `<p class="w-hint">Each character starts at numbers of their own. A small moment moves one by 1 or 2, a reply by ${STEPS.reply} at most, and about ten replies by ${STEPS.budget}. Only a turning point, such as a rescue or a betrayal, goes further, by up to ${STEPS.major}. The higher a meter is, the harder it rises.${fields.some(field => field.type === 'meter' && field.max !== 100) ? ' That is for a tracker out of 100; one with another maximum moves in proportion.' : ''}</p>` : '') + standingPart(state) +
     (titles ? `<div class="s-card-actions">${btn(`${icon('edit')} Edit titles`, 'bonds:titles', focusAttr('titles'), 'btn')}</div>` : ''));
 }
+// Whom somebody can be joined with. Of two people one has a bond at least, or there is nothing to join yet.
+function joinable(state, view, person, cast) {
+  const others = view.people.filter(other => !sameName(other.name, person.name));
+  return person.starting || !view.people.some(other => sameName(other.name, person.name)) ? others : [...others, ...metPeople(state, view, cast)];
+}
 function renderBondsPage(state) {
   const view = bondsView(state), fields = view.fields, cast = castOf(state), here = presentNames(state, cast), aside = leftOut(state, view, here);
-  const isHere = person => here.some(name => sameName(name, person.name) || sameOne(name, person.name));
+  const isHere = person => here.some(name => sameName(name, person.name) || isCalled(person, name));
   const people = [...shownPeople({ ...view, people: view.people.filter(person => !aside.includes(person)) }), ...(fields.length ? metPeople(state, view, cast) : [])].sort((a, b) => Number(isHere(b)) - Number(isHere(a)) || (b.updatedAt || b.addedAt || 0) - (a.updatedAt || a.addedAt || 0));
   return `<div class="s-world-overview"><div class="s-world-top"><span class="eyebrow">BONDS</span>${badge(noChat(state) ? 'No chat open' : state.host ? 'Chat workspace' : 'Local preview')}</div>
     <h3>How the people in your story feel about you</h3>
@@ -188,7 +197,7 @@ function renderBondsPage(state) {
     trackerCard(state, bondsFieldsOf(state)) +
     (noChat(state) ? '' : card(`People · ${people.length}`, 'Everyone you have met, people in the scene first.',
       (!fields.length ? '<p class="w-empty">Add trackers first, then the story can record bonds.</p>'
-        : people.length ? `<div class="b-people">${people.map(person => personCard(person, fields, isHere(person))).join('')}</div>` : '<p class="w-empty">No bonds yet. People appear here once you meet them, or when you add someone.</p>') +
+        : people.length ? `<div class="b-people">${people.map(person => personCard(person, fields, isHere(person), joinable(state, view, person, cast).length > 0)).join('')}</div>` : '<p class="w-empty">No bonds yet. People appear here once you meet them, or when you add someone.</p>') +
       (fields.length ? `<div class="s-card-actions">${btn(`${icon('plus')} Add a person`, 'bonds:person-new', focusAttr('person-new'), 'btn secondary')}</div>` : '')));
 }
 export function renderBondsPanels(page, state) {
@@ -207,7 +216,7 @@ function personEditor(api, person, fields) {
         const shownValue = value === null ? '' : counted ? shown(Math.round(value * 10) / 10) : value;
         return `<label class="s-modal-field"><span>${esc(field.label)}${ranged ? ` (${minus(String(field.min ?? 0))} to ${esc(field.max)})` : ''}</span><input name="bond-${index}" data-bond-field="${esc(field.label)}" data-was="${esc(shownValue)}" ${extra}${empty} value="${esc(shownValue)}"></label>`;
       }).join('')}
-      <p class="w-hint">Your numbers count as you write them. Leave one empty and the story gives this character a first number that fits them.</p></div>`,
+      ${person ? alsoField(person) : ''}<p class="w-hint">Your numbers count as you write them. Leave one empty and the story gives this character a first number that fits them.</p></div>`,
     footer: footer(person ? 'Save changes' : 'Add person', 'bonds:person-save'),
   });
 }
@@ -329,7 +338,7 @@ export function handleBondsAction(action, el, api) {
     const d = dialogOf(el), original = d.querySelector('[data-person]')?.dataset.person || '';
     const newName = read(d, 'bond-name').replace(/\s+/g, ' ').slice(0, BONDS_LIMITS.name);
     if (!newName) { api.toast('Give this person a name.', { error: true }); return true; }
-    const known = bondsView(api.state), clash = known.people.find(entry => sameName(entry.name, newName) && !(original && sameName(entry.name, original)));
+    const known = bondsView(api.state), before = known.people.find(entry => original && sameName(entry.name, original)), clash = known.people.find(entry => sameName(entry.name, newName) && !(original && sameName(entry.name, original)));
     // Somebody met in passing comes back with the numbers they had, and any written here.
     const back = !original && !!clash && leftOut(api.state, known).includes(clash);
     if (clash && !back) { api.toast(`${clash.name} already has bonds. Use another name, or edit ${clash.name}.`, { error: true }); return true; }
@@ -365,8 +374,10 @@ export function handleBondsAction(action, el, api) {
       view.people.push(person);
     }
     if (!back) person.name = newName;
+    // A name that is somebody's own from now on leads to them alone.
+    for (const entry of view.people) if (entry.also) { entry.also = alsoOf(entry === person && before ? alsoKept(d, before) : entry.also, entry.name).filter(name => entry === person || !sameName(name, newName)); if (!entry.also.length) delete entry.also; }
     if (original) carryLastReply(api.state.values, people => people.map(entry => sameName(entry.name, original) ? { ...entry, name: newName } : entry));
-    const at = Math.max(0, ...view.people.flatMap(entry => entry.log.map(item => item.at)), view.lastUpdate || 0, api.state.host?.bonds?.reply || 0);
+    const at = lastPlace(api, view);
     for (const [field, value] of next) {
       const before = valueOf(person, field), number = Number.isFinite;
       if (value !== null) person.values[field.label] = value;
@@ -379,6 +390,22 @@ export function handleBondsAction(action, el, api) {
     // By your own hand, so they count as more than somebody met in passing.
     if ((added || renamed) && !person.log.some(entry => entry.kind === 'edit')) person.log.push({ at, kind: 'edit', field: '', text: added ? 'Added by you' : 'Renamed by you', reason: '' });
     save(api, view, `${person.name}’s bonds are saved.`, [['person', person.name, 'edit']]);
+  } else if (a === 'join') {
+    const view = bondsView(api.state), person = findByName([...view.people, ...metPeople(api.state, view)], name);
+    if (!person) return true;
+    const numbers = other => other.starting ? 'In the scene, no numbers yet' : fields.filter(field => field.type !== 'text' && field.type !== 'list').map(field => [field.label, valueOf(other, field)]).filter(([, value]) => value !== null).map(([label, value]) => `${label} ${shown(Math.round(value))}`).join(' · ');
+    openJoinPicker(api, { entry: person, action: 'bonds:join-with', others: joinable(api.state, view, person).map(other => ({ name: other.name, also: other.also, about: numbers(other), data: { name: person.name, other: other.name } })) });
+  } else if (a === 'join-with') {
+    const view = bondsView(api.state), names = [name, el.dataset.other], joined = joinPeople(view.people, ...names, name, { fields: view.tracked }).find(person => sameName(person.name, name));
+    if (!joined) { api.closeModal(); return true; }
+    openJoinConfirm(api, { names, action: 'bonds:join-save', data: { name, other: el.dataset.other },
+      result: fields.map(field => ({ label: field.label, value: valueOf(joined, field) })).map(({ label, value }) => ({ label, value: typeof value === 'number' ? shown(Math.round(value * 10) / 10) : value || 'Not set' })) });
+  } else if (a === 'join-save') {
+    const names = [name, el.dataset.other], kept = keptName(dialogOf(el), names), view = absorbBonds(api), at = lastPlace(api, view);
+    Object.assign(api.state.values, bondsValues(view));
+    Object.assign(api.state.values, remade(api.state.values, 'bonds', values => bondsValues({ people: joinPeople(normalizeBondPeople(values['bonds.people']), ...names, kept, { fields: view.tracked, at }) })));
+    api.closeModal();
+    changed(api, `${names[0]} and ${names[1]} are one entry now: ${kept}.`, [['person', kept, 'edit']]);
   } else if (a === 'person-remove') {
     const person = findByName(bondsView(api.state).people, name);
     if (person) api.modal({ title: `Remove ${person.name}?`, body: `<p>${esc(person.name)}’s bonds and their history leave this chat. If the story names them again, it gives them a new first impression.</p>`, footer: footer('Remove', 'bonds:person-remove-confirm', nameAttr(person.name)) });

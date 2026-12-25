@@ -1,0 +1,22 @@
+/* Joining two entries that are one person or group: Bonds, Family Tree, Fame & Infamy. */
+.j-intro,.j-note{margin:0;font-size:.8125rem;line-height:1.6;color:var(--muted)}
+.j-list{display:grid;gap:8px;margin-top:14px}
+.j-choice{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;text-align:left;padding:11px 14px;border:1px solid var(--border);border-radius:9px;background:var(--surface2);color:var(--text)}
+.j-choice:hover{border-color:var(--accent-soft);background:var(--surface3)}
+.j-choice>span{display:grid;gap:2px;min-width:0}
+.j-choice strong{font-size:.9375rem;overflow-wrap:anywhere}
+.j-choice small{font-size:.75rem;color:var(--subtle);overflow-wrap:anywhere}
+.j-choice .icon{width:16px;height:16px;flex-shrink:0;color:var(--subtle)}
+.j-form{display:grid;gap:16px}
+.j-names{display:grid;gap:8px;margin:0;padding:0;border:0;min-width:0}
+.j-names legend{padding:0;margin-bottom:8px;font-size:.8125rem;color:var(--muted)}
+.j-names label{display:flex;align-items:center;gap:10px;padding:10px 13px;border:1px solid var(--border);border-radius:9px;background:var(--surface2);color:var(--text);cursor:pointer;overflow-wrap:anywhere}
+.j-names label:has(input:checked){border-color:var(--accent)}
+.j-names input{accent-color:var(--accent);width:16px;height:16px;flex-shrink:0;margin:0}
+.j-also label{padding:7px 11px;font-size:.875rem}
+.j-result{border:1px solid var(--border-subtle);border-radius:9px;padding:12px 14px}
+.j-result>span{display:block;margin-bottom:8px;font-size:.75rem;text-transform:uppercase;letter-spacing:.05em;color:var(--subtle)}
+.j-result dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr));gap:8px 16px;margin:0}
+.j-result dt{font-size:.75rem;color:var(--muted)}
+.j-result dd{margin:0;color:var(--text);overflow-wrap:anywhere}
+.j-known{display:block;margin-top:2px;font-size:.75rem;color:var(--subtle);overflow-wrap:anywhere}

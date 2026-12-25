@@ -1,3 +1,4 @@
+import { alsoOf } from './story-names.js';
 import { validEmbeddedPortrait } from './portrait-model.js';
 import { isPlace } from './message-place.js';
 
@@ -198,7 +199,7 @@ function normalizeMembers(value, location, strict) {
       else sourceRefs.add(sourceKey);
     }
     return { id: item.id, name, kind, sourceRef, ...(sourceKey ? {sourceKey} : {}), portrait: normalizePortrait(own(item, 'portrait') ? item.portrait : '', at, strict), profile: normalizeProfile(own(item, 'profile') ? item.profile : {}, kind, at, strict),
-      ...(item.deceased === true && kind !== 'user' ? { deceased: true, deceasedNote: field(item, 'deceasedNote', '', at, strict, 200) } : {}), ...(item.story === true ? { story: true } : {}) };
+      ...(item.deceased === true && kind !== 'user' ? { deceased: true, deceasedNote: field(item, 'deceasedNote', '', at, strict, 200) } : {}), ...(alsoOf(item.also, name, 100).length ? { also: alsoOf(item.also, name, 100) } : {}), ...(item.story === true ? { story: true } : {}) };
   }, (index, item) => `${location}, member ${index + 1}${shortName(item?.name) ? ` (${shortName(item.name)})` : ''}`);
 }
 // Parent links and guardian links are checked for loops separately: an adult

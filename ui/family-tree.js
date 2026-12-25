@@ -1,8 +1,10 @@
 import { badge, card, esc, field, icon, touched } from './ui.js';
 import { familySourceChoices, DEFAULT_FAMILY_TEMPLATE, FAMILY_LIMITS, RELATION_TYPES, GROWTH_TYPES, normalizeFamilyBots, relationshipToUser, relationsFor, createFamilyBot, applyFamilyGrowth, updateFamilyGrowth, removeFamilyGrowth, familyLinkConflicts, checkNewFamilyLinks } from './family-model.js';
 import { renderFamilyDiagram } from './family-diagram.js';
-import { forget } from './last-reply.js';
-import { FAMILY_ABSORBED_MAX, familyHost, familyProjection, familyPrompt, familyTakeIn, familyTracking, relativeTie, removedPerson, removedTie, saysName, withRemoved, withoutRemoved } from './family-tracking.js';
+import { forget, remade } from './last-reply.js';
+import { alsoOf, withAlso } from './story-names.js';
+import { alsoField, alsoKept, keptName, openJoinConfirm, openJoinPicker } from './join-entries.js';
+import { FAMILY_ABSORBED_MAX, familyHost, familyProjection, familyPrompt, familyTakeIn, familyTracking, joinMembers, relativeTie, removedPerson, removedTie, saysName, withRemoved, withoutRemoved } from './family-tracking.js';
 
 // The page shows the stored families with this chat's story reports on top. A
 // change of your own first takes those reports in, so nothing is lost or
@@ -47,6 +49,8 @@ const read = (form, name) => String(form?.querySelector(`[name="${name}"]`)?.val
 const formFor = (el, type) => el.closest('dialog')?.querySelector(`[data-family-form="${type}"]`);
 // A change of your own makes a person or tie yours: the story no longer takes them back.
 const ownMember = ({ story, ...member }) => member;
+// Whom a member can be joined with: a pet with a pet, a person with a person.
+const sameSort = (bot, member) => bot.members.filter(item => item.id !== member.id && (item.kind === 'pet') === (member.kind === 'pet'));
 const personFor = (bot, id) => bot?.members.find(member => member.id === id);
 function selectedMember(bot) {
   const remembered = personFor(bot, selection.get(bot.id));
@@ -149,7 +153,7 @@ function renderDetails(bot, member) {
   const existingNote = !full ? `<div class="ft-existing-note">${icon(member.kind === 'user' ? 'user' : 'book')}<p>${member.kind === 'user' ? 'Your character details stay in your own persona.' : 'This character’s profile stays in their card or lorebook. The custom profile template does not apply.'}</p></div>` : '';
   const contents = active === 'profile' ? renderProfile(bot, member) : active === 'growth' ? renderHistory(bot, member) : renderRelations(bot, member) + existingNote;
   return `<section class="ft-member-panel" aria-label="Selected family member">
-    <header class="ft-member-header"><div class="ft-member-identity">${btn(avatar(member, 'ft-avatar-large') + `<span class="ft-portrait-camera" aria-hidden="true">${cameraIcon}</span>`, 'portrait-upload', pictureAttrs, 'ft-portrait-edit')}<div class="ft-member-heading"><span class="ft-eyebrow">${esc(KIND_LABELS[member.kind] || 'Family member')}</span><h2>${esc(member.name)}</h2>${member.kind === 'user' ? '' : `<p>${esc(relationshipToUser(bot, member.id))}</p>`}${member.deceased ? `<p class="ft-passed">Passed away${member.deceasedNote ? ` · ${esc(member.deceasedNote)}` : ''}</p>` : ''}</div></div><div class="ft-member-tools"><div class="ft-member-actions">${btn(cameraIcon + (member.portrait ? 'Change picture' : 'Add picture'), 'portrait-upload', pictureAttrs, 'btn btn-sm ft-picture-action')}${btn(icon('pen') + ' Edit', 'member-edit', data(bot, member), 'btn btn-sm btn-subtle')}${member.portrait ? btn(icon('close'), 'portrait-remove', data(bot, member) + ` aria-label="Remove picture of ${esc(member.name)}" title="Remove picture"`, 'ft-square-button ft-remove-picture') : ''}</div><p class="ft-picture-hint" id="${esc(prefix)}-picture-help">PNG, JPEG or WebP · up to 6 MB</p></div></header>
+    <header class="ft-member-header"><div class="ft-member-identity">${btn(avatar(member, 'ft-avatar-large') + `<span class="ft-portrait-camera" aria-hidden="true">${cameraIcon}</span>`, 'portrait-upload', pictureAttrs, 'ft-portrait-edit')}<div class="ft-member-heading"><span class="ft-eyebrow">${esc(KIND_LABELS[member.kind] || 'Family member')}</span><h2>${esc(member.name)}</h2>${member.also?.length ? `<small class="j-known">Also ${esc(member.also.join(', '))}</small>` : ''}${member.kind === 'user' ? '' : `<p>${esc(relationshipToUser(bot, member.id))}</p>`}${member.deceased ? `<p class="ft-passed">Passed away${member.deceasedNote ? ` · ${esc(member.deceasedNote)}` : ''}</p>` : ''}</div></div><div class="ft-member-tools"><div class="ft-member-actions">${btn(cameraIcon + (member.portrait ? 'Change picture' : 'Add picture'), 'portrait-upload', pictureAttrs, 'btn btn-sm ft-picture-action')}${btn(icon('pen') + ' Edit', 'member-edit', data(bot, member), 'btn btn-sm btn-subtle')}${sameSort(bot, member).length ? btn('Join with…', 'member-join', data(bot, member), 'btn btn-sm btn-subtle') : ''}${member.portrait ? btn(icon('close'), 'portrait-remove', data(bot, member) + ` aria-label="Remove picture of ${esc(member.name)}" title="Remove picture"`, 'ft-square-button ft-remove-picture') : ''}</div><p class="ft-picture-hint" id="${esc(prefix)}-picture-help">PNG, JPEG or WebP · up to 6 MB</p></div></header>
     <div class="ft-detail-tabs" role="tablist" aria-label="${esc(member.name)} details">${available.map(tab => btn(esc(tab.label), 'detail-tab', `${data(bot, member)} data-panel="${tab.id}" role="tab" id="${esc(prefix)}-tab-${tab.id}" aria-controls="${esc(prefix)}-panel-${tab.id}" aria-selected="${active === tab.id}" tabindex="${active === tab.id ? '0' : '-1'}"`, 'ft-detail-tab')).join('')}</div>
     <div class="ft-member-content ${full ? 'has-profile' : 'is-existing'}">${available.map(tab => `<div class="ft-detail-pane" id="${esc(prefix)}-panel-${tab.id}" role="tabpanel" aria-labelledby="${esc(prefix)}-tab-${tab.id}" tabindex="0" ${active === tab.id ? '' : 'hidden'}>${active === tab.id ? contents : ''}</div>`).join('')}</div>
   </section>`;
@@ -239,7 +243,7 @@ function openMemberEditor(api, bot, member = null, kind = 'custom') {
     <div class="form-grid">${field('Name', input('name', source.name, 'maxlength="100" placeholder="Their name"'))}${source.kind === 'existing' ? field('Card or lorebook reference (optional)', input('sourceRef', source.sourceRef, source.sourceKey ? 'readonly' : 'maxlength="300" placeholder="Existing entry name"')) : ''}</div>
     ${!member ? `<div class="ft-connect-fields"><h3>Place them in the family</h3><div class="form-grid">${field(source.kind === 'pet' ? 'Their caretaker' : 'Related to', select('anchor', humans.map(item => ({ id: item.id, label: item.name })), anchor || bot.rootId))}${source.kind !== 'pet' ? field('They are this person’s…', select('role', NEW_ROLES, source.kind === 'custom' ? 'child' : 'none')) : ''}${source.kind === 'custom' ? field('Second parent (optional)', select('secondParent', [{ id: '', label: 'No second parent selected' }, ...humans.map(item => ({ id: item.id, label: item.name }))], ''), 'Used when the new member is a child, son, daughter, or adopted child.') : ''}</div></div>` : ''}
     ${full ? `<div class="ft-profile-editor-heading"><div><h3>${source.kind === 'pet' ? 'Pet details' : 'Character details'}</h3><p>Fill in what is established in your story. Unknown details can stay blank.</p></div>${source.kind === 'custom' && !api.state.nativeMode ? `<div class="ft-profile-example-actions">${btn('Child example', 'member-example', 'data-life-stage="child"', 'btn btn-sm btn-subtle')}${btn('Infant example', 'member-example', 'data-life-stage="infant"', 'btn btn-sm btn-subtle')}</div>` : ''}</div><div class="form-grid ft-profile-editor">${fields.map(definition => fieldEditor(definition, source.profile[definition.id] || '')).join('') || '<p>Add profile fields through Template.</p>'}</div>` : ''}
-    ${member && source.kind !== 'user' ? `<div class="ft-passing"><label class="ft-check"><input type="checkbox" name="deceased" ${source.deceased ? 'checked' : ''}><span>Passed away</span></label>${field('When and how (optional)', input('deceasedNote', source.deceasedNote || '', 'maxlength="200"'))}</div>` : ''}
+    ${member ? alsoField(member) : ''}${member && source.kind !== 'user' ? `<div class="ft-passing"><label class="ft-check"><input type="checkbox" name="deceased" ${source.deceased ? 'checked' : ''}><span>Passed away</span></label>${field('When and how (optional)', input('deceasedNote', source.deceasedNote || '', 'maxlength="200"'))}</div>` : ''}
   </div>`, footer: `${member && source.kind !== 'user' ? btn('Remove member', 'member-remove', data(bot, member), 'btn btn-danger ft-modal-secondary') : ''}${cancel}${btn(member ? 'Save member' : 'Add member', 'member-save', '', 'btn btn-primary')}` });
 }
 function exampleProfile(form, bot, stage = 'child') {
@@ -444,12 +448,35 @@ export async function handleFamilyAction(name, el, api) {
       else member.profile = {};
       delete member.story;
       if (existing && kind !== 'user' && (touched(form, 'deceased') || touched(form, 'deceasedNote'))) { delete member.deceased; delete member.deceasedNote; if (form.querySelector('[name="deceased"]')?.checked) Object.assign(member, { deceased: true, deceasedNote: read(form, 'deceasedNote') }); }
-      let next = clone(bot); next.members = existing ? next.members.map(item => item.id === member.id ? member : item) : [...next.members, member];
+      let next = clone(bot); const saved = withAlso(member, existing ? alsoKept(form, existing) : [], 100);
+      // A name that is somebody's own from now on leads to them alone.
+      next.members = (existing ? next.members : [...next.members, saved]).map(item => item.id === saved.id ? saved : item.also ? withAlso(item, item.also.filter(name => alsoOf([name], saved.name).length), 100) : item);
       if (!existing) next.relations.push(...newMemberRelations(bot, member, form));
       // Someone you add is welcome again; a name you replaced does not come back beside the new one.
       next = withoutRemoved(next, { person: title });
       if (existing && existing.kind !== 'user' && api.state.nativeMode && removedPerson(existing.name) !== removedPerson(title) && !saysName(title, existing.name)) next = withRemoved(next, [removedPerson(existing.name)]);
       if (commitBot(api, bot.id, next)) { selection.set(bot.id, member.id); finish(api, existing ? 'Family member updated.' : 'Family member added.'); }
+    }
+    else if (action === 'member-join') {
+      const member = personFor(bot, el.dataset.id); if (!member) return true;
+      openJoinPicker(api, { entry: member, what: member.kind === 'pet' ? 'pet' : 'person', action: 'family:member-join-with', others: sameSort(bot, member).map(other => ({ name: other.name, also: other.also, about: other.id === bot.rootId ? 'Your own entry' : relationshipToUser(bot, other.id), data: { botId: bot.id, id: member.id, other: other.id } })) });
+    }
+    else if (action === 'member-join-with' || action === 'member-join-save') {
+      const pair = [el.dataset.id, el.dataset.other].map(id => personFor(bot, id)); if (!pair[0] || !pair[1]) throw new TypeError('One of them is no longer in this family.');
+      const names = pair.map(item => item.name), join = (from, name) => names.reduce((next, person) => withoutRemoved(next, { person }), joinMembers(from, pair[0].id, pair[1].id, name, names));
+      if (action === 'member-join-with') {
+        const joined = join(bot, names[0]), member = joined.members.find(item => pair.some(one => one.id === item.id)), tiesIn = (from, id) => relationsFor(from, id).map(tie => ({ id: tie.id, with: tie.otherId, text: `${tie.from === id ? tie.fromLabel : tie.toLabel} of ${tie.otherId === from.rootId ? 'you' : personFor(from, tie.otherId)?.name}` }));
+        const ties = tiesIn(joined, member.id), both = pair.map(item => item.id), gone = pair.flatMap(item => tiesIn(bot, item.id)).filter(tie => !both.includes(tie.with) && !ties.some(one => one.id === tie.id || one.text === tie.text)).map(tie => tie.text);
+        const lost = member.kind === 'user' ? pair.find(item => Object.keys(item.profile ?? {}).length) : null;
+        openJoinConfirm(api, { names, what: member.kind === 'pet' ? 'pet' : 'person', action: 'family:member-join-save', data: { botId: bot.id, id: pair[0].id, other: pair[1].id }, result: [{ label: 'Connections', value: ties.map(tie => tie.text).join(' · ') || 'None yet' }],
+          notes: [...(gone.length ? [`Not kept: ${gone.join(', ')}. Two people have one family tie.`] : []), ...(lost ? [`“You” keeps no profile in the tree, so the details of ${lost.name} are not kept.`] : [])] });
+        return true;
+      }
+      const name = keptName(el.closest('dialog'), names), v = api.state.values, taken = familyTakeIn(api.state), joinIn = bots => bots.map(item => item.id === bot.id ? join(item, name) : item);
+      // Checked before anything is written.
+      normalizeFamilyBots(joinIn(taken['familyTree.bots']), { strict: true });
+      Object.assign(v, taken); Object.assign(v, remade(v, 'familyTree', values => ({ 'familyTree.bots': normalizeFamilyBots(joinIn(values['familyTree.bots'])) })));
+      selection.set(bot.id, v['familyTree.bots'].find(item => item.id === bot.id).members.find(item => pair.some(one => one.id === item.id)).id); finish(api, `${names[0]} and ${names[1]} are one family member now: ${name}.`);
     }
     else if (action === 'member-remove') { const member = personFor(bot, el.dataset.id); if (member && member.kind !== 'user') { portraitUploads.delete(portraitKey(bot.id, member.id)); openMemberRemoval(api, bot, member); } }
     else if (action === 'member-remove-confirm') {

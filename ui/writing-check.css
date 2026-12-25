@@ -1,5 +1,6 @@
 /* Writing Check page: findings from recent replies and the quiet reminder. */
 .wk-page{display:grid;gap:0}
+.wk-own{display:grid;gap:14px}
 .wk-summary{font-size:.875rem;color:var(--muted);line-height:1.65;margin:0 0 16px}
 .wk-findings{display:grid;gap:12px}
 .wk-finding{display:flex;flex-direction:column;gap:9px;border:1px solid var(--border);border-radius:10px;background:var(--surface2);padding:15px 18px;min-width:0}

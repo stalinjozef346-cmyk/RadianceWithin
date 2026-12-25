@@ -47,6 +47,7 @@ All IDs are bounded, safe strings. Records and text lengths are bounded. Empty a
 6. Only explicit recipient audiences see an entry; no automatic global propagation, parent-scope inheritance or audience-name matching. A news story repeating a deed must not multiply its reputation effect.
 7. A confirmed deed may receive different audience reactions through records with the same eventId but disjoint audiences. Reject duplicate deed eventId/audience pairs; edit the existing record instead of counting it twice.
 8. Debunked and disputed reports remain labeled and do not contribute to confirmed reputation indices. Debunked reports leave the current uncertain-story count while remaining visible as labeled history. Manual deletion/editing must recompute projections from the surviving records.
+   The player can join two audiences that are one group (`joinGroups`): the older one stays, `also` keeps the other names, up to 8, and what had reached both counts once.
 
 These rules validate declared evidence and disclosure metadata. They cannot prove that a freely typed witness account is true. The native story adapter must establish and validate provenance before creating these records.
 

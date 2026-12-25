@@ -59,11 +59,28 @@ export function nameBook() {
 const words = name => bare(name).toLowerCase().replace(/^(?:the|an?)\s+/, '').split(/[^\p{L}\p{N}'-]+/u).filter(Boolean);
 // Whoever already stands under the new name: the same words, or the only one with a shorter or longer form of it.
 export function underName(list, to, not = null) {
-  const others = list.filter(item => item !== not), exact = others.find(item => same(item.name, to));
+  const others = list.filter(item => item !== not), exact = others.find(item => same(item.name, to)) ?? others.find(item => isAlso(item, to));
   if (exact) return exact;
   const said = words(to), close = others.filter(item => { const have = words(item.name); return have.length && said.length && (have.every(word => said.includes(word)) || said.every(word => have.includes(word))); });
   return close.length === 1 ? close[0] : null;
 }
+// ------------------------------------------------- one entry under two names --
+// The player can join two entries that are one person or group. The joined entry keeps the names it
+// does not show in `also`, so a later line under any of them finds it.
+export const ALSO_MAX = 8;
+export const namesOf = item => [item.name, ...(Array.isArray(item.also) ? item.also : [])];
+export const isAlso = (item, name) => namesOf(item).slice(1).some(own => same(own, name));
+export function alsoOf(names, shown, length = 80) {
+  const result = [];
+  for (const raw of Array.isArray(names) ? names : []) {
+    const name = typeof raw === 'string' ? raw.replace(/\s+/g, ' ').trim().slice(0, length).trim() : '';
+    if (name && !same(name, shown) && !result.some(other => same(other, name))) result.push(name);
+  }
+  return result.slice(-ALSO_MAX);
+}
+// The same entry with those other names, and without the list when there are none.
+export function withAlso({ also, ...item }, names, length) { const kept = alsoOf(names, item.name, length); return kept.length ? { ...item, also: kept } : item; }
+
 // A name that only describes somebody: "The scarred merchant", "old woman", "Tall Guard".
 const ROLE = /(?:^|[\s-])(?:man|woman|boy|girl|child|kid|person|stranger|figure|voice|lady|gentleman|youth|beggar|guards?|guardsman|watchman|soldier|knight|thug|thief|bandit|merchant|trader|shopkeeper|vendor|seller|stallkeeper|innkeeper|barkeep(?:er)?|bartender|barmaid|waiter|waitress|cook|smith|blacksmith|farmer|driver|coachman|servant|maid|butler|messenger|courier|customer|receptionist|clerk|officer|captain|priest|priestess|nun|monk|healer|doctor|nurse|student|teacher|villager|traveller|traveler|elf|dwarf|demi-human|owner|leader|boss)$/iu;
 export const isDescribed = name => { const said = String(name ?? '').trim(); return !!said && (/^(?:the|an?|some|one|another)\s/iu.test(said) || !/\p{Lu}|\p{Lo}/u.test(said) || ROLE.test(said)); };

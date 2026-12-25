@@ -14,7 +14,7 @@ import { FAMILY_LIMITS, createFamilyBot, hasFamilyLoop, isFormerTie, kinOffset, 
 import { compareNames, isHouseName, nameParts } from './family-names.js';
 import { isPlayerName } from './world-model.js';
 import { isNobody, isUnsure, numberAtEnd, plainRow } from './loose-lines.js';
-import { nameBook, namedBlocks, oldNames } from './story-names.js';
+import { alsoOf, isAlso, nameBook, namedBlocks, namesOf as goesBy, oldNames, withAlso } from './story-names.js';
 import { sinceLast, takeReplies } from './last-reply.js';
 
 export const FAMILY_KEY = /^f[0-9a-f]{16}$/;
@@ -356,6 +356,46 @@ export function isRemoved(mark, name, players = []) {
   return how !== 'longer' || (!first.titled && first.core.length === 1 && (said[0] === first.core[0] || (said.at(-1) === first.core[0] && players.some(player => nameParts(player).core[0] === said[0]))));
 }
 // Someone or a tie you add yourself is welcome again.
+// The player says that two members are one person. The older entry stays, and "You" always does. name: the
+// one to show from now on, names: what both were called. Of two ties to the same person the older entry's stands.
+export function joinMembers(bot, one, two, name, names = []) {
+  const found = bot.members.filter(item => [one, two].includes(item.id));
+  if (!found.length || one === two) return bot;
+  const kept = found.find(item => item.kind === 'user') ?? found[0], other = found.find(item => item !== kept), known = kept.id;
+  // Yours from now on: the story no longer takes the entry back.
+  const member = { ...kept, name: clip(name, FAMILY_TRACKING_LIMITS.name) }, link = kept.sourceKey || other?.sourceKey;
+  delete member.story; delete member.sourceKey;
+  const moved = id => id === other?.id ? known : id;
+  if (other) {
+    if (kept.kind !== 'user') {
+      member.profile = { ...other.profile, ...Object.fromEntries(Object.entries(kept.profile ?? {}).filter(([, value]) => value)) };
+      // A character with a card keeps no profile here; one that has a profile already keeps that.
+      member.kind = kept.kind === other.kind ? kept.kind : Object.keys(member.profile).length ? 'custom' : 'existing';
+      if (!kept.deceased && other.deceased) Object.assign(member, { deceased: true, deceasedNote: other.deceasedNote ?? '' });
+    }
+    member.sourceRef = kept.sourceRef || other.sourceRef || '';
+    member.portrait = kept.portrait || other.portrait || '';
+  }
+  if (link && member.kind === 'existing') member.sourceKey = link;
+  const next = { ...bot, members: bot.members.flatMap(item => item === kept ? [withAlso(member, [...found.flatMap(goesBy), ...names], FAMILY_TRACKING_LIMITS.name)] : item === other ? [] : [item]) };
+  if (!other) return next;
+  const FAMILY = ['parent', 'sibling', 'partner'], close = item => FAMILY.includes(item.type), samePair = (a, b) => [a.from, a.to].sort().join('|') === [b.from, b.to].sort().join('|');
+  const theirs = item => item.from === other.id || item.to === other.id;
+  next.relations = bot.relations.filter(item => !theirs(item));
+  for (const item of bot.relations.filter(theirs)) {
+    const tie = { ...item, from: moved(item.from), to: moved(item.to) }, there = next.relations.filter(one => samePair(one, tie));
+    if (tie.from === tie.to || there.some(one => one.type === tie.type || close(one) && (close(tie) || tie.type === 'kin'))) continue;
+    if (['parent', 'guardian'].includes(tie.type) && hasFamilyLoop(tie.from, tie.to, next.relations, tie.type)) continue;
+    // A closer tie takes the place of "relative".
+    if (close(tie)) next.relations = next.relations.filter(one => !(one.type === 'kin' && samePair(one, tie)));
+    next.relations.push(tie);
+  }
+  next.history = bot.history.map(item => ({ ...item, memberId: moved(item.memberId) }));
+  // A tie the player took out stays out, unless the other entry had it.
+  const marks = list(bot.removed).map(mark => mark.startsWith('tie:') ? removedTie(...mark.slice(4).split('|').map(moved)) : mark).filter(mark => !next.relations.some(item => removedTie(item.from, item.to) === mark));
+  if (marks.length) next.removed = [...new Set(marks)]; else delete next.removed;
+  return next;
+}
 export function withoutRemoved(bot, { person = '', tie = '' }) {
   const removed = list(bot.removed).filter(mark => mark !== tie && !(person && isRemoved(mark, person))), { removed: gone, ...rest } = bot;
   return removed.length ? { ...rest, removed } : rest;
@@ -464,12 +504,14 @@ export function projectFamily(stored, activeId, replies, { absorbed = [], user =
   // People whose name fits a said one in part. A title rules out the other sex, and a junior is not their father.
   const nearTo = name => {
     const said = nameParts(name), house = said.core.length === 1 && isHouseName(said.core[0], [...everyName(), ...players]);
-    return others().filter(item => !describedAs(item.name)).map(item => ({ item, ...compareNames(name, item.name) })).filter(hit => hit.how && !(hit.marked && hit.how === 'longer') && !apart(said.sex, sexOf(bot, hit.item.id))).map(hit => ({ ...hit, weak: hit.weak || (house && hit.how !== 'same') }));
+    return others().map(item => { const own = goesBy(item).filter(one => !describedAs(one)).map(one => compareNames(name, one)); return { item, ...own.find(hit => hit.how === 'same') ?? own.find(hit => hit.how) }; }).filter(hit => hit.how && !(hit.marked && hit.how === 'longer') && !apart(said.sex, sexOf(bot, hit.item.id))).map(hit => ({ ...hit, weak: hit.weak || (house && hit.how !== 'same') }));
   };
+  // Whoever goes by exactly this name, first by the one shown and then by another one of a joined entry.
+  const entitled = name => others().find(item => fold(item.name) === fold(name)) ?? bot.members.find(item => isAlso(item, name));
   // Who a name means: null when nobody, false when it could be several.
   function find(name) {
     if (isPlayer(name)) return person(root);
-    const said = fold(name), exact = others().find(item => fold(item.name) === said);
+    const said = fold(name), exact = entitled(name);
     if (exact) return exact;
     const role = describedAs(name);
     if (role) {
@@ -515,7 +557,7 @@ export function projectFamily(stored, activeId, replies, { absorbed = [], user =
   }
   // Whom a report with ties is about; null for somebody new.
   function subject(op) {
-    const said = fold(op.name), exact = others().find(item => fold(item.name) === said);
+    const exact = entitled(op.name);
     if (isPlayer(op.name)) return person(root);
     if (exact) return exact;
     if (describedAs(op.name) && !nicknamed(op)) return find(op.name);
@@ -668,7 +710,7 @@ export function projectFamily(stored, activeId, replies, { absorbed = [], user =
     }
     let changed = false;
     if (op.name && op.ties.length) family({ ...op, op: 'family', name: member.id === root ? op.name : member.name, profile: [], why: '' }, reply, true);
-    if (op.newName && member.id !== root && fold(op.newName) !== fold(member.name) && [null, member].includes(find(op.newName))) { member.name = clip(op.newName, FAMILY_TRACKING_LIMITS.name); changed = true; }
+    if (op.newName && member.id !== root && fold(op.newName) !== fold(member.name) && !isAlso(member, op.newName) && [null, member].includes(find(op.newName))) { member.name = clip(op.newName, FAMILY_TRACKING_LIMITS.name); changed = true; }
     if (['custom', 'pet'].includes(member.kind)) {
       const said = profileOf(member, op.profile), changes = [];
       for (const [id, told] of Object.entries(said)) {
@@ -732,7 +774,9 @@ export function projectFamily(stored, activeId, replies, { absorbed = [], user =
   function callThem({ name, to }) {
     if (typeof name !== 'string' || typeof to !== 'string' || isPlayer(name) || isPlayer(to)) return;
     const bare = text => fold(text).replace(/^(?:the|an?) /, ''), member = others().find(item => bare(item.name) === bare(name)), said = clip(to, FAMILY_TRACKING_LIMITS.name);
-    if (!member || ![null, member].includes(find(said))) return;
+    // One more name of a joined entry; the one the player chose stays.
+    if (!member) { const joined = bot.members.find(item => isAlso(item, name)); if (joined && find(said) === null) joined.also = alsoOf([...joined.also, said], joined.name, FAMILY_TRACKING_LIMITS.name); return; }
+    if (![null, member].includes(find(said))) return;
     member.name = said; book.add(name, said);
   }
   for (const reply of all) {

@@ -35,7 +35,7 @@ const categories=[
 const tabs=[
  {id:'preset',title:'Preset',icon:'layers',group:'preset',description:'The engine, writing style and reasoning your story replies get, and the SillyTavern preset that carries them.'},
  {id:'addons',title:'Dialogue & Sounds',icon:'language',group:'preset',description:'Manage character colors and sound cues in your replies.'},
- {id:'writing',title:'Writing Check',icon:'feather',group:'preset',description:'A quiet look at recent replies for the habits the Writing Style already warns about.'},
+ {id:'writing',title:'Writing Check',icon:'feather',group:'preset',description:'A quiet look at recent replies for the habits the Writing Style already warns about, and for phrases you are tired of.'},
  {id:'devmode',title:'Dev mode',icon:'code',group:'preset',description:'Import new versions of your preset, read every section, and choose the one SillyTavern receives.'},
  {id:'blocks',title:'Blocks',icon:'blocks',group:'extension',description:'Choose what the story keeps for you, and what the World State window and the Character State bar show.'},
  {id:'world',title:'World State',icon:'globe',group:'extension',description:'A living record of the scene, the people in it, and what changes.'},
@@ -132,7 +132,7 @@ function bindHost() {
       get body() { return fromChat('readBody'); },
       get quests() { return fromChat('readQuests'); },
       get colors() { return fromChat('readColors'); },
-      get writing() { return bridge?.readWriting?.(String(state.values['writing.window'])) ?? null; },
+      get writing() { return bridge?.readWriting?.(String(state.values['writing.window']), state.values['writing.own']) ?? null; },
       get releaseStatus() { return bridge?.readReleaseStatus?.() ?? null; },
       get publicContextStatus() { return bridge?.publicContextStatus?.() ?? null; },
       currentSpeaker: () => bridge?.currentSpeaker?.() ?? null,
@@ -600,6 +600,7 @@ document.addEventListener('keydown',event=>{
  if(handleRelationshipKeydown(event))return;
  if(!dialog.open&&handleReputationKeydown(event,api))return;
  if(!dialog.open&&event.key==='Enter'&&event.target?.matches?.('.wc-currencies [name="currencyName"]')){event.preventDefault();handleCurrencyAction('currency:add',event.target,api);document.querySelector('.wc-currencies [name="currencyName"]')?.focus();return;}
+ if(!dialog.open&&event.key==='Enter'&&!event.isComposing&&event.target?.matches?.('.wk-own [name="ownPhrase"]')){event.preventDefault();handleWritingAction('writing:own-add',event.target,api);document.querySelector('.wk-own [name="ownPhrase"]')?.focus();return;}
  if(!dialog.open&&handleBuildingKeydown(event,api))return;
  if(!dialog.open&&handleFamilyKeydown(event,api))return;
  if(!dialog.open&&handleBodyKeydown(event,api))return;

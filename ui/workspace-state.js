@@ -26,6 +26,7 @@ import { ABILITIES_KEY, abilitiesDefaults, normalizeAbilities } from './abilitie
 import { SEEDS_KEY, seedsDefaults, normalizeSeeds } from './seeds-model.js';
 import { NOTEBOOK_KEY, TRUTH_MARK } from './notebook-model.js';
 import { writingDefaults, normalizeWritingIgnore } from './writing-check-model.js';
+import { normalizeOwnPhrases } from './own-phrases.js';
 
 export const STORAGE_KEY = 'radiance-within:workspace:v3';
 export const LEGACY_STORAGE_KEYS = ['radiance-within:workspace:v2', 'megumin-ui-studio:v1'];
@@ -297,6 +298,7 @@ function normalizeArray(value, key, strict, nativeMode) {
   if (key === 'bonds.base') return normalizeBase(value);
   if (key === 'abilities.items') return normalizeAbilities(value, { strict });
   if (key === 'seeds.items') return normalizeSeeds(value, { strict });
+  if (key === 'writing.own') { const list = stringArray(value, [], key, strict); return normalizeOwnPhrases(list); }
   if (key === 'writing.ignore') { const list = stringArray(value, [], key, strict); return normalizeWritingIgnore(list); }
   return stringArray(value, defaultValues[key], key, strict);
 }

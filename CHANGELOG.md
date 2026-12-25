@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.6 (2026-12-25)
+
+- **Join two entries that are one person or one group.** The AI sometimes keeps "The scarred merchant" and "Kadomon" as two people, or "Mansion household" and "Mansion staff" as two groups. Now you can make them one with "Join with…": on a person in Bonds, on a member of the Family Tree, and in the editor of an audience in Fame & Infamy. You pick the other entry and the name to keep, and you see what comes out before anything changes. Both histories come together, and later replies that use either name find the joined entry. The AI reads one entry where it read two. A join cannot be undone.
+- Bonds, when joined: whoever you knew first keeps their numbers, what the other entry gained comes on top, and a number you set by hand stands. Family Tree: the ties and details of both are kept, and of two family ties to the same person the older entry's stands. Fame & Infamy: news that had reached both groups counts once.
+- The other name is shown under the entry. In the editor you can untick it, and then it no longer leads there.
+- **Writing Check: your own list of tired phrases.** Write down a phrase you are tired of, up to 40 of them. The page shows it whenever it comes back, also in another form, such as "her breath hitched" for "breath hitches". The next reply is told to avoid it only when it stood in one of the last three replies, which costs about 20 tokens then and nothing otherwise.
+- **NPC Relationships: "Your character does not know after all".** A couple your character had found out about can be made a secret again, and so can a single moment of their story. What happened between the two stays.
+
+All tests passed on this version. It was also tried in SillyTavern with one real story reply: a person joined from two entries in Bonds kept the number set before, got the rest from the reply, and was not listed twice. The phrase list was tried with the same reply: the AI was told to avoid the phrase, and it did not come back. Joining two audiences was tried in SillyTavern without a later reply about them. Joining in the Family Tree and the couple button were tested with written examples and on the sample pages only.
+
+If you find a mistake, please open an issue and say what the reply contained and what the extension showed.
+
 ## 0.6.5 (2026-12-25)
 
 This version went through every system and tried several hundred ways an AI may word its hidden notes. Where a line was lost or misread, the reading was corrected. The instructions to the AI grew by about 40 tokens in all.

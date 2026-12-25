@@ -2,9 +2,11 @@ import { badge, card, esc, field, get, icon } from './ui.js';
 import { systemOn } from './systems.js';
 import { currencyHint, currencyList, getCurrencies } from './world-currency.js';
 import { REPUTATION_LIMITS, RECORD_KINDS, SOURCE_KINDS, CHANNELS, normalizeReputationAudiences, normalizeReputationRecords, getReputationAudiences, getReputationRecords, getActiveReputationAudience, reputationView } from './reputation-model.js';
-import { FAME_ABSORBED_MAX, famePrompt, fameValues, projectFame } from './reputation-tracking.js';
+import { FAME_ABSORBED_MAX, famePrompt, fameValues, joinGroups, projectFame } from './reputation-tracking.js';
 import { bondsTracked } from './bonds-model.js';
-import { sinceLast, takeReplies } from './last-reply.js';
+import { remade, sinceLast, takeReplies } from './last-reply.js';
+import { alsoOf, namesOf, withAlso } from './story-names.js';
+import { alsoField, alsoKept, keptName, openJoinConfirm, openJoinPicker } from './join-entries.js';
 import { rivalNames } from './rivals-tracking.js';
 import { questsTracked } from './quest-tracking.js';
 import { placeText } from './message-place.js';
@@ -69,7 +71,7 @@ const told = (state, replies) => state.nativeMode && enabled(state) && tracking(
 export function fameView(state, replies = fameReplies(state)) {
   state = { ...state, values: sinceLast(state.values, 'reputation', told(state, replies)) };
   const times = state.host?.reputation?.times, places = state.host?.reputation?.places;
-  const people = [...list(get(state, 'world.cast', [])), ...list(get(state, 'bonds.people', []))].map(person => person?.name).concat(rivalNames(state.values), list(state.host?.reputation?.people)).filter(name => typeof name === 'string');
+  const people = [...list(get(state, 'world.cast', [])), ...list(get(state, 'bonds.people', []))].flatMap(person => person ? namesOf(person) : []).concat(rivalNames(state.values), list(state.host?.reputation?.people)).filter(name => typeof name === 'string');
   return projectFame({ audiences: get(state, 'reputation.audiences', []), records: get(state, 'reputation.records', []) }, replies, {
     absorbed: get(state, 'reputation.absorbed', []), tail: { index: get(state, 'reputation.tailIndex', -1), keys: get(state, 'reputation.tailKeys', []) },
     playerNames: [userName(state), alias(state)], people, currencies: getCurrencies(state), filled: get(state, 'reputation.filled', null),
@@ -253,10 +255,10 @@ function openKnowledge(api) {
 function openAudiences(api) {
   drafts.clear();
   const audiences = getReputationAudiences(api.state), current = getActiveReputationAudience(api.state);
-  api.modal({ title: 'Whose view are you seeing?', body: `<p class="rp-modal-intro">Choose a place, faction or circle. Each audience knows only the reports that reached it.</p><div class="rp-audience-list">${audiences.map(audience => `<article class="rp-audience-card"><div>${button(`<span class="rp-audience-card-icon">${icon(audience.kind === 'place' ? 'home' : audience.kind === 'faction' ? 'shield' : 'users')}</span><span><strong>${esc(audience.name)}</strong><small>${esc(labelFor(AUDIENCE_KINDS, audience.kind))}</small></span>${current?.id === audience.id ? icon('check') : ''}`, 'audience-select', `data-audience-id="${esc(audience.id)}" aria-pressed="${current?.id === audience.id}"`, 'rp-audience-select')}${button(icon('pen'), 'audience-edit', `data-id="${esc(audience.id)}" aria-label="Edit ${esc(audience.name)}"`, 'rp-square-button')}</div>${audience.description ? `<p>${esc(audience.description)}</p>` : ''}</article>`).join('') || '<p class="rp-inline-empty">No audiences yet.</p>'}</div>`, footer: `${button(icon('plus') + ' Add audience', 'audience-new', '', 'btn btn-primary')}<button class="btn" data-action="close-modal">Done</button>` });
+  api.modal({ title: 'Whose view are you seeing?', body: `<p class="rp-modal-intro">Choose a place, faction or circle. Each audience knows only the reports that reached it.</p><div class="rp-audience-list">${audiences.map(audience => `<article class="rp-audience-card"><div>${button(`<span class="rp-audience-card-icon">${icon(audience.kind === 'place' ? 'home' : audience.kind === 'faction' ? 'shield' : 'users')}</span><span><strong>${esc(audience.name)}</strong><small>${esc(labelFor(AUDIENCE_KINDS, audience.kind))}</small></span>${current?.id === audience.id ? icon('check') : ''}`, 'audience-select', `data-audience-id="${esc(audience.id)}" aria-pressed="${current?.id === audience.id}"`, 'rp-audience-select')}${button(icon('pen'), 'audience-edit', `data-id="${esc(audience.id)}" aria-label="Edit ${esc(audience.name)}"`, 'rp-square-button')}</div>${audience.also?.length ? `<p class="j-known">Also ${esc(audience.also.join(', '))}</p>` : ''}${audience.description ? `<p>${esc(audience.description)}</p>` : ''}</article>`).join('') || '<p class="rp-inline-empty">No audiences yet.</p>'}</div>`, footer: `${button(icon('plus') + ' Add audience', 'audience-new', '', 'btn btn-primary')}<button class="btn" data-action="close-modal">Done</button>` });
 }
 function openAudienceEditor(api, audience = null) {
-  api.modal({ title: audience ? 'Edit audience' : 'Add an audience', body: `<div class="rp-editor" data-guard-changes ${draftStamp(api, 'audience', { id: audience?.id || '' })}>${field('Audience name', input('name', audience?.name || '', 'maxlength="80" required placeholder="e.g. Northbridge residents"'))}${field('Audience type', select('kind', AUDIENCE_KINDS, audience?.kind || 'place'))}${field('Description (optional)', textarea('description', audience?.description || '', 400, 3, 'Who belongs to this group?'))}<p class="rp-editor-help">Adding an audience does not spread existing news to it. It hears of something when the story carries word there, or when you add it.</p></div>`, footer: `${audience ? button('Remove audience', 'audience-remove', `data-id="${esc(audience.id)}"`, 'btn btn-danger rp-modal-secondary') : ''}${cancel}${button(audience ? 'Save audience' : 'Add audience', 'audience-save', '', 'btn btn-primary')}` });
+  api.modal({ title: audience ? 'Edit audience' : 'Add an audience', body: `<div class="rp-editor" data-guard-changes ${draftStamp(api, 'audience', { id: audience?.id || '' })}>${field('Audience name', input('name', audience?.name || '', 'maxlength="80" required placeholder="e.g. Northbridge residents"'))}${field('Audience type', select('kind', AUDIENCE_KINDS, audience?.kind || 'place'))}${field('Description (optional)', textarea('description', audience?.description || '', 400, 3, 'Who belongs to this group?'))}${audience ? alsoField(audience) : ''}<p class="rp-editor-help">Adding an audience does not spread existing news to it. It hears of something when the story carries word there, or when you add it.</p></div>`, footer: `${audience ? button('Remove audience', 'audience-remove', `data-id="${esc(audience.id)}"`, 'btn btn-danger rp-modal-secondary') : ''}${audience && getReputationAudiences(api.state).length > 1 ? button('Join with…', 'audience-join', `data-id="${esc(audience.id)}"`, 'btn') : ''}${cancel}${button(audience ? 'Save audience' : 'Add audience', 'audience-save', '', 'btn btn-primary')}` });
 }
 function openSubjectEditor(api) {
   api.modal({ title: 'Your public name', body: `<div class="rp-editor" data-guard-changes ${draftStamp(api, 'subject')}>${field('Name or known alias', input('name', subject(api.state) === '{user}' ? '' : subject(api.state), 'maxlength="80" placeholder="You"'))}<p class="rp-editor-help">Leave it blank to show “You”. A known alias labels this page only. It does not reveal secret identities or rename people in other tools.</p></div>`, footer: cancel + button('Save name', 'subject-save', '', 'btn btn-primary') });
@@ -350,10 +352,37 @@ export async function handleReputationAction(name, el, host) {
       const { form, draft } = checkedDraft(api, el, 'audience'), audiences = getReputationAudiences(api.state), id = draft.target.id || unique('audience', audiences);
       if (draft.target.id && !audiences.some(item => item.id === id)) throw new TypeError('That audience was removed.');
       const record = { id, name: read(form, 'name'), kind: read(form, 'kind'), description: read(form, 'description') };
-      const next = normalizeReputationAudiences(draft.target.id ? audiences.map(item => item.id === id ? record : item) : [...audiences, record], { strict: true });
+      const before = audiences.find(item => item.id === id), saved = before ? withAlso(record, alsoKept(form, before), REPUTATION_LIMITS.name) : record;
+      // A name that is a group's own from now on leads to that group alone.
+      const others = audiences.map(item => item.also && item.id !== id ? withAlso(item, item.also.filter(name => alsoOf([name], record.name).length), REPUTATION_LIMITS.name) : item);
+      const next = normalizeReputationAudiences(before ? others.map(item => item.id === id ? saved : item) : [...others, saved], { strict: true });
       keep(host, { 'reputation.audiences': next, ...(draft.target.id ? {} : { 'reputation.activeAudienceId': id }) });
       if (!draft.target.id) contextVersion++;
       finish(host, draft.target.id ? 'Audience updated.' : 'Audience added. No reports have reached it yet.'); return true;
+    }
+    if (action === 'audience-join') {
+      const audiences = getReputationAudiences(api.state), audience = audiences.find(item => item.id === el.dataset.id), records = getReputationRecords(api.state);
+      if (audience) openJoinPicker(api, { entry: audience, what: 'group', action: 'reputation:audience-join-with', others: audiences.filter(item => item !== audience).map(item => ({ name: item.name, also: item.also, about: `${labelFor(AUDIENCE_KINDS, item.kind)} · ${plural(records.filter(record => record.audienceIds.includes(item.id)).length, 'report')}`, data: { id: audience.id, other: item.id } })) });
+      return true;
+    }
+    if (action === 'audience-join-with' || action === 'audience-join-save') {
+      const audiences = getReputationAudiences(api.state), pair = [el.dataset.id, el.dataset.other].map(id => audiences.find(item => item.id === id));
+      if (!pair[0] || !pair[1]) throw new TypeError('One of these audiences was removed.');
+      const names = pair.map(item => item.name), join = (from, name) => joinGroups(from, pair[0].id, pair[1].id, name, names);
+      if (action === 'audience-join-with') {
+        const records = getReputationRecords(api.state), joined = join({ audiences, records }, names[0]), here = reputationView({ values: { 'reputation.audiences': joined.audiences, 'reputation.records': joined.records } }, joined.audiences.find(item => pair.some(one => one.id === item.id)).id);
+        const told = pair.reduce((sum, item) => sum + records.filter(record => record.audienceIds.includes(item.id)).length, 0) - here.records.length;
+        openJoinConfirm(api, { names, what: 'group', action: 'reputation:audience-join-save', data: { id: pair[0].id, other: pair[1].id },
+          result: [{ label: 'Reports', value: String(here.records.length) }, { label: 'Recognition', value: here.recognitionLabel }, { label: 'Fame', value: here.fameLabel }, { label: 'Infamy', value: here.infamyLabel }],
+          notes: told > 0 ? [`${told === 1 ? 'One report was' : `${told} reports were`} known to both, so ${told === 1 ? 'it counts' : 'each counts'} once.`] : [] });
+        return true;
+      }
+      const name = keptName(el.closest('dialog'), names), joinIn = values => { const next = join({ audiences: normalizeReputationAudiences(values['reputation.audiences']), records: normalizeReputationRecords(values['reputation.records'], values['reputation.audiences']) }, name); return { 'reputation.audiences': next.audiences, 'reputation.records': normalizeReputationRecords(next.records, next.audiences) }; };
+      const taken = { ...host.state.values, ...takenIn(host.state), 'reputation.filled': true }, now = joinIn(taken);
+      // Checked before anything is written.
+      normalizeReputationRecords(now['reputation.records'], normalizeReputationAudiences(now['reputation.audiences'], { strict: true }), { strict: true });
+      Object.assign(host.state.values, taken, remade(taken, 'reputation', joinIn), { 'reputation.activeAudienceId': now['reputation.audiences'].find(item => pair.some(one => one.id === item.id)).id });
+      for (const item of pair) tabs.delete(item.id); contextVersion++; finish(host, `${names[0]} and ${names[1]} are one audience now: ${name}.`); return true;
     }
     if (action === 'audience-remove') {
       const audience = getReputationAudiences(api.state).find(item => item.id === el.dataset.id);

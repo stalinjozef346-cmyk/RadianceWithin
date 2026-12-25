@@ -24,6 +24,9 @@ Speech is recognised by its marks in the usual styles: `"…"`, `“…”`, `�
 | The player's message retold | narration | twelve words in a row |
 | "Wait," openings, stock lines, stacked questions | speech | they return |
 | Stock handoff ("So, what will you do?") | the ending | listed once, in the reminder from the second time |
+| A phrase from your list (`writing.own`) | narration and speech | it stands in one reply, in any form of its words; it goes in the reminder while one of the last three replies has it |
+
+Up to 40 phrases of 80 characters (`ui/own-phrases.js`). A phrase of three words or more is also found with up to two words between, never across the end of a sentence.
 
 Names never count. The word lists are English and only read English. Repeated phrasing, repeated openings and the retold message work in every language, by characters in Japanese and Chinese.
 
