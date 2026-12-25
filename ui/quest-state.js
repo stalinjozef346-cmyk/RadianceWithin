@@ -202,7 +202,7 @@ function foldText(record, view, part, value, cls, fold) {
   return `<div class="qt-fold ${open ? 'is-open' : ''}"><p class="${cls}" id="${esc(id)}">${esc(value)}</p>${button(open ? 'Show less' : 'Show more', 'more', `data-fold="${esc(key)}" ${keyAttr(view, record.id, part, 'more')} aria-expanded="${open}" aria-controls="${esc(id)}"`, 'qt-text-button qt-fold-toggle')}</div>`;
 }
 // The story's latest change to this quest, with its reason; Details lists them all.
-const changeText = entry => `<strong>Message ${esc(number(entry.at))} · ${bdi(entry.text)}</strong>${entry.reason ? `<span>${esc(entry.reason)}</span>` : ''}`;
+const changeText = entry => `<strong>${entry.at < 0 ? 'Earlier chat' : `Message ${esc(number(entry.at))}`} · ${bdi(entry.text)}</strong>${entry.reason ? `<span>${esc(entry.reason)}</span>` : ''}`;
 const lastChange = record => record.log?.length ? `<p class="qt-last-change">${changeText(record.log.at(-1))}</p>` : '';
 // Everything the story did with this quest, newest first, and the notes.
 const story = record => `${record.log?.length ? `<section class="qt-detail-notes"><h3>What happened</h3><ol class="qt-changes">${[...record.log].reverse().map(entry => `<li>${changeText(entry)}</li>`).join('')}</ol></section>` : ''}${record.notes ? `<section class="qt-detail-notes"><h3>Progress & hand-in notes</h3><p>${esc(record.notes)}</p></section>` : ''}`;

@@ -11,6 +11,9 @@ import {
   findAbility, knownText, loreAbilityChoices, loreEntryFor, newAbilityId, normalizeAbility, pictureChars, projectAbilities, sameAbility,
 } from './abilities-model.js';
 import { ABILITY_PARTS, abilityHistory, lastUseText, listOrText } from './abilities-live.js';
+import { worldView } from './world-panels.js';
+import { sceneTime } from './world-clock.js';
+import { placeText } from './message-place.js';
 import { storyLore } from './story-lore.js';
 import { sinceLast, takeReplies } from './last-reply.js';
 import { validEmbeddedPortrait } from './portrait-model.js';
@@ -56,12 +59,12 @@ const latestMessage = state => Number.isSafeInteger(state.host?.abilities?.lates
 const userName = state => { const name = state.host?.abilities?.user ?? state.host?.bonds?.user; return typeof name === 'string' && name.trim() ? name.trim() : ''; };
 // The abilities as shown: stored ones plus this chat's story reports.
 export function abilitiesView(state, replies = abilityReplies(state)) {
-  const user = userName(state), world = state.host?.worldState?.replies, times = state.host?.abilities?.times;
+  const user = userName(state), world = state.host?.worldState?.replies, times = state.host?.abilities?.times, present = state.host?.abilities?.present;
   // The story time at a reply as the chat worked it out, else from its World State lines.
   const lines = storyTimeline(Array.isArray(world) && systemOn(state.values, 'world') ? world : []);
   state = { nativeMode: state.nativeMode, values: sinceLast(state.values, 'abilities', told(state, replies)) };
   return projectAbilities(get(state, 'abilities.items', []), replies, { absorbed: get(state, 'abilities.absorbed', []), playerNames: user ? [user] : [],
-    tail: { index: get(state, 'abilities.tailIndex', -1), keys: get(state, 'abilities.tailKeys', []) }, filled: get(state, 'abilities.filled', null), timeAt: index => (times && typeof times === 'object' && typeof times[index] === 'string' && times[index]) || lines(index) });
+    tail: { index: get(state, 'abilities.tailIndex', -1), keys: get(state, 'abilities.tailKeys', []) }, filled: get(state, 'abilities.filled', null), timeAt: index => (times && typeof times === 'object' && typeof times[index] === 'string' && times[index]) || lines(index), presentAt: index => Array.isArray(present?.[index]) ? present[index] : [] });
 }
 // The author's own change takes everything the story reported so far into the
 // stored list. Those replies then count once, even after a swipe.
@@ -86,7 +89,7 @@ const EVENT_TEXT = {
 };
 function trackingRow(state) {
   const on = tracking(state);
-  return `<div class="setting-row"><div class="setting-copy"><span class="setting-label">Let the story add and reveal abilities</span><p>When you use an ability, it is noted with the story time, so its limitations hold. When a character sees it or is told about it, that person is added to who knows. A new power the story gives you is added here for you to check. Everyday skills, whole kinds of magic and mana stats are left out.</p></div><button type="button" class="switch ${on ? 'on' : ''}" role="switch" aria-checked="${on}" aria-label="Let the story add and reveal abilities" data-action="abilities:tracking"><span></span></button></div>`;
+  return `<div class="setting-row"><div class="setting-copy"><span class="setting-label">Let the story add and reveal abilities</span><p>When you use an ability, it is noted with the story time, so its limitations hold. Everyone who sees it used, or is told about it, is added to who knows. A new power the story gives you is added here for you to check. Everyday skills, whole kinds of magic and mana stats are left out.</p></div><button type="button" class="switch ${on ? 'on' : ''}" role="switch" aria-checked="${on}" aria-label="Let the story add and reveal abilities" data-action="abilities:tracking"><span></span></button></div>`;
 }
 function status(state, view) {
   if (!state.host) return note('In a chat with the Radiance Within preset selected, each story reply receives these abilities. This page shows sample abilities.');
@@ -102,7 +105,7 @@ function status(state, view) {
 const paragraphs = text => esc(text);
 function sourceText(ability) {
   if (ability.lore) return `From the lorebook ${ability.lore.book || ''}${ability.lore.title ? ` · ${ability.lore.title}` : ''}`;
-  if (ability.source === 'story') return Number.isSafeInteger(ability.addedAt) ? `Added by the story in reply ${ability.addedAt}` : 'Added by the story';
+  if (ability.source === 'story') return ability.addedAt > 0 ? `Added by the story in reply ${ability.addedAt}` : 'Added by the story';
   return 'Added by you';
 }
 // Every change with its reason, newest first; the last few without opening it.
@@ -153,9 +156,17 @@ export function renderAbilities(state) { return renderPage(state); }
 const field = (label, input, hint = '') => `<label class="s-modal-field"><span>${label}</span>${input}${hint ? `<small class="ab-field-hint">${hint}</small>` : ''}</label>`;
 const textInput = (name, value, max, placeholder = '', extra = '') => `<input name="${name}" value="${esc(value)}" maxlength="${max}" placeholder="${esc(placeholder)}" ${extra}>`;
 const textArea = (name, value, max, placeholder = '', rows = 3) => `<textarea name="${name}" maxlength="${max}" rows="${rows}" placeholder="${esc(placeholder)}">${esc(value)}</textarea>`;
+// When it was last used, as one line to write in: a story time, or the message it was used in.
+const lastUsed = ability => !ability?.lastUse ? '' : ability.lastUse.when || placeText(ability.lastUse.at, 'Message');
+function writtenUse(before, text) {
+  if (!text) return { lastUse: undefined, uses: undefined };
+  const at = /^(?:message|reply)\s+(\d{1,7})$/i.exec(text), why = before?.lastUse?.why;
+  return { lastUse: { ...(at && Number(at[1]) ? { at: Number(at[1]) } : { at: 0, when: text }), ...(why ? { why } : {}) }, uses: before?.uses || 1 };
+}
+const timeNow = state => { try { return systemOn(state.values, 'world') ? sceneTime(worldView(state).scene) : ''; } catch { return ''; } };
 function editor(api, ability) {
   const a = ability || { name: '', type: '', level: '', does: '', pros: '', drawbacks: '', cost: '', limits: '', everyone: false, knownBy: [], lost: false };
-  const known = a.everyone ? 'everyone' : a.knownBy.length ? 'some' : 'you';
+  const known = a.everyone ? 'everyone' : a.knownBy.length ? 'some' : 'you', now = timeNow(api.state);
   api.modal({
     title: ability ? `Edit ${ability.name}` : 'Add an ability',
     size: 'wide',
@@ -166,7 +177,7 @@ function editor(api, ability) {
       <div class="ab-form-row">${field('Pros', textArea('ab-pros', a.pros, ABILITY_LIMITS.field, 'One per line', 3))}${field('Drawbacks', textArea('ab-drawbacks', a.drawbacks, ABILITY_LIMITS.field * 2, 'Where it falls short, and what using it takes from you', 3))}</div>
       <div class="ab-form-row">${field('Cost', textArea('ab-cost', a.cost, ABILITY_LIMITS.field, '10 Mana, a drop of blood…', 2))}${field('Limitations', textArea('ab-limits', a.limits, ABILITY_LIMITS.field, 'Cooldown, range, what it needs…', 2))}</div>
       <div class="ab-form-row">${field('Who knows about it', `<select name="ab-known"><option value="you" ${known === 'you' ? 'selected' : ''}>Only you</option><option value="some" ${known === 'some' ? 'selected' : ''}>You and the people named here</option><option value="everyone" ${known === 'everyone' ? 'selected' : ''}>Everyone</option></select>`)}${field('People who know', textInput('ab-known-by', a.knownBy.join(', '), 600, 'Mira, Old Tomas'), 'Separate names with commas.')}</div>
-      ${field('Can you use it now?', `<select name="ab-lost"><option value="no" ${a.lost ? '' : 'selected'}>Yes, it is ready to use</option><option value="sealed" ${a.lost && a.sealed ? 'selected' : ''}>No, it is sealed for now</option><option value="yes" ${a.lost && !a.sealed ? 'selected' : ''}>No, it is lost</option></select>`)}
+      <div class="ab-form-row">${field('Can you use it now?', `<select name="ab-lost"><option value="no" ${a.lost ? '' : 'selected'}>Yes, it is ready to use</option><option value="sealed" ${a.lost && a.sealed ? 'selected' : ''}>No, it is sealed for now</option><option value="yes" ${a.lost && !a.sealed ? 'selected' : ''}>No, it is lost</option></select>`)}${field('Last used', textInput('ab-used', lastUsed(ability), ABILITY_LIMITS.when, now || '14 May · 17:49'), `${now ? `In the story it is now ${esc(now)}. ` : 'The story time, or “Message 12”. '}Leave it empty if you have not used it yet.`)}</div>
       <p class="w-hint">The AI treats this text as the truth about the ability. Anything you leave empty is simply not mentioned.</p></div>`,
     footer: footer(ability ? 'Save changes' : 'Add ability', 'abilities:save'),
   });
@@ -289,12 +300,13 @@ export async function handleAbilitiesAction(action, el, api) {
       ...Object.fromEntries(['name', 'type', 'level', ...ABILITY_TEXT.map(([key]) => key)].filter(edited).map(key => [key, key === 'name' ? name : read(d, `ab-${key}`)])),
       // "Everyone" keeps the names already listed; "Only you" makes it a secret again.
       ...(edited('known') || edited('known-by') ? { everyone: known === 'everyone', knownBy: known === 'you' ? [] : people } : {}),
+      ...(edited('used') ? writtenUse(before, read(d, 'ab-used').replace(/\s+/g, ' ').trim()) : {}),
       ...(edited('lost') ? { lost: read(d, 'ab-lost') !== 'no', sealed: read(d, 'ab-lost') === 'sealed' } : {}),
     });
     if (!next) { api.toast('That ability could not be saved.', { error: true }); return true; }
     if (before) {
       const keys = ['name', 'type', 'level', ...ABILITY_TEXT.map(([key]) => key), 'everyone', 'lost', 'sealed'];
-      const changes = keys.some(key => before[key] !== next[key]) || before.knownBy.join('\n') !== next.knownBy.join('\n');
+      const changes = keys.some(key => before[key] !== next[key]) || before.knownBy.join('\n') !== next.knownBy.join('\n') || lastUsed(before) !== lastUsed(next);
       if (changes) { next.history.push({ kind: 'edited', text: 'Edited by you' }); next.history = next.history.slice(-ABILITY_LIMITS.history); }
       view.items[view.items.indexOf(before)] = next;
     } else view.items.push(next);

@@ -34,7 +34,7 @@ function validateState(value) {
 }
 
 // One atomic value per scope; an open panel refuses to overwrite an intervening edit.
-export function openWorkspace({key, storage, rawStorage = storage, isCurrent, hasChat = true, sharing, setSharing, dock, setDock, parseForFrame = JSON.parse, readPresetName, readPresetMode, readReleaseStatus,
+export function openWorkspace({key, storage, rawStorage = storage, isCurrent, hasChat = true, sharing, setSharing, dock, setDock, summaries, setSummaries, nextChat, continueChat, parseForFrame = JSON.parse, readPresetName, readPresetMode, readReleaseStatus,
   readStoryUpdates, requestStoryUpdate,
   lookupFamilyCards,
   currentSpeaker, inspectDialogue, didSave, queuePublicContext, publicContextStatus, readNotebook, readWorldState, readWorldChanges, readBonds, readAbilities, readReputation, readRivals, readFamily, readRelations, readSeeds, readBody, readQuests, readColors, readBlocks, readWriting, useRelease, presetEdited, readActiveLore, dev, freshState, closeWorkspace}) {
@@ -78,6 +78,16 @@ export function openWorkspace({key, storage, rawStorage = storage, isCurrent, ha
     // "Open in the Background": the choices, and what the window finds beside the chat.
     get dock() { assertCurrent(); return copy(dock?.() ?? null); },
     setDock(patch) { assertCurrent(); return setDock?.(JSON.parse(JSON.stringify(patch ?? null))) === true; },
+    // Whether Summaryception gets our notes: { on, why }, or null without it.
+    get summaries() { assertCurrent(); return copy(summaries?.() ?? null); },
+    setSummaries(on) { assertCurrent(); return setSummaries?.(on === true) === true; },
+    // What "Continue in a new chat" would take along, or null; and doing it.
+    get nextChat() { assertCurrent(); return copy(nextChat?.() ?? null); },
+    async continueChat(state, count) {
+      assertCurrent();
+      if (!read || damaged) throw new Error('This chat’s workspace could not be read, so it cannot go along.');
+      return continueChat?.(JSON.parse(JSON.stringify(state)), Number(count));
+    },
     get presetName() {
       assertCurrent();
       return readPresetName?.();

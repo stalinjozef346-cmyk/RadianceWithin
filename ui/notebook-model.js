@@ -18,6 +18,7 @@ import { sinceLast, takeReplies } from './last-reply.js';
 import { findRivalByName, rivalNameWords } from './rival-model.js';
 import { namedBlocks, nameBook } from './story-names.js';
 import { isPlayerName } from './world-model.js';
+import { isPlace } from './message-place.js';
 
 export const NOTEBOOK_CAP = Object.freeze({ min: 1, max: 10, fallback: 3 });
 export const NOTEBOOK_MAX_TRUTHS = 100;
@@ -152,14 +153,14 @@ export function sanitizeTruths(list) {
     const truth = {
       id: item.id, truth: item.truth, hiddenFrom: text('hiddenFrom'), when: text('when'), changes: text('changes'), clueIdeas: text('clueIdeas'),
       clues: (Array.isArray(item.clues) ? item.clues : []).filter(clue => clue && typeof clue.text === 'string' && clue.text.trim())
-        .map(clue => ({ turn: Number.isSafeInteger(clue.turn) && clue.turn >= 0 ? clue.turn : 0, text: clue.text })),
+        .map(clue => ({ turn: isPlace(clue.turn) ? clue.turn : 0, text: clue.text })),
       past: item.past === true,
     };
     if (item.origin === 'story') truth.origin = 'story';
-    if (Number.isSafeInteger(item.addedAt) && item.addedAt >= 0) truth.addedAt = item.addedAt;
+    if (isPlace(item.addedAt)) truth.addedAt = item.addedAt;
     if (truth.past && item.resolved && RESOLUTION_IDS.has(item.resolved.how)) {
       truth.resolved = { how: item.resolved.how, note: typeof item.resolved.note === 'string' ? item.resolved.note.slice(0, LIMIT.note) : '' };
-      if (Number.isSafeInteger(item.resolved.at) && item.resolved.at >= 0) truth.resolved.at = item.resolved.at;
+      if (isPlace(item.resolved.at)) truth.resolved.at = item.resolved.at;
     }
     result.push(truth);
   }
@@ -510,7 +511,7 @@ export function notebookPrompt(truths, { cap, nextId = 0, user = '', latest = nu
     item.when.trim() && 'Comes out when: ' + clip(item.when, size.field),
     item.changes.trim() && 'What it changes: ' + clip(item.changes, size.field),
     item.clueIdeas.trim() && 'Clue ideas: ' + clip(item.clueIdeas, size.field),
-    ...(item.clues.length ? ['Clues planted:', ...item.clues.slice(-size.clues).map(clue => `- reply ${clue.turn}: ${clip(clue.text, size.clue)}`)] : []),
+    ...(item.clues.length ? ['Clues planted:', ...item.clues.slice(-size.clues).map(clue => `- ${clue.turn < 0 ? 'earlier' : `reply ${clue.turn}`}: ${clip(clue.text, size.clue)}`)] : []),
   ].filter(Boolean).join('\n');
   const form = id => [`Truth+: ${id} what is actually true, in a few plain sentences, enough to write every later clue and the reveal from`,
     'Hidden from: who does not know it, only the names, and the reader when the story has not shown it on the page',
@@ -527,7 +528,7 @@ export function notebookPrompt(truths, { cap, nextId = 0, user = '', latest = nu
   const ended = all.filter(item => item.past && item.resolved && item.resolved.how !== 'user' && (!Number.isSafeInteger(latest) || latest - (item.resolved.at ?? 0) <= PROMPT.recent))
     .sort((a, b) => (b.resolved.at ?? 0) - (a.resolved.at ?? 0)).slice(0, PROMPT.ended);
   if (ended.length) out.push('Out already (play out what they change; never hide them again or write them as new truths):',
-    ...ended.map(item => `- ${item.id}${item.resolved.at ? `, reply ${item.resolved.at}` : ''}, ${ENDED[item.resolved.how]}${item.resolved.how === 'player' ? ` ${who}` : ''}: ${clip(item.truth, 200)}${item.resolved.note ? ` (${clip(item.resolved.note, 120)})` : ''}`), '');
+    ...ended.map(item => `- ${item.id}${item.resolved.at > 0 ? `, reply ${item.resolved.at}` : ''}, ${ENDED[item.resolved.how]}${item.resolved.how === 'player' ? ` ${who}` : ''}: ${clip(item.truth, 200)}${item.resolved.note ? ` (${clip(item.resolved.note, 120)})` : ''}`), '');
   if (!live.length) out.push(`${ended.length ? 'No truth is live now' : 'It is empty'}, so write ${AMOUNT(limit)} in this reply, built from the setting, the characters and their lore, and the story so far. If this story follows a known canon, draw on what that canon keeps hidden, where the story has not changed it. A good truth has not been given away on the page yet, and once it is out, earlier scenes read differently.`,
     `Write each one like this, from ${next.id} on, one below the other, ${BLOCK_PLACEMENT}:`, '<!--<Notebook_Update>', ...form(next.id), '</Notebook_Update>-->', '');
   out.push('Rules:',

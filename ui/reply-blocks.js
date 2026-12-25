@@ -66,7 +66,8 @@ const ALT = HIDDEN_BLOCK_TAGS.join('|');
 // only be the update, or an echo of the record, which holds nothing new. Current_World_State and
 // Current_Body are left out: an echo of those moves dates and shortens what was written.
 const MISNAMED = Object.freeze({ Current_Family: 'Family_Update', Current_Relations: 'Relations_Update', Player_Reputation: 'Fame_Update', Current_Rivals: 'Rivals_Update', Current_Inventory: 'Inventory_Update', Current_Bonds: 'Bonds_Update', Current_Quests: 'Quests_Update', Player_Abilities: 'Abilities_Update', Planted_Seeds: 'Seeds_Update', Author_Notebook: 'Notebook_Update', Dialogue_Colors: 'Colors_Update' });
-const ANY = [...ALL_HIDDEN_TAGS, ...Object.keys(MISNAMED)].join('|');
+export const RECORD_TAGS = Object.freeze(Object.keys(MISNAMED));
+const ANY = [...ALL_HIDDEN_TAGS, ...RECORD_TAGS].join('|');
 const OPENER = new RegExp(`<(?:${ANY})>`, 'gi');
 const CLOSER = new RegExp(`</(?:${ANY})>`, 'i');
 const NESTED = new RegExp(`</?(?:${ANY})>`, 'i');

@@ -90,7 +90,7 @@ function canonPart() {
 }
 const ended = view => view.items.filter(item => item.status !== 'open').slice().reverse();
 function when(at, time) {
-  const parts = [Number.isSafeInteger(at) ? `message ${at}` : '', time].filter(Boolean);
+  const parts = [Number.isSafeInteger(at) ? at < 0 ? 'the chat before' : `message ${at}` : '', time].filter(Boolean);
   return parts.join(' · ');
 }
 function pastRow(seed) {

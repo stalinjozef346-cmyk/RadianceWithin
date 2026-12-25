@@ -20,6 +20,10 @@ Three presets come with the extension. Choose one on the workspace's Preset page
 
 The preset you choose reaches the story through a Chat Completion preset of your own made of [[tags]] (such as Megumin Suite's V11 Universal) or through Radiance Within Live, which you can install from Dev mode. Other versions can be imported in Dev mode.
 
+## Long chats
+
+When a chat has become long, open Radiance Within, press ••• at the top and choose **Continue in a new chat**. A new chat with the same character opens, with the last replies and everything tracked; the old chat stays as it is. Summaries of the Summaryception extension come along too.
+
 ## Update
 
 Replace the files in that folder with the newer ones and reload SillyTavern. Your stories are kept by SillyTavern and the browser, not in this folder. `CHANGELOG.md` lists what changed in each version, and the version number is in `manifest.json`.

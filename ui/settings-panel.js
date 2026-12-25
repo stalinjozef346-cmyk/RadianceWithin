@@ -39,6 +39,22 @@ export function handleLanguageInput(event, api) {
   if (event.type === 'change' && said) before = null;
   return true;
 }
+// Shown while Summaryception, an extension that writes summaries of the chat, is there.
+const SUMMARY_TROUBLE = Object.freeze({
+  regex: 'SillyTavern’s Regex extension is off, so this has no effect. Turn it on under Extensions, Manage extensions.',
+  old: 'Your Summaryception does not use Regex rules yet, so this has no effect. Update it under Extensions, Manage extensions.',
+  option: '“Apply regex scripts to summarizer input” is off in Summaryception, so this has no effect. You find it there under Prompts.',
+  preset: 'It rests now, because no Radiance Within preset is selected.',
+});
+export function renderSummaries(summaries) {
+  if (!summaries) return '';
+  const { on, why } = summaries;
+  return card('Summaryception', 'What goes into the summaries it writes of your story.', switchRow({ label: 'Keep tracker notes out of summaries', on, action: 'settings:summaries',
+    desc: on ? 'Summaryception reads the story only. Notebook secrets, planted seeds, World State, Bonds and every other hidden note of a reply stay out.'
+      : 'Off: Summaryception reads the hidden notes of each reply along with the story. That costs tokens, and the notes can end up in a summary.' })
+    + (on && SUMMARY_TROUBLE[why] ? `<p class="settings-note" role="status">${esc(SUMMARY_TROUBLE[why])}</p>` : '')
+    + '<p class="settings-note">Your chat and your trackers stay as they are, and so do summaries already written. It works through a rule in SillyTavern’s Regex list, “Radiance Within: keep tracker notes out of summaries”.</p>', 'settings-summaries');
+}
 export function renderSettings(state) {
   // Without a chat there is no workspace to export, import or reset, only the settings themselves.
   const chat = state.host?.hasChat !== false;
@@ -55,7 +71,7 @@ export function renderSettings(state) {
   // Every system's switch in one place. Each is the same one its own page shows.
   const systems = card('Systems', 'While a system is off, nothing about it is sent to the AI or read from replies. What it has recorded is kept.', `<div class="sys-list">${SYSTEMS.map(system => systemRow(state, system.id)).join('')}</div>`);
   const people = renderPeoplePlace(state.nativeMode ? state.host?.dock : null);
-  return reach + renderLanguageCard(state) + (people ? card('Character State', 'Where you see Character thoughts and Bonds, in every chat.', people, 'people-place') : '') + systems + (!chat ? card('Workspace', 'Each chat has a workspace of its own.', '<p>Open a chat to export, import or reset its workspace.</p>') : card('Workspace', workspace, `<div class="button-row">
+  return reach + renderLanguageCard(state) + (people ? card('Character State', 'Where you see Character thoughts and Bonds, in every chat.', people, 'people-place') : '') + renderSummaries(state.nativeMode ? state.host?.summaries : null) + systems + (!chat ? card('Workspace', 'Each chat has a workspace of its own.', '<p>Open a chat to export, import or reset its workspace.</p>') : card('Workspace', workspace, `<div class="button-row">
     <button type="button" class="btn" data-action="export">${icon('download')}Export workspace</button>
     <button type="button" class="btn" data-action="import">${icon('upload')}Import workspace</button>
     <button type="button" class="btn btn-subtle" data-action="reset">${icon('reset')}Reset workspace</button>

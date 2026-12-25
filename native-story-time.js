@@ -1,6 +1,6 @@
 // The story time now and at each earlier message, for what has to remember when
 // something happened: a planted seed, or the last time an ability was used. The
-// place at a message, too, for where a rival was last seen.
+// place at a message, too, for where a rival was last seen, and who was there, for what they saw.
 import { storyTimeline } from './ui/seeds-model.js';
 import { sceneTime } from './ui/world-clock.js';
 import { findRivalByName } from './ui/rival-model.js';
@@ -20,7 +20,7 @@ export function storyTime(v, chat, skip, user) {
     const taken = v?.['systems.left']?.includes?.('world') ? new Set(v['world.absorbed'] ?? []) : null;
     const kept = taken ? updates.filter(update => taken.has(update.key)) : updates;
     const last = kept.reduce((at, update) => Math.max(at, update.index), -1), timeAt = storyTimeline(kept);
-    return { now: '', timeAt: index => index <= last ? timeAt(index) : '', placeAt: () => '' };
+    return { now: '', timeAt: index => index <= last ? timeAt(index) : '', placeAt: () => '', castAt: () => [] };
   }
   const savedAt = Number.isSafeInteger(v?.['world.savedAt']) ? v['world.savedAt'] : -1;
   const past = values => { let made = null; return index => (made ??= worldPast(values(), chat, { skip, user })).scene(index); };
@@ -39,5 +39,5 @@ export function storyTime(v, chat, skip, user) {
     const here = at(index), before = name && index > 0 && !isIn(here, name) ? at(index - 1) : null;
     return (before && isIn(before, name) && before.place) || here.place;
   };
-  return { get now() { return read(saved(chat.length - 1)).time; }, timeAt: index => at(index).time, placeAt };
+  return { get now() { return read(saved(chat.length - 1)).time; }, timeAt: index => at(index).time, placeAt, castAt: index => at(index).cast };
 }

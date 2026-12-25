@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.4 (2026-12-25)
+
+- **Continue in a new chat.** When a chat has become long, open Radiance Within, press ••• at the top and choose "Continue in a new chat". A new chat with the same character opens without its greeting, and your story goes on there. Everything tracked comes along: time and place, people, bonds, quests, items, body, abilities, fame, family, rivals, seeds, notebook and colors. You choose how many of the last replies to take. The old chat stays as it is. It works in chats with one character, not in group chats.
+- With the Summaryception extension, its summaries come along into the new chat too, and so does every reply that is in no summary yet.
+- **Abilities: everyone who sees an ability used now knows of it.** The AI was asked for one name only, so with two people watching, one could stay unaware. Now it goes through everyone in the scene and names each who noticed. The extension also reads more ways of writing it, such as "Seen by: Mira, Tomas", "Mira; Tomas" or "everyone present". Before, some of these lost a name or everybody.
+- Abilities: "Awareness unconfirmed", "not yet revealed" or "Ram (unaware)" no longer count as somebody who knows.
+- Abilities: you can edit when an ability was last used. Press Edit on the ability and write the story time under "Last used", or leave it empty if it was not used yet.
+- With Summaryception, a switch on the Settings page keeps the tracker notes, such as Notebook secrets, out of the text it summarises. It is on by default and works as a rule in SillyTavern's Regex list. It matters most when Summaryception uses a connection of its own, and it makes each summary cheaper.
+
+All tests passed on this version. "Continue in a new chat" was tried in SillyTavern with a chat of 59 messages and one Summaryception summary: the summary, the 25 replies in no summary and the records arrived, and the AI received them with the next message. In a simulated chat, the AI was told the same in the new chat as in the old one, system by system. The Abilities change was tried with one real story reply, a spell cast in front of three people: all three were listed as knowing it. The new "Seen by" part of a later use, people who were asleep or away, and the editing of "Last used" were tested with written examples only. The Summaryception switch was tried with one real summary: none of the notes were in it.
+
+If you find a mistake, please open an issue and say what the reply contained and what the extension showed.
+
 ## 0.6.3 (2026-12-25)
 
 - A new preset comes with the extension: **Radiant Rays V3.4**. It is a lighter version, aimed at weaker LLMs like GLM, with about 42,500 tokens instead of 53,800. Choose it on the Preset page of Radiance Within with "Use this preset". Radiance Within Holo Alpha 1 is still the preset you start with, and nothing changes until you pick another one.

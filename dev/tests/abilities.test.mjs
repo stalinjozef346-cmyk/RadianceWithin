@@ -81,7 +81,7 @@ test('The AI receives what each ability does, its cost, limits, pros, cons, draw
   assert.match(prompt, /A character who is not listed under "Who knows" does not know the ability exists/);
   assert.match(prompt, /its cost is paid and its drawbacks happen every time Kai uses it/);
   assert.match(prompt, /Kai uses an ability only when the player's message has Kai use it/);
-  assert.match(prompt, /<!--<Abilities_Update>\nUsed: Ability name \| Why: [^\n]+\nRevealed: Ability name -> Character name/);
+  assert.match(prompt, /<!--<Abilities_Update>\nUsed: Ability name \| Seen by: [^\n]+ \| Why: [^\n]+\nRevealed: Ability name -> Character name, Character name \(/);
   // Without story updates the report rules go; with nothing at all, nothing is sent.
   assert.doesNotMatch(abilitiesPrompt(view, { user: 'Kai', tracking: false }), /Abilities_Update/);
   assert.equal(abilitiesPrompt({ items: [] }, { tracking: false }), '');
@@ -90,7 +90,7 @@ test('The AI receives what each ability does, its cost, limits, pros, cons, draw
   // A long list stays within its budget: later abilities are listed by name.
   const many = Array.from({ length: 40 }, (_, n) => ({ id: `ab_${n}`, name: `Ability ${n}`, does: 'x'.repeat(400) }));
   const long = abilitiesPrompt(projectAbilities(many, []), { user: 'Kai' });
-  assert.ok(long.length < ABILITY_LIMITS.prompt + 3000);
+  assert.ok(long.length < ABILITY_LIMITS.prompt + 3200);
   assert.match(long, /- Ability \d+\. Known to only Kai\./);
   assert.match(long, /abilities are listed in one line to keep this short/);
 });
@@ -271,4 +271,65 @@ test('Workspaces keep abilities valid: new tab, defaults, a fresh chat starts em
   const migrated = validateValues({ 'blockStack.custom': [{ id: 'mine', label: 'Mine', tag: 'Abilities_Update', kind: 'text', content: 'x', visibility: 'open' }], 'blockStack.order': ['cyoa', 'mine'] }, { strict: false });
   assert.equal(migrated['blockStack.custom'][0].tag, 'Abilities_Update_Custom');
   assert.equal(abilitiesDefaults['abilities.enabled'], true);
+});
+
+const witnesses = (lines, options = {}) => projectAbilities(STORED, entries(lines, 5), { playerNames: ['Kai'], filled: true, ...options });
+test('Everyone who saw an ability used knows of it, however the reply writes them down', () => {
+  for (const line of [
+    'Used: Frost Lance | Seen by: Mira, Old Tomas | Why: stopped the cart', 'Used: Frost Lance | Witnessed by: Mira and Old Tomas', 'Used: Frost Lance | Witnesses: Kai, Mira; Old Tomas',
+    'Used: Frost Lance in front of Mira and Old Tomas', 'Revealed: Frost Lance -> Mira; Old Tomas (saw it)', 'Revealed: Frost Lance -> Mira / Old Tomas', 'Revealed: Frost Lance -> Mira as well as Old Tomas',
+    'Revealed: Frost Lance -> both Mira and Old Tomas saw it flare', 'Revealed: Frost Lance -> Mira, Old Tomas – both saw it', 'Revealed: Frost Lance -> Mira (saw it) | Old Tomas (felt the cold)',
+    'Revealed: Frost Lance -> Mira, then Old Tomas', 'Revealed: Frost Lance ->\n- Mira\n- Old Tomas', 'Revealed: Frost Lance -> Mira (saw it)\n- Old Tomas (saw it)',
+  ]) assert.deepEqual(witnesses(line).items[0].knownBy, ['Mira', 'Old Tomas'], line);
+  const [seen] = witnesses('Used: Frost Lance | Seen by: Mira | Why: stopped the cart').items;
+  assert.deepEqual([seen.uses, seen.lastUse.why, seen.history.at(-1).text, seen.history.at(-1).reason], [1, 'stopped the cart', 'Revealed to Mira', 'Seen when it was used']);
+  for (const nobody of ['nobody', 'none', 'only Kai', 'names, or nobody', 'no one but Kai']) {
+    const [ability] = witnesses(`Used: Frost Lance | Seen by: ${nobody}`).items;
+    assert.deepEqual([ability.knownBy, ability.everyone, ability.uses], [[], false, 1], nobody);
+  }
+});
+test('Whoever did not notice, and what is only a doubt, is nobody who knows', () => {
+  for (const [said, know] of [['Awareness unconfirmed', []], ['Unknown to all', []], ['n/a', []], ['Not yet revealed', []], ['Undisclosed', []], ['possibly Echidna', []], ['Kai so far', []], ['Kai himself', []], ['Kai, unknown to others', []],
+    ['Rem, Ram unaware', ['Rem']], ['Rem (saw it), Ram (asleep)', ['Rem']], ['Rem, Ram (did not notice)', ['Rem']], ['Mira, an unknown man', ['Mira', 'an unknown man']], ['the hidden archer', ['the hidden archer']], ['Mira (she did not expect it)', ['Mira']]]) {
+    assert.deepEqual(witnesses(`Used: Frost Lance | Seen by: ${said}`).items[0].knownBy, know, said);
+    assert.deepEqual(witnesses(`Learned: Ember Ward | Type: Spell | Known to: ${said}`).items[1].knownBy, know, said);
+  }
+});
+test('"Everyone present" is whoever was in the scene, not the whole world', () => {
+  const presentAt = index => index === 5 ? ['Mira', 'Old Tomas'] : [];
+  for (const line of ['Used: Frost Lance | Seen by: everyone', 'Used: Frost Lance | Seen by: all of them', 'Used: Frost Lance | Seen by: everyone in the room', 'Revealed: Frost Lance -> everyone present (saw it)', 'Revealed: Frost Lance -> both of them', 'Revealed: Frost Lance -> the whole room', 'Revealed: Frost Lance -> Mira and the others']) {
+    const [ability] = witnesses(line, { presentAt }).items;
+    assert.deepEqual([ability.knownBy, ability.everyone], [['Mira', 'Old Tomas'], false], line);
+  }
+  assert.deepEqual(witnesses('Used: Frost Lance | Seen by: everyone').items[0].knownBy, ['everyone present'], 'without a World State, as it was said');
+  for (const line of ['Revealed: Frost Lance -> everyone', 'Used: Frost Lance | Seen by: the whole town', 'Revealed: Frost Lance -> the crowd']) assert.equal(witnesses(line, { presentAt }).items[0].everyone, true, line);
+});
+test('An ability learned and used in one reply counts as used, whichever line comes first', () => {
+  const view = witnesses('Used: Ember Ward | Seen by: Mira | Why: kept the rain off\nLearned: Ember Ward | Type: Spell | Known to: only Kai'), ember = view.items.find(item => item.name === 'Ember Ward');
+  assert.deepEqual([ember.uses, ember.knownBy, view.dropped, view.events.map(event => event.kind)], [1, ['Mira'], 0, ['learned']]);
+});
+test('When an ability was last used can be set by hand, and what the story reports later counts on', async () => {
+  const replies = entries('Used: Frost Lance | Why: stopped the cart', 5), { state, api, modals } = ui({ 'abilities.items': structuredClone(STORED) }, replies);
+  state.host.abilities.times = { 5: '14 Emberfall 812 · 09:10' }; state.host.abilities.latest = 8;
+  await handleAbilitiesAction('abilities:edit', { dataset: { id: 'ab_frost' } }, api);
+  assert.match(modals.at(-1).body, /<span>Last used<\/span><input name="ab-used" value="14 Emberfall 812 · 09:10"/);
+  const form = { 'ab-name': 'Frost Lance', 'ab-known': 'you', 'ab-lost': 'no' }, now = () => state.values['abilities.items'][0];
+  const save = value => handleAbilitiesAction('abilities:save', dialog({ ...form, 'ab-used': value }, { ability: 'ab_frost' }), api);
+  await save(' 13 Emberfall 812 ·  21:00 ');
+  assert.deepEqual([now().lastUse, now().uses], [{ at: 0, when: '13 Emberfall 812 · 21:00', why: 'stopped the cart' }, 1]);
+  assert.equal(now().history.at(-1).text, 'Edited by you');
+  assert.match(renderAbilities(state), /Used on 13 Emberfall 812 · 21:00\. Stopped the cart/);
+  assert.match(abilitiesPrompt(abilitiesView(state), { user: 'Kai', latest: 8 }), /\n  Last used: 13 Emberfall 812 · 21:00 \(stopped the cart\)\n/, 'without a number of messages that no longer fits');
+  assert.deepEqual(normalizeAbilities(state.values['abilities.items'], { strict: true })[0].lastUse, now().lastUse);
+  // The next use counts on.
+  state.host.abilities.replies = [...replies, ...entries('Used: Frost Lance', 9)]; state.host.abilities.times[9] = '15 Emberfall 812 · 08:00';
+  const next = abilitiesView(state).items[0];
+  assert.deepEqual([next.uses, next.lastUse], [2, { at: 10, when: '15 Emberfall 812 · 08:00' }]);
+  await save('');
+  assert.deepEqual([now().lastUse, now().uses], [undefined, undefined], 'left empty: not used yet');
+  assert.doesNotMatch(renderAbilities(state), /ab-used/);
+  await save('Message 4');
+  assert.deepEqual([now().lastUse, now().uses], [{ at: 4 }, 1]);
+  await save('before the festival');
+  assert.match(renderAbilities(state), /Used before the festival/);
 });

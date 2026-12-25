@@ -26,6 +26,8 @@ import { attachReplyVeil } from './ui/reply-veil.js';
 import { attachHostButtons } from './host-buttons.js';
 import { attachCharacterState } from './host-character-state.js';
 import { freshChatState, normalizeState } from './ui/workspace-state.js';
+import { attachSummaryRule } from './summary-rule.js';
+import { continueInNewChat, nextChatPlan } from './next-chat.js';
 import { dockSettings, peopleInWindow } from './ui/world-dock.js';
 import { isStoryReply, replyStamps, stamp } from './ui/reply-blocks.js';
 import { PREFERENCES_KEY, keepOwnSettings, keepStarts, preferencesKey, preferencesOf, sameSettings, shareSettings, withPreferences, withStarts } from './preferences.js';
@@ -72,7 +74,7 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
   let language = null;
   let notebook = null;
   let worldState = null;
-  let historyFilter = null, secretFilter = null, replyVeil = null;
+  let historyFilter = null, secretFilter = null, replyVeil = null, summaryRule = null;
   let buttons = null;
   let characterState = null;
   let returnTo = null;
@@ -426,10 +428,17 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
       readActiveLore: () => readActiveLore(getContext),
       freshState: alone => freshState(scope, alone),
       closeWorkspace: () => setTimeout(() => { if (active?.scope === scope) dismiss(); }, 0),
-      didSave: () => {dialogue?.refresh(); sounds?.refresh(); language?.refresh(); notebook?.refresh(); worldState?.refresh(); bonds?.refresh(); abilities?.refresh(); fame?.refresh(); rivals?.refresh(); family?.refresh(); relations?.refresh(); quests?.refresh(); seeds?.refresh(); writing?.refresh(); buttons?.refresh?.(); characterState?.refresh();},
+      didSave: () => {summaryRule?.refresh(); dialogue?.refresh(); sounds?.refresh(); language?.refresh(); notebook?.refresh(); worldState?.refresh(); bonds?.refresh(); abilities?.refresh(); fame?.refresh(); rivals?.refresh(); family?.refresh(); relations?.refresh(); quests?.refresh(); seeds?.refresh(); writing?.refresh(); buttons?.refresh?.(); characterState?.refresh();},
       dev,
       hasChat: !home,
       dock: () => ({...dock(), room: buttons?.dockRoom?.() ?? 'none'}), setDock,
+      summaries: () => summaryRule?.read() ?? null, setSummaries: on => summaryRule?.set(on) ?? false,
+      nextChat: () => home ? null : nextChatPlan(getContext()),
+      // The window closes when the new chat opens, so SillyTavern's own message says that it did.
+      continueChat: async (state, count) => {
+        await continueInNewChat({ getContext, scope, storage: { setItem: storage.setItem, removeItem: key => hostWindow.localStorage.removeItem(key) }, state, count, fetch: (...args) => hostWindow.fetch(...args), busy: () => Boolean(document.body?.dataset?.generating) || !frameCurrent() });
+        hostWindow.toastr?.success?.('Your story goes on here. The old chat is still in your chat list.', 'Radiance Within', { timeOut: 9000 });
+      },
       sharing, setSharing: on => { const done = setSharing(on === true, scope); if (done) { notifyFrame(); buttons?.refresh?.(); characterState?.refresh(); } return done; },
       // Without a chat there are no replies, records or speakers to read.
       ...(home ? Object.fromEntries(CHAT_READERS.map(name => [name, () => null])) : {}),
@@ -529,12 +538,17 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
     relations = attachRelations(nativeServices);
     // The writing check reads recent replies locally; it never edits one or calls a model.
     writing = attachWriting(nativeServices);
+    const chatTags = () => { const scope = currentScope(); if (!scope) return []; try { return customBlockTags(JSON.parse(settled.getItem(scope))?.values); } catch { return []; } };
     // Old hidden update blocks stay out of the history replies read and the lorebook scan.
     historyFilter = attachHistoryFilter(hostWindow, { isActive: () => radianceActive(getContext()),
       // The chat's custom blocks are reply panels too, and leave the history the same way.
-      extraTags: () => { const scope = currentScope(); if (!scope) return []; try { return customBlockTags(JSON.parse(settled.getItem(scope))?.values); } catch { return []; } } });
+      extraTags: chatTags });
     // Truths and seeds stay out of what other extensions send, such as a summary of the chat.
     secretFilter = attachSecretFilter({ getContext, isActive: () => radianceActive(getContext()) });
+    // Every hidden block stays out of the summaries Summaryception writes.
+    summaryRule = attachSummaryRule({ getContext, isActive: () => selectedRelease(getContext()), extraTags: chatTags,
+      isLoaded: () => Boolean(document.querySelector('script[src*="ummaryception/"]') || document.getElementById('sc_enabled')) });
+    summaryRule.refresh();
     // The hidden blocks of a reply stay unread while it streams in.
     replyVeil = attachReplyVeil({ getContext });
     publicContext = createPublicContext({...nativeServices,readWorld:()=>story.read(getContext().chat,requests.receiptFor).world});
@@ -850,13 +864,14 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
   }
   hostWindow.addEventListener('pagehide', dispose);
   for (const event of ['CHARACTER_MESSAGE_RENDERED','MESSAGE_SWIPED','MESSAGE_EDITED','MESSAGE_DELETED','MORE_MESSAGES_LOADED','OAI_PRESET_CHANGED_AFTER']) on(event,()=>dialogue?.refresh());
+  for (const event of ['CHAT_CHANGED','OAI_PRESET_CHANGED_AFTER','MAIN_API_CHANGED']) on(event,()=>summaryRule?.refresh());
   // The World State pop-up follows replies, edits, swipes and the preset in use.
   for (const event of ['MESSAGE_RECEIVED','MESSAGE_SWIPED','MESSAGE_SWIPE_DELETED','MESSAGE_EDITED','MESSAGE_UPDATED','MESSAGE_DELETED','OAI_PRESET_CHANGED_AFTER','GENERATION_ENDED']) on(event,()=>buttons?.refresh?.());
   // The bar under each reply follows the same, and what SillyTavern draws again without saying so.
   for (const event of ['CHAT_CHANGED','CHAT_LOADED','PERSONA_CHANGED','MESSAGE_RECEIVED','CHARACTER_MESSAGE_RENDERED','MESSAGE_SWIPED','MESSAGE_SWIPE_DELETED','MESSAGE_EDITED','MESSAGE_UPDATED','MESSAGE_DELETED','MORE_MESSAGES_LOADED','GENERATION_ENDED','GENERATION_STOPPED']) on(event,()=>characterState?.refresh());
   if (types.APP_READY) on('APP_READY', ready);
   else void ready();
-  return {dispose, get disposed() { return disposed; }};
+  return {dispose, leave: () => summaryRule?.leave(), get disposed() { return disposed; }};
 }
 
 // A page restored from the browser's back-forward cache was put away with the host
@@ -871,6 +886,7 @@ export function activate() {
   }
 }
 export function deactivate() {
+  globalThis[instanceKey]?.leave?.();
   globalThis[instanceKey]?.dispose();
   delete globalThis[instanceKey];
 }

@@ -352,7 +352,7 @@ function journalFilters(view) {
 }
 // The newest change first: by story day, then by reply; yours count as the latest of their day.
 function newestFirst(a, b) {
-  const last = connection => connection.history.at(-1) ?? connection.start, reply = moment => Number(/^Reply (\d+)/.exec(moment?.source || '')?.[1] ?? (moment?.source ? 1e9 : 0));
+  const last = connection => connection.history.at(-1) ?? connection.start, reply = moment => Number(/^Reply (\d+)$/.exec(moment?.source || '')?.[1] ?? (moment?.source && !/ of the chat before$/.test(moment.source) ? 1e9 : 0));
   const one = last(a), two = last(b), gap = one && two ? daysBetween(pointOf(one.storyTime), pointOf(two.storyTime)) : null;
   return gap || reply(two) - reply(one);
 }

@@ -1,4 +1,5 @@
 import { validEmbeddedPortrait } from './portrait-model.js';
+import { isPlace } from './message-place.js';
 
 // The Family Tree's records and their rules. What the story reports about the
 // family is read and applied by family-tracking.js; nothing here calls a model.
@@ -286,7 +287,7 @@ function normalizeHistory(value, members, location, strict) {
     const result = { id: item.id, memberId: person.id, type: item.type, storyDate: field(item, 'storyDate', '', at, strict, 120), summary, changes, createdAt };
     if (own(item, 'reviewedReply')) {
       const source = item.reviewedReply;
-      if (!isRecord(source) || !Number.isSafeInteger(source.turn) || source.turn < 1
+      if (!isRecord(source) || !isPlace(source.turn) || source.turn === 0
         || !(source.swipe === null || Number.isSafeInteger(source.swipe) && source.swipe >= 0)) {
         invalid(`${at}: the reviewed reply must name a reply and swipe.`, strict); return null;
       }

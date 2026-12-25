@@ -14,6 +14,7 @@ import { renderAbilitiesLive } from './abilities-live.js';
 import { windowTabs } from './reply-panels.js';
 import { systemOn } from './systems.js';
 import { isHex, readableOn } from './speaker-colors.js';
+import { placeText } from './message-place.js';
 
 // The World State pop-up's panels: World State, Inventory, Quests & Tasks,
 // Body State, Abilities, your own blocks and the Building Layout's floor plan,
@@ -252,7 +253,7 @@ function renderBonds(bonds, bondsAll, colorOf) {
   const change = entry => {
     const now = isNow(entry), moved = entry.kind === 'change' ? entry.applied : 0;
     const said = entry.kind === 'change' ? `${entry.field} ${signed(entry.applied ?? 0)}${entry.unforgivable ? ' · unforgivable' : entry.major ? ' · turning point' : ''}` : changeText(entry);
-    return `<p class="rp-bond-last${!now ? ' is-quiet' : moved > 0 ? ' is-up' : moved < 0 ? ' is-down' : ''}"><strong>${now ? '' : `Message ${esc(entry.at)} · `}${esc(said)}</strong>${entry.reason && entry.kind !== 'edit' ? `<span>${esc(entry.reason)}</span>` : ''}</p>`;
+    return `<p class="rp-bond-last${!now ? ' is-quiet' : moved > 0 ? ' is-up' : moved < 0 ? ' is-down' : ''}"><strong>${now ? '' : `${esc(placeText(entry.at, 'Message'))} · `}${esc(said)}</strong>${entry.reason && entry.kind !== 'edit' ? `<span>${esc(entry.reason)}</span>` : ''}</p>`;
   };
   const row = person => {
     const log = Array.isArray(person.log) ? person.log : [], now = log.filter(isNow), changes = now.length ? now : log.slice(-1);

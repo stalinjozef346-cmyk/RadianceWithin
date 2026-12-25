@@ -7,6 +7,7 @@ import { bondsTracked } from './bonds-model.js';
 import { sinceLast, takeReplies } from './last-reply.js';
 import { rivalNames } from './rivals-tracking.js';
 import { questsTracked } from './quest-tracking.js';
+import { placeText } from './message-place.js';
 
 // What groups of people have heard about you. The story reports it, and you can
 // write or correct it here. Every record passes the model's knowledge gate:
@@ -112,10 +113,10 @@ function storyCard(state, view) {
   return card('Story tracking', '', trackingRow + storyStatus(state, view) + `<div class="s-card-actions">${button(`${icon('eye')} See what the AI receives`, 'prompt', '', 'btn secondary')}${told && view.started !== false ? button(`${icon('refresh')} Let the story fill in what is missing`, 'refill', '', 'btn') : ''}</div>`, 'rp-story-card');
 }
 // Who wrote a record down, and everything that changed since, newest first.
-const origin = record => record.by === 'story' ? `From the story${Number.isSafeInteger(record.at) ? `, reply ${record.at}` : ''}` : 'Added by you';
+const origin = record => record.by === 'story' ? `From the story${Number.isSafeInteger(record.at) ? record.at < 0 ? ', in the chat before' : `, reply ${record.at}` : ''}` : 'Added by you';
 function recordHistory(record) {
   if (!record.log?.length) return '';
-  const rows = [...record.log].reverse().map(entry => `<li><span>${esc(entry.text)}</span><small>${Number.isSafeInteger(entry.at) ? `Reply ${entry.at}` : 'Changed by you'}${entry.reason ? ` · ${esc(entry.reason.charAt(0).toUpperCase() + entry.reason.slice(1))}` : ''}</small></li>`).join('');
+  const rows = [...record.log].reverse().map(entry => `<li><span>${esc(entry.text)}</span><small>${Number.isSafeInteger(entry.at) ? placeText(entry.at) : 'Changed by you'}${entry.reason ? ` · ${esc(entry.reason.charAt(0).toUpperCase() + entry.reason.slice(1))}` : ''}</small></li>`).join('');
   return `<section class="rp-detail-history"><h3>What changed</h3><ul class="w-log">${rows}<li><span>${esc(origin(record))}</span></li></ul></section>`;
 }
 const logged = (record, text, reason = '') => [...(record.log ?? []), { text, ...(reason ? { reason: reason.slice(0, 200) } : {}) }].slice(-REPUTATION_LIMITS.log);

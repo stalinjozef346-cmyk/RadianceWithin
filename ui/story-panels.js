@@ -16,6 +16,7 @@ const icon = name => name === 'chevron-up' ? sharedIcon('down','s-up-icon') : sh
 // The tags a custom block cannot take live with the reply readers, so the host and
 // the workspace use the same list.
 import { RESERVED_BLOCK_TAGS, reservedBlockTag } from './reply-blocks.js';
+import { placeText } from './message-place.js';
 export { RESERVED_BLOCK_TAGS, reservedBlockTag };
 const sampleTruths = [
  {id:'T01',truth:'The archive keeper has been moving the missing pages into a second collection beneath the observatory.',hiddenFrom:'The reader, the traveler',when:'When someone opens the locked cabinet in the observatory.',changes:'The keeper becomes an uneasy ally rather than the suspected thief.',clueIdeas:'A duplicate catalogue number; a dust-free key.',clues:[{turn:8,text:'A gap in the catalogue numbers.'},{turn:14,text:'The keeper checks the eastern window before answering.'}],past:false},
@@ -186,7 +187,7 @@ function truthFor(api,el,past=null){
 }
 function filedLine(t){
  if(!t.past)return '';
- const how=t.resolved?.how,at=Number.isSafeInteger(t.resolved?.at)?` in reply ${t.resolved.at}`:'';
+ const how=t.resolved?.how,at=t.resolved?.at>0?` in reply ${t.resolved.at}`:'';
  return `<p class="s-truth-filed"><span>How it was resolved</span>${esc(resolutionLabel(how))}${esc(at)}.${t.resolved?.note?` ${esc(t.resolved.note)}`:''}</p>`;
 }
 const NOTEBOOK_EVENTS={
@@ -207,12 +208,12 @@ function notebookStatus(state,view,cap,live){
 }
 function truthCard(state,t){
  const mark=`data-id="${esc(t.id)}" data-mark="${esc(truthMark(t))}"`,covered=truthCovered(t),shown=!covered||truthOpen(state,t),act=(label,action,cls='')=>btn(label,`story:${action}`,mark,`btn small ${cls}`.trim());
- const story=t.origin==='story'?`<span class="s-truth-origin">${icon('spark')}Added by the story${Number.isSafeInteger(t.addedAt)?` · reply ${esc(t.addedAt)}`:''}</span>`:'';
+ const story=t.origin==='story'?`<span class="s-truth-origin">${icon('spark')}Added by the story${t.addedAt>0?` · reply ${esc(t.addedAt)}`:''}</span>`:'';
  const fact=(label,text)=>text?`<p><span>${label}</span>${esc(text)}</p>`:'';
  const top=`<div class="s-truth-top"><span class="s-truth-number">${esc(t.id)}</span>${badge(t.past?'Filed away':'Hidden',t.past?'success':'neutral')}${t.past&&!shown?badge('Settled off screen','neutral'):''}${story}<span class="s-clue-count">${t.clues.length} ${t.clues.length===1?'clue':'clues'} planted</span></div>`;
  if(!shown)return `<article class="s-truth-card ${t.past?'is-past':''}">${top}<div class="s-truth-locked"><div class="s-blur-lines" aria-hidden="true"><i></i><i></i><i></i></div>${act(`${icon('eye')} Show this truth`,'truth-show')}</div></article>`;
  return `<article class="s-truth-card ${t.past?'is-past':''}">${top}<h3>${esc(t.truth)}</h3><div class="s-truth-facts">${filedLine(t)}${fact('Hidden from',t.hiddenFrom)}${fact('Comes out when',t.when)}${fact('What it changes',t.changes)}</div>`+
-  `<details class="s-clue-details"><summary>Clues planted ${icon('chevron-down')}</summary>${t.clues.length?t.clues.map(c=>`<p><span>Reply ${esc(c.turn)}</span>${esc(c.text)}</p>`).join(''):'<p>No clues planted yet.</p>'}${fact('Clue ideas',t.clueIdeas)}</details>`+
+  `<details class="s-clue-details"><summary>Clues planted ${icon('chevron-down')}</summary>${t.clues.length?t.clues.map(c=>`<p><span>${esc(placeText(c.turn))}</span>${esc(c.text)}</p>`).join(''):'<p>No clues planted yet.</p>'}${fact('Clue ideas',t.clueIdeas)}</details>`+
   `<div class="s-card-actions">${act('Edit','truth-edit')}${act(t.past?'Activate again':'File away',t.past?'truth-activate':'truth-reveal')}${covered?act('Hide','truth-hide','secondary'):''}${act('Delete','truth-delete','text-danger')}</div></article>`;
 }
 function renderNotebook(state){

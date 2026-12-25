@@ -54,7 +54,7 @@ export function attachAbilities({ getContext, currentScope, storage, isReleaseSe
   const abilitiesOf = (values, chat, skip, user) => {
     const told = abilitiesTracking(values) ? read(chat, { skip }) : null, v = sinceLast(values, 'abilities', told);
     return projectAbilities(v['abilities.items'] ?? [], told ?? [], {
-    absorbed: v['abilities.absorbed'], playerNames: [user], tail: absorbedTail(v), filled: typeof v['abilities.filled'] === 'boolean' ? v['abilities.filled'] : null, timeAt: index => storyTime(v, chat, skip, user).timeAt(index) });
+    absorbed: v['abilities.absorbed'], playerNames: [user], tail: absorbedTail(v), filled: typeof v['abilities.filled'] === 'boolean' ? v['abilities.filled'] : null, timeAt: index => storyTime(v, chat, skip, user).timeAt(index), presentAt: index => storyTime(v, chat, skip, user).castAt(index) });
   };
   // The abilities as this reply should see them. A swipe or regeneration
   // replaces the last reply, so that reply's own update does not count yet.
@@ -70,11 +70,15 @@ export function attachAbilities({ getContext, currentScope, storage, isReleaseSe
   const slot = attachStorySlot({ getContext, currentScope, isReleaseSelected, name: SLOT, isOn: enabled, write: promptFor });
   return {
     // Abilities updates in the active transcript, for the workspace to show.
-    // `times` holds the story time at each reply that used one.
+    // `times` holds the story time at each reply that used one, `present` who was there where a
+    // reply says that everyone there saw it.
     read() {
-      const chat = getContext().chat, replies = read(chat), v = values(currentScope()), times = {};
-      if (abilitiesOn(v)) for (const reply of replies) if (!(reply.index in times) && reply.ops.some(op => op.op === 'used')) times[reply.index] = storyTime(v, chat, -1, userName()).timeAt(reply.index);
-      return { replies, latest: Array.isArray(chat) ? chat.length : 0, user: userName(), times };
+      const chat = getContext().chat, replies = read(chat), v = values(currentScope()), times = {}, present = {};
+      if (abilitiesOn(v)) for (const reply of replies) {
+        if (!(reply.index in times) && reply.ops.some(op => op.op === 'used')) times[reply.index] = storyTime(v, chat, -1, userName()).timeAt(reply.index);
+        if (!(reply.index in present) && reply.ops.some(op => op.there)) present[reply.index] = storyTime(v, chat, -1, userName()).castAt(reply.index);
+      }
+      return { replies, latest: Array.isArray(chat) ? chat.length : 0, user: userName(), times, present };
     },
     // The abilities as the story left them, for the World State pop-up; latest is the last story reply's number.
     view() {

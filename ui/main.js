@@ -111,6 +111,8 @@ function bindHost() {
       get hasChat() { return bridge?.hasChat !== false; },
       get sharing() { return bridge?.sharing === true; },
       get dock() { return bridge?.dock ?? null; },
+      get summaries() { return bridge?.summaries ?? null; },
+      get nextChat() { return bridge?.nextChat ?? null; },
       get presetName() { return bridge?.presetName; },
       get presetMode() { return bridge?.presetMode ?? null; },
       useRelease: options => bridge?.useRelease?.(options),
@@ -429,7 +431,27 @@ function searchResults(query=''){
 const recoveryOpen=()=>nativeMode&&restoreBlocked;
 function openSearch(){modal({title:'Find a setting',body:`<div class="search-field">${icon('search')}<input id="setting-search" type="search" placeholder="Search your workspace…" aria-label="Search settings" autocomplete="off"></div><div class="search-results" id="search-results">${searchResults()}</div>`});document.getElementById('setting-search')?.focus();}
 function openConfiguration(){const items=[...SYSTEMS.map(item=>[item.title,systemOn(state.values,item.id)?'On':'Off']),['Active blocks',String(state.values['blockStack.order'].length)]];modal({title:'Your configuration',body:`<p>Your current preferences, all in one place.</p><table class="diff-table"><tbody>${items.map(([label,value])=>`<tr><th scope="row">${esc(label)}</th><td>${esc(value)}</td></tr>`).join('')}</tbody></table>`,footer:'<button class="btn" data-action="export">Export settings</button><button class="btn btn-primary" data-action="close-modal">Done</button>'});}
-function openWorkspaceActions(){const item=(name,symbol,title,description,cls='')=>`<button class="workspace-action ${cls}" data-action="${name}">${icon(symbol)}<span><strong>${title}</strong><small>${description}</small></span></button>`;modal({title:'Workspace actions',body:`<div class="action-list">${item('save-close','save','Save & Close','Keep your settings and leave the workspace.')}${item('configuration','sliders','Your configuration','Review the setup you’re working with.')}${noChat()?'':item('export','download','Export settings','Download a copy of your workspace.')}<div class="action-divider"></div>${item('prompt-budget','chip','Token breakdown','Check prompt measurement availability.')}${item('getting-started','help','Getting started','A quick guide to finding your way around.')}${noChat()?'':`<div class="action-divider"></div>${item('reset','reset','Reset workspace',nativeMode?'Clear this chat’s workspace and start again. Your carried settings stay.':'Restore the initial settings and sample story.','danger')}`}</div>`});}
+function openWorkspaceActions(){const item=(name,symbol,title,description,cls='')=>`<button class="workspace-action ${cls}" data-action="${name}">${icon(symbol)}<span><strong>${title}</strong><small>${description}</small></span></button>`;modal({title:'Workspace actions',body:`<div class="action-list">${item('save-close','save','Save & Close','Keep your settings and leave the workspace.')}${item('configuration','sliders','Your configuration','Review the setup you’re working with.')}${noChat()?'':item('export','download','Export settings','Download a copy of your workspace.')}${state.host?.nextChat?item('next-chat','forward','Continue in a new chat','Go on with this story in a fresh chat, with everything it tracked.'):''}<div class="action-divider"></div>${item('prompt-budget','chip','Token breakdown','Check prompt measurement availability.')}${item('getting-started','help','Getting started','A quick guide to finding your way around.')}${noChat()?'':`<div class="action-divider"></div>${item('reset','reset','Reset workspace',nativeMode?'Clear this chat’s workspace and start again. Your carried settings stay.':'Restore the initial settings and sample story.','danger')}`}</div>`});}
+// How many of the last replies go along; with Summaryception's summaries, all that are in none yet.
+const NEXT_REPLIES=[5,10,20,40];
+function openNextChat(){
+ const plan=state.host?.nextChat;if(!plan)return;
+ const choices=NEXT_REPLIES.filter(count=>count<plan.replies),usual=choices.includes(10)?10:choices.at(-1);
+ const many=count=>count===1?'1 reply':`${count} replies`;
+ const replies=plan.summaries?`<p>${plan.summaries===1?'The summary Summaryception wrote goes':`The ${plan.summaries} summaries Summaryception wrote go`} along${plan.open?`, and so ${plan.open===1?'does the one reply that is':`do the ${plan.open} replies that are`} in no summary yet`:''}.</p>`
+  :choices.length?`<label class="s-modal-field"><span>Replies to take along</span><span class="select-wrap"><select id="next-replies">${choices.map(count=>`<option value="${count}"${count===usual?' selected':''}>The last ${count}</option>`).join('')}<option value="${plan.replies}">All ${plan.replies}</option></select>${icon('down')}</span><small class="ab-field-hint">The AI reads them in the new chat. Of older ones it only knows what is tracked.</small></label>`
+  :`<p>The ${many(plan.replies)} of this chat ${plan.replies===1?'goes':'go'} along with it.</p>`;
+ modal({title:'Continue in a new chat',body:`<div style="display:grid;gap:17px"><p>A new chat opens and your story goes on there, with everything tracked: time and place, people, bonds, quests, items, body, abilities, fame, family, rivals, seeds, notebook and colors.</p>${replies}<p>This chat stays as it is. You can come back to it at any time.</p></div>`,
+  footer:'<button class="btn" data-action="close-modal">Cancel</button><button class="btn btn-primary" data-action="confirm-next-chat">Start the new chat</button>'});
+}
+async function startNextChat(button){
+ if(dirty&&!saveNow()){toast(saveProblem,{error:true});return;}
+ const count=Number(document.getElementById('next-replies')?.value)||state.host?.nextChat?.replies||1;
+ button.disabled=true;button.textContent='Starting…';
+ // The window closes when the new chat opens.
+ try{await bridge.continueChat(canonical(withStoryRecords()),count);}
+ catch(error){if(closed||!button.isConnected)return;button.disabled=false;button.textContent='Start the new chat';toast(error?.message||'The new chat could not be started.',{error:true});}
+}
 function openGettingStarted(){modal({title:'Welcome to Radiance Within',body:`<p>Three spaces, one story. Use the buttons on the far left to move between categories.</p><div class="welcome-guide"><button class="guide-link" data-nav="preset">${icon('sliders')}<span><strong>Preset &amp; Writing</strong><small>Your preset and its versions, dialogue colors and sounds, and the Writing Check.</small></span></button><button class="guide-link" data-nav="blocks">${icon('panel')}<span><strong>Extension Configuration</strong><small>Start with Blocks, then look into World State, Inventory, Bonds, Abilities, Quests &amp; Tasks, Body State, Family Tree, Building Layout, Fame &amp; Infamy, Rivals, NPC Relationships, and the Notebook.</small></span></button><button class="guide-link" data-nav="settings">${icon('settings')}<span><strong>Settings</strong><small>Choose workspace preferences, manage your saved setup, and import or export a copy.</small></span></button></div><p class="rail-note" style="margin-top:20px">Changes save automatically in this browser. Ctrl / ⌘ K searches every category. The ••• menu contains Export, Reset, and Save & Close.</p>`,footer:'<button class="btn btn-primary" data-action="close-modal">Make yourself at home</button>'});}
 function invalidateEditors() {
   invalidateFamilyTransientState();
@@ -469,11 +491,17 @@ async function action(name,el={dataset:{}}){
    if(!done){toast(why||'This could not be changed. Your browser’s storage may be full.',{error:true});return;}
    render();toast(on?'Every bot and chat now uses these settings.':'Each chat keeps its own settings again.');return;
   }
+  case'settings:summaries':{
+   const on=!state.host?.summaries?.on;let done=false;try{done=bridge?.setSummaries?.(on)===true;}catch{done=false;}
+   render();toast(done?on?'Tracker notes stay out of the summaries.':'Summaries read the tracker notes again.':'This could not be changed.',{error:!done});return;
+  }
   case'system:toggle':toggleSystem(el.dataset.system);return;
   case'dock:toggle':{const on=!dockSettings(hostDock()).on;if(setDock({on})){render();toast(`Open in the Background is ${on?'on':'off'}.`);}return;}
   case'dock:side':if(setDock({side:el.dataset.side}))render();return;
   case'dock:people':{const people=el.dataset.place==='window'?'window':'reply';if(setDock({people})){render();toast(people==='window'?'Character State is a tab of the World State window now.':'Character State is under each reply now.');}return;}
   case'dock:size-reset':if(setDock({size:DOCK_SIZE.usual}))render();return;
+  case'next-chat':openNextChat();return;
+  case'confirm-next-chat':void startNextChat(el);return;
   case'getting-started':openGettingStarted();return;
   case'search':openSearch();return;
   case'search-go':closeModal();navigate(el.dataset.page);return;

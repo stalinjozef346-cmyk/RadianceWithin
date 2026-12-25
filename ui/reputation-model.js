@@ -1,6 +1,7 @@
 // Public reputation records: who has heard what about the player, and how sure
 // it is. These validators enforce the declared knowledge boundaries for records
 // you write and for those the story reports (see reputation-tracking.js).
+import { isPlace } from './message-place.js';
 const metadata = entries => Object.freeze(entries.map(entry => Object.freeze(entry)));
 export const RECORD_KINDS = metadata([
   { id: 'deed', label: 'Known deed' }, { id: 'rumor', label: 'Rumor' },
@@ -142,9 +143,9 @@ function normalizeRecord(item, audiences, strict) {
   if (kind === 'profile') { const profile = normalizeProfile(item.profile, strict); if (!profile) return null; result.profile = profile; }
   // Added by the story, in which message, and what changed since.
   if (item.by === 'story') result.by = 'story';
-  if (Number.isSafeInteger(item.at) && item.at > 0) result.at = item.at;
+  if (isPlace(item.at) && item.at !== 0) result.at = item.at;
   const log = Array.isArray(item.log) ? item.log.filter(entry => isRecord(entry) && typeof entry.text === 'string' && entry.text.trim()).slice(-REPUTATION_LIMITS.log)
-    .map(entry => ({ ...(Number.isSafeInteger(entry.at) && entry.at > 0 ? { at: entry.at } : {}), text: entry.text.trim().slice(0, 200), ...(typeof entry.reason === 'string' && entry.reason.trim() ? { reason: entry.reason.trim().slice(0, 200) } : {}) })) : [];
+    .map(entry => ({ ...(isPlace(entry.at) && entry.at !== 0 ? { at: entry.at } : {}), text: entry.text.trim().slice(0, 200), ...(typeof entry.reason === 'string' && entry.reason.trim() ? { reason: entry.reason.trim().slice(0, 200) } : {}) })) : [];
   if (log.length) result.log = log;
   return result;
 }

@@ -1,6 +1,7 @@
 // Quest records kept in the workspace. In a chat, the story offers, moves and
 // finishes them by itself (see quest-tracking.js); getQuests shows the journal
 // with those reports applied. Rewards are only recorded, never paid.
+import { isPlace } from './message-place.js';
 const metadata = entries => Object.freeze(entries.map(entry => Object.freeze(entry)));
 export const QUEST_STATUSES = metadata([
   { id: 'offered', label: 'Offered' }, { id: 'active', label: 'In progress' },
@@ -97,7 +98,7 @@ function normalizeLog(value, strict) {
   const result = [];
   for (const entry of value.slice(-QUEST_LIMITS.log)) {
     const change = isRecord(entry) && typeof entry.text === 'string' ? cleanQuestText(entry.text).trim().slice(0, QUEST_LIMITS.logText) : '';
-    if (!change || !Number.isSafeInteger(entry.at) || entry.at < 1) { reject('Each quest change needs a message number and a text.', strict); continue; }
+    if (!change || !isPlace(entry.at) || entry.at === 0) { reject('Each quest change needs a message number and a text.', strict); continue; }
     const reason = typeof entry.reason === 'string' ? cleanQuestText(entry.reason).trim().slice(0, QUEST_LIMITS.logText) : '';
     result.push({ at: entry.at, text: change, ...(reason ? { reason } : {}) });
   }

@@ -28,6 +28,7 @@
 import { BLOCK_PLACEMENT, locateHiddenBlocks, replyKey, takenIn } from './reply-blocks.js';
 import { addMinutes, clockLine, clockMinutes, clockValue, dateParts, datedInFull, formatClock, latestOf, keepWeek, rollDate, sameDate, splitTime, storyClock, weekdayOf, withinPart } from './world-clock.js';
 import { byShorterName, isDescribed, nameBook, nameLine, namingRule, underName } from './story-names.js';
+import { isPlace } from './message-place.js';
 
 export const WORLD_KEY = /^w[0-9a-f]{16}$/;
 export const WORLD_ABSORBED_MAX = 20000;
@@ -246,7 +247,7 @@ export function normalizePlayer(value, { strict = false } = {}) {
   const result = { outfit: '', position: '', condition: '', hands: '' };
   if (!isRecord(value)) { fail(strict, 'world.player', 'an object'); return result; }
   for (const field of PLAYER_FIELDS) result[field.id] = field.id === 'hands' ? handsValue(text(value, field.id, field.size, 'world.player', strict)) : text(value, field.id, field.size, 'world.player', strict);
-  if (Number.isSafeInteger(value.updatedAt) && value.updatedAt > 0) result.updatedAt = value.updatedAt;
+  if (isPlace(value.updatedAt) && value.updatedAt !== 0) result.updatedAt = value.updatedAt;
   return result;
 }
 
@@ -262,9 +263,9 @@ export function normalizeCast(value, { strict = false } = {}) {
     seen.add(fold(name));
     const person = { name, present: item.present !== false, note: text(item, 'note', 160, path, strict) };
     for (const field of NPC_FIELDS) person[field.id] = field.id === 'hands' ? handsValue(text(item, field.id, field.size, path, strict)) : text(item, field.id, field.size, path, strict);
-    for (const key of ['addedAt', 'updatedAt', 'seenAt']) if (Number.isSafeInteger(item[key]) && item[key] > 0) person[key] = item[key];
+    for (const key of ['addedAt', 'updatedAt', 'seenAt']) if (isPlace(item[key]) && item[key] !== 0) person[key] = item[key];
     // When someone stepped away, counted in messages, so they drop out if they do not come back.
-    if (!person.present && Number.isSafeInteger(item.awayAt) && item.awayAt > 0) person.awayAt = item.awayAt;
+    if (!person.present && isPlace(item.awayAt) && item.awayAt !== 0) person.awayAt = item.awayAt;
     if (!person.present && typeof item.place === 'string' && item.place) person.place = clip(item.place, SIZE.location);
     result.push(person);
   }
@@ -285,7 +286,7 @@ export function normalizeItems(value, { strict = false } = {}) {
     if (Object.hasOwn(item, 'qty') && (!Number.isSafeInteger(item.qty) || item.qty < 1 || item.qty > WORLD_LIMITS.qty)) fail(strict, `${path}.qty`, `a whole number from 1 to ${WORLD_LIMITS.qty}`);
     const entry = { name, qty: quantity(item.qty), note: text(item, 'note', WORLD_LIMITS.note, path, strict) }, why = text(item, 'why', WORLD_LIMITS.why, path, strict);
     if (why) entry.why = why;
-    if (Number.isSafeInteger(item.addedAt) && item.addedAt > 0) entry.addedAt = item.addedAt;
+    if (isPlace(item.addedAt) && item.addedAt !== 0) entry.addedAt = item.addedAt;
     result.push(entry);
   }
   return result;
@@ -318,7 +319,7 @@ export function normalizeInventoryLog(value, { strict = false } = {}) {
     const path = `inventory.log.${index}`;
     if (!isRecord(item)) { fail(strict, path, 'an object'); continue; }
     const name = text(item, 'name', WORLD_LIMITS.item, path, strict);
-    if (!name || !['item', 'money'].includes(item.kind) || !Number.isSafeInteger(item.at) || item.at < 0 || !amount(item.from) || !amount(item.to)) { fail(strict, path, 'a change with a name, a message number and how many before and after'); continue; }
+    if (!name || !['item', 'money'].includes(item.kind) || !isPlace(item.at) || !amount(item.from) || !amount(item.to)) { fail(strict, path, 'a change with a name, a message number and how many before and after'); continue; }
     const entry = { at: item.at, kind: item.kind, name, from: item.from, to: item.to };
     for (const [key, size] of [['why', WORLD_LIMITS.why], ['where', WORLD_LIMITS.note]]) { const said = text(item, key, size, path, strict); if (said) entry[key] = said; }
     if (item.own === true) entry.own = true;

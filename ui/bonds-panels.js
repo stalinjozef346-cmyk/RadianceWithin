@@ -16,6 +16,7 @@ import { keepsCast } from './world-model.js';
 import { systemOn } from './systems.js';
 import { sinceLast, takeReplies } from './last-reply.js';
 import { openAskers, questsProjection, questsTracked } from './quest-tracking.js';
+import { placeText } from './message-place.js';
 
 const icon = name => sharedIcon(({ edit: 'pen', x: 'close' })[name] || name);
 const btn = (label, action, extra = '', className = 'btn') => `<button type="button" class="${esc(className)}" data-action="${esc(action)}" ${extra}>${label}</button>`;
@@ -143,7 +144,7 @@ export function changeText(entry) {
 function changeRow(entry) {
   const why = entry.limit && LIMIT_TEXT[entry.limit], held = why ? `<small class="b-held">${esc(isRaised(entry) ? why[0].toUpperCase() + why.slice(1) : `Held back: ${why}`)}.</small>` : '';
   const tone = entry.kind === 'change' ? (entry.applied > 0 ? 'up' : entry.applied < 0 ? 'down' : 'flat') : 'info';
-  return `<li class="b-change is-${tone}"><span class="b-at">Reply ${esc(entry.at)}</span><div><strong>${esc(changeText(entry))}</strong>${entry.reason ? `<span>${esc(entry.reason)}</span>` : ''}${held}</div></li>`;
+  return `<li class="b-change is-${tone}"><span class="b-at">${esc(placeText(entry.at))}</span><div><strong>${esc(changeText(entry))}</strong>${entry.reason ? `<span>${esc(entry.reason)}</span>` : ''}${held}</div></li>`;
 }
 // The slider says it all at a glance; pointing at it also tells the number and what last moved it.
 function standing(person, field) {
@@ -152,7 +153,7 @@ function standing(person, field) {
 }
 function personCard(person, fields, here) {
   const recent = person.log.slice(-4).reverse(), fresh = person.starting && !recent.length, overall = fields.find(field => field.type === 'standing'), others = fields.filter(field => field !== overall);
-  return `<article class="b-person"><header><span class="w-initial" aria-hidden="true">${esc(initialOf(person.name))}</span><div><h4>${esc(person.name)}</h4>${here ? '<span class="b-here">In the scene</span>' : ''}</div>${Number.isSafeInteger(person.updatedAt) ? `<span class="w-updated">${icon('spark')}Reply ${esc(person.updatedAt)}</span>` : ''}</header>
+  return `<article class="b-person"><header><span class="w-initial" aria-hidden="true">${esc(initialOf(person.name))}</span><div><h4>${esc(person.name)}</h4>${here ? '<span class="b-here">In the scene</span>' : ''}</div>${Number.isSafeInteger(person.updatedAt) ? `<span class="w-updated">${icon('spark')}${esc(placeText(person.updatedAt))}</span>` : ''}</header>
     ${fresh ? '' : `${overall ? standing(person, overall) : ''}${others.length ? `<div class="b-meters">${others.map(field => meter(field, valueOf(person, field))).join('')}</div>` : ''}`}
     ${recent.length ? `<div class="b-recent"><span>Recent changes</span><ul>${recent.map(changeRow).join('')}</ul></div>` : `<p class="b-quiet">${fresh ? 'No first impression of you yet. The story gives them their own numbers once something personal happens between you.' : 'No changes yet.'}</p>`}
     <div class="w-actions">${btn(`${icon('edit')} Edit`, 'bonds:person-edit', `${nameAttr(person.name)} ${focusAttr('person', person.name, 'edit')}`, 'btn small')}${person.starting ? '' : btn('Remove', 'bonds:person-remove', nameAttr(person.name), 'btn small text-danger')}</div></article>`;

@@ -2,6 +2,7 @@
 // stack. Off, what the story did with it so far is taken into its records first. Back on, it goes
 // on from there: what replies say about it while it is off in this chat never counts.
 import { SYSTEMS, systemOf, systemOn } from './systems.js';
+import { paletteRows } from './speaker-colors.js';
 import { handleWorldAction } from './world-panels.js';
 import { absorbBonds } from './bonds-panels.js';
 import { absorb as absorbAbilities } from './abilities.js';
@@ -59,10 +60,25 @@ export function leaveSystem(state, id) {
 function told(state, record) {
   try { const host = state.host?.[record.read]; return [host?.replies, host?.card].some(list => Array.isArray(list) && list.length > 0); } catch { return false; }
 }
+// The colors the story gave to speakers stand in its replies alone.
+function takeInColors(state) {
+  let story = [];
+  try { story = state.host?.colors?.story ?? []; } catch { return; }
+  const own = state.values['dialogueColors.assignments'];
+  if (!systemOn(state.values, 'colors') || !Array.isArray(own) || !Array.isArray(story)) return;
+  const ids = new Set(own.map(item => item.id));
+  state.values['dialogueColors.assignments'] = [...own, ...paletteRows(state.values, story).filter(row => row.story).map((row, index) => {
+    let id = `story_${index + 1}`;
+    while (ids.has(id)) id += '_';
+    ids.add(id);
+    return { id, sourceAvatar: '', name: row.name, traits: '', color: row.color, avoid: '' };
+  })];
+}
 // For a copy that leaves the chat, such as an export: what the story tracked by itself is written into
 // the records of this state, and every switch stays as it is. One that was switched off from another
 // chat is read as when it comes back on: its replies still count.
 export function takeInStory(state) {
+  takeInColors(state);
   const v = state.values, switches = [...SYSTEMS.map(system => system.key), 'blockStack.order'].filter(key => Object.hasOwn(v, key));
   for (const [id, record] of Object.entries(RECORDS)) {
     if (!told(state, record) || !systemOn(v, id) && left(state).includes(id)) continue;

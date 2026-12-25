@@ -56,6 +56,7 @@ const paths = {
  sliders:'<path d="M4 3v4m0 4v10M12 3v10m0 4v4M20 3v4m0 4v10M1 7h6v4H1ZM9 13h6v4H9ZM17 7h6v4h-6Z"/>',
  plus:'<path d="M12 5v14M5 12h14"/>',
  minus:'<path d="M5 12h14"/>',
+ forward:'<path d="M20 11V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v13l4-4h4m3 3h7m-3-3 3 3-3 3"/>',
  download:'<path d="M12 3v12m-5-5 5 5 5-5M3 15v6h18v-6"/>',
  upload:'<path d="M12 15V3m-5 5 5-5 5 5M3 15v6h18v-6"/>',
  link:'<path d="M10 13a5 5 0 0 0 7 0l4-4a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-4 4a5 5 0 0 0 7 7l2-2"/>',

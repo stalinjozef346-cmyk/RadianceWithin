@@ -1,5 +1,6 @@
 import { validEmbeddedPortrait } from './portrait-model.js';
 import { isFormerTie } from './family-model.js';
+import { isPlace } from './message-place.js';
 
 // Rival proposals, accepted rivals and what happened with each of them.
 // Suitability assessment, lore retrieval and off-screen simulation belong to
@@ -325,10 +326,10 @@ function normalizeEvent(item, strict) {
     }
   }
   // The reply it came from.
-  const at = own(item, 'at') ? Number.isSafeInteger(item.at) && item.at >= 0 ? item.at : reject('Event reply needs a whole number.', strict) : -1;
+  const at = own(item, 'at') ? isPlace(item.at) ? item.at : reject('Event reply needs a whole number.', strict) : undefined;
   const delta = normalizeDelta(item.delta, strict);
   if ([id, kind, visibility, title, summary, storyTime, source, delta, at].includes(null)) return null;
-  return { id, kind, visibility, title, summary, storyTime, source, ...(basis ? { basis } : {}), delta, ...(reported ? { by: 'story' } : {}), ...(at >= 0 ? { at } : {}) };
+  return { id, kind, visibility, title, summary, storyTime, source, ...(basis ? { basis } : {}), delta, ...(reported ? { by: 'story' } : {}), ...(at !== undefined ? { at } : {}) };
 }
 function normalizeEvents(value, strict) {
   if (!Array.isArray(value)) return reject('Story events must be a list.', strict);

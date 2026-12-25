@@ -19,6 +19,7 @@ import { JOINED, namedBlocks, nameBook, nameLine, namingRule, sameOne, underName
 export { sameOne };
 import { meaningFor, tellsPast } from './bond-trackers.js';
 import { STANDING, STANDING_RULES, askedStanding, clampStanding, isTitle, standingChange, standingField, standingOf, standingShown, titleIndex, titleOf } from './standing.js';
+import { isPlace } from './message-place.js';
 
 export const BONDS_KEY = /^b[0-9a-f]{16}$/;
 export const BONDS_ABSORBED_MAX = 20000;
@@ -122,7 +123,7 @@ function normalizeLog(value, path, strict) {
   if (value.length > BONDS_LIMITS.log) fail(strict, path, `a list of up to ${BONDS_LIMITS.log} changes`);
   for (const [index, entry] of value.slice(-BONDS_LIMITS.log).entries()) {
     const at = `${path}.${index}`;
-    if (!isRecord(entry) || !Number.isSafeInteger(entry.at) || entry.at < 0) { fail(strict, at, 'a change with a reply number'); continue; }
+    if (!isRecord(entry) || !isPlace(entry.at)) { fail(strict, at, 'a change with a reply number'); continue; }
     const kind = LOG_KINDS.includes(entry.kind) ? entry.kind : 'change';
     const item = { at: entry.at, kind, field: clip(typeof entry.field === 'string' ? entry.field : '', BONDS_LIMITS.field), reason: clip(typeof entry.reason === 'string' ? entry.reason : '', BONDS_LIMITS.reason) };
     for (const key of ['requested', 'applied', 'from', 'to']) if (finite(entry[key]) && Math.abs(entry[key]) <= 1e6) item[key] = round1(entry[key]);
@@ -154,7 +155,7 @@ export function normalizeBondPeople(value, { strict = false } = {}) {
       }
     } else if (item.values !== undefined) fail(strict, `${path}.values`, 'an object');
     const person = { name, values, log: normalizeLog(item.log, `${path}.log`, strict) };
-    for (const key of ['addedAt', 'updatedAt']) if (Number.isSafeInteger(item[key]) && item[key] > 0) person[key] = item[key];
+    for (const key of ['addedAt', 'updatedAt']) if (isPlace(item[key]) && item[key] !== 0) person[key] = item[key];
     result.push(person);
   }
   return result;
@@ -919,11 +920,11 @@ export function bondsPrompt(view, { user = '', present = [], naming = false, at 
   // People in the scene with no bond yet are listed too, so the story sees them as someone who can have one.
   const starting = startingPeople(view.people, here.map(item => ({ name: item, present: true }))).slice(0, PROMPT.people);
   const listed = ranked.slice(0, Math.max(PROMPT.people - starting.length, ranked.filter(person => here.some(item => sameOne(item, person.name))).length));
-  const lines = [], people = shownPeople({ ...view, people: listed });
+  const lines = [], people = shownPeople({ ...view, people: listed }), told = at => at < 0 ? 'earlier' : `reply ${at}`;
   for (const person of people) {
     lines.push(personLine(person, fields));
     const recent = person.log.filter(entry => entry.kind !== 'edit' && (!entry.field || findField(fields, entry.field))).slice(-BONDS_LIMITS.recent);
-    if (recent.length) lines.push(`- Recent: ${recent.map(entry => entry.kind === 'known' ? `reply ${entry.at} ${entry.text ? 'first numbers' : 'met again'}${entry.reason ? ` (${entry.reason})` : ''}` : entry.kind === 'set' ? `reply ${entry.at} ${entry.field} became ${entry.text}` : `reply ${entry.at} ${entry.field} ${signed(entry.applied)} (${entry.reason})`).join('; ')}`);
+    if (recent.length) lines.push(`- Recent: ${recent.map(entry => entry.kind === 'known' ? `${told(entry.at)} ${entry.text ? 'first numbers' : 'met again'}${entry.reason ? ` (${entry.reason})` : ''}` : entry.kind === 'set' ? `${told(entry.at)} ${entry.field} became ${entry.text}` : `${told(entry.at)} ${entry.field} ${signed(entry.applied)} (${entry.reason})`).join('; ')}`);
   }
   for (const person of starting) lines.push(`${person.name}: in the scene, ${fields.some(numeric) ? 'no numbers' : 'nothing written'} yet`);
   const counted = fields.filter(numeric), overall = fields.find(field => field.type === 'standing'), felt = counted.filter(field => field !== overall);

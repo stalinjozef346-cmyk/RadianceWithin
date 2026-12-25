@@ -5,6 +5,7 @@
 import { icon, esc } from './ui.js';
 import { ABILITY_LIMITS, knownText, usedText } from './abilities-model.js';
 import { validEmbeddedPortrait } from './portrait-model.js';
+import { placeText } from './message-place.js';
 
 const upper = text => text.charAt(0).toUpperCase() + text.slice(1);
 const STORY_KINDS = ['learned', 'revealed', 'changed', 'lost', 'regained'];
@@ -12,7 +13,7 @@ const TONES = { learned: 'up', regained: 'up', lost: 'down' };
 
 // Every kept change of one ability, newest first, with its reason.
 export function abilityHistory(ability) {
-  const rows = [...ability.history].reverse().map(entry => `<li class="is-${TONES[entry.kind] ?? 'moved'}"><span>${esc(upper(entry.text))}</span><small>${Number.isSafeInteger(entry.at) ? `Message ${esc(entry.at)}` : 'Changed by you'}${entry.reason ? ` · ${esc(upper(entry.reason))}` : ''}</small></li>`);
+  const rows = [...ability.history].reverse().map(entry => `<li class="is-${TONES[entry.kind] ?? 'moved'}"><span>${esc(upper(entry.text))}</span><small>${Number.isSafeInteger(entry.at) ? esc(placeText(entry.at, 'Message')) : 'Changed by you'}${entry.reason ? ` · ${esc(upper(entry.reason))}` : ''}</small></li>`);
   return rows.length ? `<ul class="w-log ab-log">${rows.join('')}</ul>` : '';
 }
 // "Used 3 times, last on 14 May · 17:49", with what for.

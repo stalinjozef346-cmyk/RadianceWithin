@@ -17,6 +17,7 @@ import { getCurrencies, renderCurrencies } from './world-currency.js';
 // The World State window's own panels: both pages draw them, with their edit buttons.
 import { renderLiveInventory, renderLiveWorld } from './live-panels.js';
 import { speakerColors } from './speaker-colors.js';
+import { placeText } from './message-place.js';
 
 const icon = name => sharedIcon(({ edit: 'pen', x: 'close' })[name] || name);
 const btn = (label, action, extra = '', className = 'btn') => `<button type="button" class="${esc(className)}" data-action="${esc(action)}" ${extra}>${label}</button>`;
@@ -203,7 +204,7 @@ function trackingStatus(state, view, part) {
 const trackingCard = (state, view, part, more = '') => card('Story tracking', '', `${trackingStatus(state, view, part)}<div class="s-card-actions">${btn(`${icon('eye')} See what the AI receives`, 'world:prompt', '', 'btn secondary')}${more}</div>`, 'w-tracking');
 
 // ----------------------------------------------------------- World State --
-const since = at => Number.isSafeInteger(at) ? `<span class="w-since">Reply ${esc(at)}</span>` : '';
+const since = at => Number.isSafeInteger(at) ? `<span class="w-since">${esc(placeText(at))}</span>` : '';
 const nameAttr = name => `data-name="${esc(name)}"`;
 // The quiet buttons on a card: a word, or a small picture with its words on hover.
 const tool = (label, action, extra = '', tone = '') => btn(label, action, extra, `w-tool${tone ? ` ${tone}` : ''}`);
@@ -233,7 +234,7 @@ function worldTools(state, view, off) {
     cast: () => off.has('cast') ? '' : tool(`${icon('plus')}Add a person`, 'world:person-new', focusAttr('person-new')),
     you: () => `<div class="w-tools">${tool('Edit', 'world:player-edit', `aria-label="Edit you" ${focusAttr('player-edit')}`)}<button type="button" class="w-tool" data-nav="inventory">Open Inventory</button>${since(view.player.updatedAt)}</div>`,
     person: person => `<div class="w-tools">${tool('Edit', 'world:person-edit', `${nameAttr(person.name)} aria-label="${esc(`Edit ${person.name}`)}" ${focusAttr('person', person.name, 'edit')}`)}${awayOn ? tool('Stepped away', 'world:person-away', `${nameAttr(person.name)} ${focusAttr('person', person.name, 'away')}`) : ''}${tool('Remove', 'world:person-remove', `${nameAttr(person.name)} aria-label="${esc(`Remove ${person.name}`)}"`, 'is-danger')}${since(person.updatedAt)}</div>`,
-    away: person => `${person.awayAt ? `<small class="w-said">Since message ${esc(person.awayAt)}</small>` : ''}<div class="w-tools">${tool('Bring back', 'world:person-back', `${nameAttr(person.name)} title="Bring into the scene" ${focusAttr('away', person.name, 'back')}`)}${tool('Edit', 'world:person-edit', `${nameAttr(person.name)} aria-label="${esc(`Edit ${person.name}`)}" ${focusAttr('away', person.name, 'edit')}`)}${tool('Remove', 'world:person-remove', `${nameAttr(person.name)} aria-label="${esc(`Remove ${person.name}`)}"`, 'is-danger')}</div>`,
+    away: person => `${person.awayAt ? `<small class="w-said">${person.awayAt < 0 ? 'Since the chat before' : `Since message ${esc(person.awayAt)}`}</small>` : ''}<div class="w-tools">${tool('Bring back', 'world:person-back', `${nameAttr(person.name)} title="Bring into the scene" ${focusAttr('away', person.name, 'back')}`)}${tool('Edit', 'world:person-edit', `${nameAttr(person.name)} aria-label="${esc(`Edit ${person.name}`)}" ${focusAttr('away', person.name, 'edit')}`)}${tool('Remove', 'world:person-remove', `${nameAttr(person.name)} aria-label="${esc(`Remove ${person.name}`)}"`, 'is-danger')}</div>`,
     awayNote: () => `<p class="w-hint">Anyone not back within ${OFFSCREEN_LAPSE} messages leaves this list.</p>`,
     threads: () => `<div class="w-tools">${tool('Edit threads', 'world:scene-edit', focusAttr('scene-edit', 'threads'))}</div>`,
     foot: () => btn(`${icon('edit')} Edit scene`, 'world:scene-edit', focusAttr('scene-edit'), 'btn btn-sm') + btn('Clear scene', 'world:reset', '', 'btn btn-sm text-danger'),

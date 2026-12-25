@@ -12,6 +12,7 @@ import { BLOCK_PLACEMENT, locateHiddenBlocks, plainWidth, replyKey, takenIn } fr
 import { validEmbeddedPortrait } from './portrait-model.js';
 import { isPlayerName, sameItem, sameName } from './world-model.js';
 import { byShorterName, namedBlocks, nameBook } from './story-names.js';
+import { isPlace } from './message-place.js';
 
 export const ABILITIES_KEY = /^a[0-9a-f]{16}$/;
 export const ABILITIES_ABSORBED_MAX = 20000;
@@ -59,7 +60,7 @@ function normalizeHistory(value, path, strict) {
   for (const [index, entry] of value.slice(-ABILITY_LIMITS.history).entries()) {
     if (!isRecord(entry) || !HISTORY_KINDS.includes(entry.kind)) { fail(strict, `${path}.${index}`, 'a history entry'); continue; }
     const item = { kind: entry.kind, text: clip(typeof entry.text === 'string' ? entry.text : '', ABILITY_LIMITS.reason) };
-    if (Number.isSafeInteger(entry.at) && entry.at >= 0) item.at = entry.at;
+    if (isPlace(entry.at)) item.at = entry.at;
     if (typeof entry.reason === 'string' && entry.reason.trim()) item.reason = clip(entry.reason, ABILITY_LIMITS.reason);
     result.push(item);
   }
@@ -111,11 +112,12 @@ export function normalizeAbility(item, path = 'ability', strict = false) {
   } else if (item.lore !== undefined && item.lore !== null) fail(strict, `${path}.lore`, 'a lorebook reference');
   // How often it was used, and the last time: a limit such as "once a day" needs both.
   if (Number.isSafeInteger(item.uses) && item.uses > 0) ability.uses = Math.min(item.uses, ABILITY_LIMITS.uses);
-  if (isRecord(item.lastUse) && Number.isSafeInteger(item.lastUse.at) && item.lastUse.at >= 0) {
+  // Without a message number it is what the player wrote themselves.
+  if (isRecord(item.lastUse) && isPlace(item.lastUse.at)) {
     ability.lastUse = { at: item.lastUse.at };
     for (const [key, max] of [['when', ABILITY_LIMITS.when], ['why', ABILITY_LIMITS.reason]]) { const said = typeof item.lastUse[key] === 'string' ? clip(line(item.lastUse[key]), max) : ''; if (said) ability.lastUse[key] = said; }
   } else if (item.lastUse !== undefined && item.lastUse !== null) fail(strict, `${path}.lastUse`, 'when it was last used');
-  for (const key of ['addedAt', 'updatedAt']) if (Number.isSafeInteger(item[key]) && item[key] >= 0) ability[key] = item[key];
+  for (const key of ['addedAt', 'updatedAt']) if (isPlace(item[key])) ability[key] = item[key];
   return ability;
 }
 export function normalizeAbilities(value, { strict = false } = {}) {
@@ -151,7 +153,7 @@ export function findAbility(items, name) {
   return partial.length === 1 ? partial[0] : null;
 }
 // "Used 3 times, last on 2 May · 14:29".
-export const usedText = ability => !ability.lastUse ? '' : `${ability.uses > 1 ? `Used ${ability.uses} times, last` : 'Used'} ${ability.lastUse.when ? `${/^\d{1,2}:\d\d/.test(ability.lastUse.when) ? 'at' : 'on'} ${ability.lastUse.when}` : `in message ${ability.lastUse.at}`}`;
+export const usedText = ability => !ability.lastUse ? '' : `${ability.uses > 1 ? `Used ${ability.uses} times, last` : 'Used'} ${ability.lastUse.when ? `${/^\d{1,2}:\d\d/.test(ability.lastUse.when) ? 'at ' : /\d/.test(ability.lastUse.when) ? 'on ' : ''}${ability.lastUse.when}` : ability.lastUse.at < 0 ? 'in the chat before this one' : `in message ${ability.lastUse.at}`}`;
 export const knownText = ability => ability.everyone ? 'Everyone knows'
   : ability.knownBy.length ? `Known to ${ability.knownBy.join(', ')}` : 'Nobody else knows';
 
@@ -183,7 +185,7 @@ const LABELS = [
 ];
 // What only a reply's line may name: who knows, whose it is, and a new name.
 const REPORT_LABELS = [
-  ['known', /^(?:known (?:to|by)|who (?:already )?knows|knows|seen by|witnessed by|to)$/],
+  ['known', /^(?:known (?:to|by)|who (?:already )?knows|knows|(?:seen|noticed|watched|observed|felt|heard|witnessed)(?: by)?|witness(?:es)?|who (?:saw|noticed|witnessed)(?: it)?|in front of|to)$/],
   ['owner', /^(?:who|whose|owner|user|caster|wielder|character)$/],
   ['name', /^(?:name|new name|now called|renamed(?: to)?)$/],
 ];
@@ -211,7 +213,7 @@ export function abilityFromText(content) {
 
 // ----------------------------------------------------------------- parse --
 const reportLabel = raw => { const key = squash(raw).toLowerCase(); return labelOf(raw) || REPORT_LABELS.find(([, pattern]) => pattern.test(key))?.[0] || ''; };
-const PLACEHOLDER = /^(?:name|ability|ability name|new ability|skill|spell|\[[^\]]*\]|character name|who)$/i;
+const PLACEHOLDER = /^(?:names?|ability|ability name|new ability|skill|spell|\[[^\]]*\]|character name|who)$/i;
 const VERBS = { learned: 'learned', learnt: 'learned', gained: 'learned', new: 'learned', unlocked: 'learned', acquired: 'learned', awakened: 'learned', 'new ability': 'learned', 'new spell': 'learned', 'new skill': 'learned', ability: 'learned', abilities: 'learned',
   used: 'used', cast: 'used', activated: 'used', invoked: 'used', triggered: 'used',
   revealed: 'revealed', reveal: 'revealed', 'known to': 'revealed', witnessed: 'revealed', exposed: 'revealed', showed: 'revealed',
@@ -252,10 +254,17 @@ const NOT_A_PERSON = /^(?:who|which|that|after|when|while|because|since|as|by|in
 const NOBODY = /^(?:no[ -]?one|nobody|none)\b|^(?:her|him|it|one|my|your|them)sel(?:f|ves)$|^(?:niemand|keiner|nadie|personne|nessuno|ningu[ée]m|nikt|hiç ?kimse|никто|ніхто|誰も|无人|没有人|沒有人|아무도)$/iu;
 // The people a reveal names: "Mira (she saw it), Old Tomas and the smith", "only Mira",
 // "no one but Mira". A clause is not a person.
-const people = text => text.replace(/\([^()]*\)/g, ' ').split(/\s*(?:[,，、]|\band\b|&|\+)\s*/i)
-  .map(who => line(who).replace(/^(?:only|just)\s+/i, '').replace(/^(?:no[ -]?one|nobody|none)(?: else)? (?:but|except(?: for)?|besides|other than|apart from|aside from)\s+/i, '').replace(/\s+(?:only|alone)$/i, '')).filter(who => who && !NOBODY.test(who));
+// "Mira; Tomas", "Mira / Tomas", "both Mira and Tomas saw it flare": what they did is none either.
+const DID = /\s+(?:both |all |each |then |also )?(?:saw|sees?|seen|watched|watches|witness(?:ed|es)?|felt|feels?|heard|hears?|noticed|notices?|learn(?:ed|s|t)?|knows?|knew|was|were|is|are|has|have|had|looked|stood)\b.*$/u;
+// "Awareness unconfirmed", "not yet revealed", "Ram unaware", "possibly Echidna": nobody who surely knows.
+const UNSURE = /^(?:[\p{L}'’]+ )?(?:(?:is|still|yet|currently) )*(?:un(?:known|clear|confirmed|certain|disclosed|revealed|determined|noticed)|secret|hidden|private)(?: (?:to|by|at|so|yet|for|as|whether|if)\b.*)?$|\b(?:unaware|oblivious|clueless|not|never|\p{L}+n['’]t)(?!\p{L})|^(?:maybe|perhaps|possibly|presumably|probably|likely|potentially)\b/iu;
+const MISSED = /[^,，、;；(|]{0,80}\(\s*(?:(?:is|was|still|remains?|remained) )*(?:unaware|oblivious|clueless|asleep|unconscious|not aware|did(?:n['’]t| not) (?:see|notice|feel|hear)|saw nothing|noticed nothing)\b[^()]*\)/gi;
+const people = text => text.replace(/\bn\/a\b/gi, ' ').replace(MISSED, ' ').replace(/\([^()]*\)/g, ' ').replace(/\s+[-–—]\s+(?=\p{Ll}).*$/u, '').split(/\s*(?:[,，、;；/]|->|→|=>|⇒|\bas well as\b|\band\b|&|\+)\s*/i)
+  .map(who => line(who).replace(/^(?:(?:only|just|both(?! of\b)|then|also|even|or|finally)\s+)+(?=\S)/i, '').replace(DID, '').replace(/^(?:no[ -]?one|nobody|none)(?: else)? (?:but|except(?: for)?|besides|other than|apart from|aside from)\s+/i, '').replace(/\s+(?:only|alone|so far|for now|at present|himself|herself|themselves)$/i, '')).filter(who => who && !NOBODY.test(who) && !UNSURE.test(who));
+// "Everyone present", "both of them", "the others": whoever was in the scene, as the World State has it.
+const THERE = /^(?:(?:every(?:one|body)|all)(?: else)? (?:of (?:them|those|the)\b|(?:who|that|present|there|here|around|nearby|close|within|watching|gathered)\b|in (?:the|this|that) (?:scene|room|house|hall|carriage|cell|shop|tavern|inn|building)\b|at (?:the|this|that) (?:table|scene|gate)\b).*|both(?: of them)?|(?:all )?(?:the )?(?:two|three|four|five) of them|those (?:present|there|nearby|around).*|(?:the )?(?:people|characters) (?:present|there).*|(?:the )?(?:others|rest)(?: present| there)?|the (?:whole |entire )?(?:room|party|table|group))$/i;
 // "Known to: Rem and Puck", "everyone", "only Subaru".
-const knowers = value => people(squash(value)).filter(who => !NOT_A_PERSON.test(who) && who.split(/\s+/).length <= 4 && !NONE.test(who) && !PLACEHOLDER.test(who)).slice(0, ABILITY_LIMITS.known);
+const knowers = value => people(squash(value)).filter(who => !NOT_A_PERSON.test(who) && (who.split(/\s+/).length <= 4 || THERE.test(who)) && !NONE.test(who) && !PLACEHOLDER.test(who)).slice(0, ABILITY_LIMITS.known);
 // A name may hold a colon or a dash of its own ("Water Breathing: First Form", "Blade
 // Dance - Third Moon"), or a description or reason may follow one ("Ember Ward - a shell
 // of warm air"): every place where the name may end.
@@ -273,12 +282,15 @@ function newName(text, does, parts) {
 }
 // Several reports on one line ("…; Lost: Shadow Step") are read one by one, and a
 // report written over several lines ("Learned: Shamak", then "Type: Spell") as one.
+const SHOWN = /^(?:[-*•]\s*)?reveal(?:ed)?\s*:.*(?:->|→|=>|⇒)/i;
 function reportRows(body) {
   const rows = [];
   for (const raw of plainWidth(body).replace(/\r\n?/g, '\n').split('\n').flatMap(text => unmark(text.replace(/<[^<>]*>/g, '')).split(new RegExp(`;\\s*(?=(?:${VERB_ALT})\\s*:)`, 'i')))) {
     const row = raw.trim(), pair = /^(?:[-*•]\s*)?([A-Za-z][A-Za-z ]{1,24}?)\s*:\s*(.+)$/.exec(row);
     const goesOn = pair && rows.length && VERB.test(rows.at(-1)) && reportLabel(pair[1]) && (!VERB.test(row) || (/^known to$/i.test(pair[1]) && !/→|[-=]>/.test(pair[2])));
     if (goesOn) rows[rows.length - 1] += ` | ${row.replace(/^[-*•]\s*/, '')}`;
+    // A list under a reveal, one person on each line.
+    else if (row && rows.length && SHOWN.test(rows.at(-1)) && !VERB.test(row) && !row.includes(':') && /^(?:[-*•]\s*)?(?:the\s+)?\p{Lu}/u.test(row) && people(row.replace(/^[-*•]\s*/, '')).every(who => who.split(/\s+/).length <= 4)) rows[rows.length - 1] += `${/(?:>|→|⇒)\s*$/.test(rows.at(-1)) ? '' : ','} ${row.replace(/^[-*•]\s*/, '')}`;
     else if (row) rows.push(row);
   }
   return rows;
@@ -304,7 +316,11 @@ function abilityOps(body, dropped) {
       else if (key === 'drawbacks' && fields.drawbacks && !NONE.test(fields.drawbacks)) { if (!NONE.test(value)) fields.drawbacks += `\n${value}`; }
       else if (key) fields[key] = value;
       else if (op === 'learned' && !fields.does && !TEMPLATE_WORDS.test(part)) fields.does = part;
+      // "Frost Lance -> Mira (saw it) | Tomas (saw it)"
+      else if (op === 'revealed' && /->|→|=>|⇒/.test(head) && /^(?:the\s+)?\p{Lu}/u.test(part) && people(part).every(who => who.split(/\s+/).length <= 4)) head += `, ${part}`;
     }
+    // Whoever saw it used was there: "Seen by: everyone" is not the whole world.
+    if (op === 'used' && known) known = known.map(who => /^(?:every(?:one|body)|all)$/i.test(who) ? 'everyone present' : who);
     const mine = owner.length ? { owner: clip(owner.at(-1), ABILITY_LIMITS.knownName) } : {};
     if (NONE.test(head) || EMPTY_LINE.test(head)) { if (op === 'learned') ops.push({ op: 'checked', name: '' }); continue; }
     // What an item does is the Inventory's, however it is written up.
@@ -322,19 +338,21 @@ function abilityOps(body, dropped) {
       if ((alone && !arrow) || (splits.length && !people(splits[0][1]).length)) continue;
       for (const [left, right] of splits) {
         const name = clip(squash(left).replace(/\s*\([^()]*\)\s*$/, ''), ABILITY_LIMITS.name);
-        const who = people(right).filter(item => !NOT_A_PERSON.test(item) && item.split(/\s+/).length <= 4);
+        const who = people(right).filter(item => !NOT_A_PERSON.test(item) && (item.split(/\s+/).length <= 4 || THERE.test(item)));
         if (realName(name) && who.length && !who.some(item => PLACEHOLDER.test(item))) candidates.push({ name, who: who.slice(0, ABILITY_LIMITS.known) });
       }
       if (!candidates.length) { dropped.count++; continue; }
-      ops.push({ op, name: candidates[0].name, who: candidates[0].who, ...(candidates.length > 1 ? { candidates } : {}), reason: clip(reason || why, ABILITY_LIMITS.reason), ...mine });
+      ops.push({ op, name: candidates[0].name, who: candidates[0].who, ...(candidates.some(item => item.who.some(who => THERE.test(who))) ? { there: true } : {}), ...(candidates.length > 1 ? { candidates } : {}), reason: clip(reason || why, ABILITY_LIMITS.reason), ...mine });
       continue;
     }
     // "Learned: Cooking, sewing, cleaning" and "Used: Shamak, Minya" name several.
     const list = (op === 'learned' || op === 'used') && !Object.keys(fields).length && !/[():]/.test(head) ? head.split(/\s*[,，、]\s*/).filter(Boolean) : [];
     if (list.length > 1 && list.every(item => realName(item) && item.split(/\s+/).length <= 4)) {
-      for (const item of list) ops.push({ op, name: clip(item.replace(/^and\s+/i, ''), ABILITY_LIMITS.name), reason: clip(reason, ABILITY_LIMITS.reason), ...(op === 'learned' ? { fields: {} } : {}), ...(known ? { known } : {}), ...mine });
+      for (const item of list) ops.push({ op, name: clip(item.replace(/^and\s+/i, ''), ABILITY_LIMITS.name), reason: clip(reason, ABILITY_LIMITS.reason), ...(op === 'learned' ? { fields: {} } : {}), ...(known ? { known } : {}), ...(op === 'used' && known?.some(who => THERE.test(who)) ? { there: true } : {}), ...mine });
       continue;
     }
+    // "Frost Lance -> the thief" is what it was used on.
+    if (op === 'used') head = head.replace(/\s*(?:->|→|=>|⇒)\s*/, ' on ');
     let [name0, why] = op === 'learned' || op === 'changed' ? [head, ''] : trailingReason(head);
     name0 = name0.replace(/\s*\(([^()]*)\)\s*$/, (whole, inside) => {
       const kind = typeOrReason(squash(inside));
@@ -358,11 +376,14 @@ function abilityOps(body, dropped) {
     }
     const name = clip(name0, ABILITY_LIMITS.name);
     if (!realName(name)) { dropped.count++; continue; }
-    const entry = { op, name, reason: clip(reason || why, ABILITY_LIMITS.reason), ...(known ? { known } : {}), ...mine };
+    const entry = { op, name, reason: clip(reason || why, ABILITY_LIMITS.reason), ...(known ? { known } : {}), ...(op === 'used' && known?.some(who => THERE.test(who)) ? { there: true } : {}), ...mine };
     if (seals(op, verb, entry.reason, fields.limits)) entry.sealed = true;
     // "Shamak on the thief": the name may end before what it was used on.
-    const usedOn = called => op === 'used' ? /^(.+?)\s+((?:on|against|to|for|at)\s+.+)$/i.exec(called) : null, on = usedOn(name);
-    if (on) { entry.short = squash(on[1]); entry.on = clip(on[2], ABILITY_LIMITS.reason); }
+    const usedOn = called => op === 'used' ? /^(.+?)\s+((?:on|against|to|for|at|in front of)\s+.+)$/i.exec(called) : null, on = usedOn(name);
+    if (on) {
+      entry.short = squash(on[1]); entry.on = clip(on[2], ABILITY_LIMITS.reason);
+      if (!known && /^in front of\s/i.test(on[2])) { entry.known = knowers(on[2].replace(/^in front of\s+/i, '')); if (entry.known.some(who => THERE.test(who))) entry.there = true; }
+    }
     if (longer.length) {
       entry.tries = longer.flatMap(([called, rest]) => { const at = usedOn(called); return [[called, rest], ...(at ? [[squash(at[1]), squash(at[2])]] : [])]; })
         .map(([called, rest]) => { const because = clip(given || rest, ABILITY_LIMITS.reason); return { name: clip(called, ABILITY_LIMITS.name), reason: because, sealed: seals(op, verb, because, fields.limits) }; });
@@ -413,11 +434,11 @@ export function abilitiesReplyEntries(message, parsed, index) {
 
 // ------------------------------------------------------------- projection --
 const remember = (ability, entry) => { ability.history.push(entry); if (ability.history.length > ABILITY_LIMITS.history) ability.history.splice(0, ability.history.length - ABILITY_LIMITS.history); };
-const GROUP = /^(?:everyone|everybody|all|all of them|the public|the whole [\p{L} ]+|the (?:crowd|town|city|village|court|guild|party|class|room|world|kingdom|army|market|square))$/iu;
+const GROUP = /^(?:everyone|everybody|all|the public|the whole [\p{L} ]+|the (?:crowd|town|city|village|court|guild|class|world|kingdom|army|market|square))$/iu;
 const FIELD_NAMES = Object.fromEntries([['type', 'Type'], ['level', 'Level'], ...ABILITY_TEXT]);
 // filled: whether everything the player already has was written down once (null when a chat does not say).
-// timeAt: the story time at a message, for when an ability was used.
-export function projectAbilities(items, replies, { absorbed = [], tail = null, playerNames = [], filled = null, timeAt = null } = {}) {
+// timeAt: the story time at a message, for when an ability was used. presentAt: who was in the scene there.
+export function projectAbilities(items, replies, { absorbed = [], tail = null, playerNames = [], filled = null, timeAt = null, presentAt = null } = {}) {
   const view = { items: normalizeAbilities(items).map(item => ({ ...item, knownBy: [...item.knownBy], history: item.history.map(entry => ({ ...entry })) })), events: [], lastUpdate: null, dropped: 0 };
   const list = Array.isArray(replies) ? replies : [];
   const skip = takenIn(absorbed, list);
@@ -432,7 +453,9 @@ export function projectAbilities(items, replies, { absorbed = [], tail = null, p
   view.started = filled === true || (filled === null && view.items.length > 0) || list.some(reply => reply && !skip.has(reply.key) && Array.isArray(reply.ops) && reply.ops.some(op => op?.op !== 'named'));
   const everyday = [], used = new Map(), book = nameBook();
   // Adds the people a line names; the player is never listed as knowing their own.
-  const tell = (ability, who) => {
+  const tell = (ability, named, index = -1) => {
+    const there = named.some(item => THERE.test(item)) && typeof presentAt === 'function' ? presentAt(index) : null;
+    const who = Array.isArray(there) && there.length ? [...new Set(named.flatMap(item => THERE.test(item) ? there : [item]))] : named;
     const everyone = who.some(item => GROUP.test(item));
     const people = who.filter(item => !GROUP.test(item) && !/^(?:you|me|myself|yourself|the player|\{\{user\}\})$/i.test(item) && !isPlayer(item));
     // "Kadomon" is the Kadomon Risch who knows it already, and "Eris Boreas Greyrat" the Eris.
@@ -450,7 +473,9 @@ export function projectAbilities(items, replies, { absorbed = [], tail = null, p
     if (reply.index === replacedAt) { if (reply.ops.some(op => !['checked', 'named'].includes(op?.op))) event('replaced', at); continue; }
     let changed = false;
     book.open(reply.index);
-    for (let op of reply.ops) {
+    // An ability learned and used in one reply is learned first, whichever line comes first.
+    const fresh = reply.ops.filter(op => op?.op === 'learned' && typeof op.name === 'string' && !view.items.some(item => likeAbility(item.name, op.name)));
+    for (let op of fresh.length ? [...fresh, ...reply.ops.filter(op => !fresh.includes(op))] : reply.ops) {
       if (!op || typeof op.name !== 'string' || op.op === 'checked') continue;
       // Whoever knows an ability under a description knows it under their name.
       if (op.op === 'named') {
@@ -489,7 +514,7 @@ export function projectAbilities(items, replies, { absorbed = [], tail = null, p
           // Already recorded: the story may fill a part that is still empty, never rewrite one.
           const filled = Object.entries(op.fields || {}).filter(([key, value]) => Object.hasOwn(FIELD_NAMES, key) && !ability[key] && value);
           for (const [key, value] of filled) ability[key] = value;
-          const told = tell(ability, Array.isArray(op.known) ? op.known : []);
+          const told = tell(ability, Array.isArray(op.known) ? op.known : [], reply.index);
           if (told.changed) { remember(ability, { kind: 'revealed', at, text: told.everyone ? 'Revealed to everyone' : `Revealed to ${told.added.join(', ')}`, ...(op.reason ? { reason: op.reason } : {}) }); ability.updatedAt = at; changed = true; }
           if (filled.length) { remember(ability, { kind: 'changed', at, text: `Filled in ${filled.map(([key]) => FIELD_NAMES[key]).join(', ')}` }); ability.updatedAt = at; changed = true; }
           continue;
@@ -498,7 +523,7 @@ export function projectAbilities(items, replies, { absorbed = [], tail = null, p
         const fresh = normalizeAbility({ id: storyAbilityId(`${reply.key}|${fold(op.name)}`, view.items.map(item => item.id)), name: op.name, ...op.fields, source: 'story', addedAt: at, updatedAt: at });
         if (!fresh) { view.dropped++; continue; }
         // Who already knew it is no reveal: it is how things stood.
-        tell(fresh, Array.isArray(op.known) ? op.known : []);
+        tell(fresh, Array.isArray(op.known) ? op.known : [], reply.index);
         remember(fresh, { kind: 'learned', at, text: 'Added by the story', ...(op.reason ? { reason: op.reason } : {}) });
         view.items.push(fresh); event('learned', at, fresh.name); changed = true;
         continue;
@@ -507,13 +532,13 @@ export function projectAbilities(items, replies, { absorbed = [], tail = null, p
       if (!ability && (everyday.some(name => likeAbility(name, op.name)) || isMagicStat(op.name) || isEveryday({ name: op.name }))) continue;
       if (!ability) { view.dropped++; event('unknown', at, op.name); continue; }
       if (op.op === 'revealed') {
-        const told = tell(ability, who);
+        const told = tell(ability, who, reply.index);
         if (!told.changed) continue;
         remember(ability, { kind: 'revealed', at, text: told.everyone ? 'Revealed to everyone' : `Revealed to ${told.added.join(', ')}`, ...(op.reason ? { reason: op.reason } : {}) });
       } else if (op.op === 'changed') {
         const set = Object.entries(op.fields).filter(([key, value]) => Object.hasOwn(FIELD_NAMES, key) && ability[key] !== value);
         const renamed = op.newName && !view.items.some(item => item !== ability && sameAbility(item.name, op.newName)) && op.newName !== ability.name ? ability.name : '';
-        const told = tell(ability, Array.isArray(op.known) ? op.known : []);
+        const told = tell(ability, Array.isArray(op.known) ? op.known : [], reply.index);
         const seal = op.sealed === true && !ability.lost;
         if (seal) { ability.lost = true; ability.sealed = true; remember(ability, { kind: 'lost', at, text: 'Sealed for now', ...(op.reason ? { reason: op.reason } : {}) }); }
         if (!set.length && !renamed && !told.changed && !op.how) { if (!seal) continue; ability.updatedAt = at; changed = true; continue; }
@@ -530,6 +555,9 @@ export function projectAbilities(items, replies, { absorbed = [], tail = null, p
         const why = op.reason || (op.on && !findAbility(view.items, op.name) ? op.on : '');
         ability.lastUse = { at, ...(why ? { why } : {}) };
         used.set(ability, reply.index);
+        // Whoever saw it knows of it from now on.
+        const told = tell(ability, Array.isArray(op.known) ? op.known : [], reply.index);
+        if (told.changed) remember(ability, { kind: 'revealed', at, text: told.everyone ? 'Revealed to everyone' : `Revealed to ${told.added.join(', ')}`, reason: 'Seen when it was used' });
       } else if (op.op === 'lost' || op.op === 'regained') {
         const lost = op.op === 'lost', sealed = lost && op.sealed === true;
         if (ability.lost === lost && (ability.sealed === true) === sealed) continue;
@@ -564,7 +592,7 @@ const whoKnows = (ability, user) => {
   return `${all.slice(0, -1).join(', ')} and ${all.at(-1)}`;
 };
 // How long ago a message was, counted in messages.
-const agoText = (at, latest) => Number.isSafeInteger(latest) && Number.isSafeInteger(at) && latest >= at ? latest - at <= 1 ? 'in the previous reply' : `${latest - at} messages ago` : '';
+const agoText = (at, latest) => Number.isSafeInteger(latest) && Number.isSafeInteger(at) && at !== 0 && latest >= at ? latest - at <= 1 ? 'in the previous reply' : `${latest - at} messages ago` : '';
 // Why it cannot be used, from the change that said so.
 const lostWhy = ability => { const why = ability.history.filter(entry => entry.kind === 'lost').at(-1)?.reason; return why ? `, ${clip(oneLine(why), 160).replace(/[.\s]+$/, '')}` : ''; };
 function abilityBlock(ability, user, full, latest = null) {
@@ -583,6 +611,7 @@ function abilityBlock(ability, user, full, latest = null) {
 export function abilitiesPrompt(view, { user = '', tracking = true, body = false, latest = null } = {}) {
   const who = user || '{{user}}';
   const items = [...(view?.items || [])].sort((a, b) => Number(a.lost) - Number(b.lost));
+  const usedLine = 'Used: Ability name | Seen by: names, or nobody | Why: what for and how it went';
   const report = [
     `<!--<Abilities_Update>`,
     `Learned: New ability | Type: Spell | Level: Novice | Does: what it does | Pros: what makes it strong | Drawbacks: where it falls short and what it takes from ${who} | Cost: what it costs | Limitations: when it cannot be used | Known to: who already knows, or only ${who}`,
@@ -596,8 +625,8 @@ export function abilitiesPrompt(view, { user = '', tracking = true, body = false
   // With nothing recorded, only a short note on how to report a first ability.
   if (!items.length) {
     if (!tracking) return '';
-    if (first) return [`<Player_Abilities>`, `No abilities of ${who} are recorded yet. In this reply, ${BLOCK_PLACEMENT}, write down every ability ${who} already has: ${has} One Learned line each:`,
-      `<!--<Abilities_Update>`, report[1], `</Abilities_Update>-->`,
+    if (first) return [`<Player_Abilities>`, `No abilities of ${who} are recorded yet. In this reply, ${BLOCK_PLACEMENT}, write down every ability ${who} already has: ${has} One Learned line each, and a Used line for one used in this reply:`,
+      `<!--<Abilities_Update>`, report[1], usedLine, `</Abilities_Update>-->`,
       `${parts} If ${who} truly has none, write only: No abilities. ${never} Later replies report only changes.`, '</Player_Abilities>'].join('\n');
     return [`<Player_Abilities>`, `${who} has no recorded abilities yet. Only if this reply gives ${who} a new ability (a spell, barrier, aura, blessing, sword art or other unique power), report it ${BLOCK_PLACEMENT}:`,
       ...report, `</Abilities_Update>-->`, `${parts} ${never} Otherwise leave the block out.`, '</Player_Abilities>'].join('\n');
@@ -620,16 +649,17 @@ export function abilitiesPrompt(view, { user = '', tracking = true, body = false
     `- ${who} uses an ability only when the player's message has ${who} use it. A lost or sealed ability cannot be used until it is regained.`,
   );
   if (tracking) out.push(
-    `- ${BLOCK_PLACEMENT[0].toUpperCase() + BLOCK_PLACEMENT.slice(1)}, report only what happened in this reply. Leave the block out when nothing changed. Every reply, check: did ${who} use, learn, improve, lose or regain an ability, was one sealed or freed, or did someone see one, hear of it or work it out?`,
+    `- ${BLOCK_PLACEMENT[0].toUpperCase() + BLOCK_PLACEMENT.slice(1)}, report only what happened in this reply. Leave the block out when nothing changed. Every reply, check: did ${who} use, learn, improve, lose or regain an ability, was one sealed or freed, or did someone hear of one or work it out?`,
     `<!--<Abilities_Update>`,
-    `Used: Ability name | Why: what for and how it went`,
-    `Revealed: Ability name -> Character name (how they learned of it)`,
+    usedLine,
+    `Revealed: Ability name -> Character name, Character name (how they learned of it)`,
     report[1],
     `Changed: Ability name | Level: the new level | Why: what changed it`,
     `Sealed: Ability name (what blocks it for now)`,
     `Lost: Ability name (why it is gone for good)`,
     `Regained: Ability name (why it works again)`,
     `</Abilities_Update>-->`,
+    `- Seen by: go through everyone in the scene one by one and name each who could see, hear or feel it, silent bystanders too: from then on they know of it. Leave out only who could not notice: asleep, out of sight, or nothing of it showed.`,
     `- Changed accepts the same parts as Learned; write only the ones that changed. ${parts} Name a listed ability exactly as listed. Report Learned only when the story gives ${who} a new one. ${never}`,
     ...(first ? [`- This time, also write one Learned line for each ability above that lacks a part, with the missing parts, and for each ability ${who} already has that is missing above: ${has}`] : []),
     ...(body ? [`- When a cost or drawback hurts or drains ${who}'s body, report that in Body_Update as well.`] : []),

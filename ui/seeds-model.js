@@ -15,6 +15,7 @@
 import { BLOCK_PLACEMENT, locateHiddenBlocks, plainWidth, replyKey, takenIn } from './reply-blocks.js';
 import { dayName, dueStands, pointOf, seedDue, spanText } from './story-due.js';
 import { formatClock } from './world-clock.js';
+import { isPlace } from './message-place.js';
 
 export const SEEDS_KEY = /^s[0-9a-f]{16}$/;
 export const SEEDS_ABSORBED_MAX = 20000;
@@ -67,7 +68,7 @@ export function normalizeSeed(item, path = 'seed', strict = false) {
   if (endedTime) seed.endedTime = endedTime;
   for (const key of ['plantedAt', 'knownAt', 'endedAt']) {
     if (item[key] === undefined) continue;
-    if (Number.isSafeInteger(item[key]) && item[key] >= 0) seed[key] = item[key];
+    if (isPlace(item[key])) seed[key] = item[key];
     else fail(strict, `${path}.${key}`, 'a message number');
   }
   return seed;
