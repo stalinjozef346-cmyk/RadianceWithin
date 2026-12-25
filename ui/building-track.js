@@ -63,7 +63,7 @@ const ZONE = /\b(?:wing|deck|floor|storey|story|level|side|section|area|part)$/i
 
 const standsIn = (text, after, building = null) => {
   if (after && building && (building.within || DETACHED.has(lastWord(building.text)))) return true;
-  const last = lastWord(text), proper = text.split(/\s+/u).length > 1 && /^(?:(?:the|of)\s+|\p{Lu}[\p{L}\p{N}'-]*\s*)+$/u.test(text);
+  const last = lastWord(text), proper = text.split(/\s+/u).length > 1 && /^(?:\d{1,5}\p{L}?\s+(?=\p{Lu}))?(?:(?:the|of)\s+|\p{Lu}[\p{L}\p{N}'-]*\s*)+$/u.test(text);
   return TOWN.has(last) || LAND.has(last) && after || ROADS.has(last) && proper && after;
 };
 const quoteFold = text => String(text ?? '').normalize('NFKC').replace(/[’‘`´]/gu, "'").replace(/[“”„‟«»"「」『』]/gu, '');
@@ -120,7 +120,7 @@ const WITHIN = /^(.+?)\s+(?:in|inside|within|at|of)\s+(?:the\s+)?(.+)$/iu;
 // "Copper Lantern common room" and "Copper Lantern second-floor guest room" open with a
 // building whose name does not say what it is: two capitalized words or more, then a room
 // in small letters, or a floor. Anything that is a place of another kind is no building.
-const FLOOR_WORDS = '(?:(?:\\d{1,2}(?:st|nd|rd|th)|ground|main|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|top|upper|lower)[\\s-]+(?:floor|storey|story|level)|upstairs|downstairs)';
+const FLOOR_WORDS = '(?:\\d{1,2}/?F\\b|(?:\\d{1,2}(?:st|nd|rd|th)|ground|main|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|top|upper|lower)[\\s-]+(?:floor|storey|story|level)|upstairs|downstairs)';
 const NAME_THEN_FLOOR = new RegExp(`^(.+?)\\s+(?:the\\s+)?${FLOOR_WORDS}(?:\\s+(.+))?$`, 'iu');
 const REGION = /\b(?:kingdom|empire|nations?|country|countries|county|province|region|realms?|world|district|quarter|quarters|slums?|islands?|isles?|kingdoms|states|coast|continent|rim|strip|north|south|east|west|upper|lower|inner|outer|front|rear|back|left|right|central|main)$/iu;
 const NAMED = /^(?:(?:the|a|an|of|and|&)\s+|[\p{Lu}\d][\p{L}\p{N}'-]*\s*)+$/u;
@@ -161,7 +161,39 @@ function withoutFloor(text, saved) {
 // One part of a location line may hold both: "the kitchen of Alder Inn",
 // "Alder Inn's kitchen", "Roswaal Mansion Guest Room".
 const PART_OF = /^(?:the\s+)?(?:(?:north|south|east|west|old|main|round|bell|clock|watch|royal)(?:ern)?[\s-]+)*(?:tower|stables?|barn|barracks|forge|smithy|keep)$|^(?:the\s+)?(?:(?:upstairs|downstairs|upper|lower|back|small|private|attic|basement|garden|rooftop)\s+)?(?:apartment|flat|penthouse)(?:\s+(?:no\.?\s*|#)?\w{1,4})?$/iu;
+// "On the road to Roswaal Mansion" is the open road, not a building of that name, and "outside the
+// kitchen", "leaving the kitchen" and "between the kitchen and the study" are no rooms of their own:
+// somewhere in the building. "Heading to the kitchen" and "at the door to the kitchen" are the kitchen.
+const WAY = /^((?:[\p{L}'-]+\s+){0,3}?)(?:(?:on|along|down) (?:the|his|her|their|your|its) (?:road|way|path|trail|route|street|highway|journey)(?: back)?(?: leading)? (?:to|towards?|for|into)|en route(?: back)? (?:to|for)|(?:road|path|trail|way|route|highway|street|lane)(?: leading)? (?:to|towards?)|(?:heading|headed|going|walking|riding|travell?ing|driving|moving|running|hurrying|returning|sailing)(?: back| over| up| down| home)? (?:to|towards?|for|into)|bound for|towards?)\s+(?:the\s+)?(\S.*)$/iu;
+const NEARLY = /^(?:just |right |somewhere )?(outside|in front|near|nearby|by|beside|next to|close to|behind|opposite|across from|leaving|exiting|departing|left)\s+(?:of\s+)?(?:the\s+)?(\S.*)$/iu;
+const INTO = /^(entering|stepping into|walking into|approaching|arriving at|reaching|nearing|(?:the )?(?:doors?|doorway|threshold)(?: leading)? (?:to|of|into))\s+(?:the\s+)?(\S.*)$/iu;
+const BETWEEN = /^(?:somewhere )?between\s+(?:the\s+)?(\S.*?)\s+and\s+(?:the\s+)?(\S.*)$/iu, FROM_TO = /^(?:from\s+)?(?:the\s+)?(\S.*?)\s+(?:to|into)\s+(?:the\s+)?(\S.*)$/iu;
+const PASSAGE = /(?:stairs?|staircase|stairway|stairwell|steps|ladder|hall|hallway|corridor|passage|passageway|tunnel|doors?|entrance|way)$/iu;
+function inMotion(told, saved, guess) {
+  const text = told.replace(/^(?:(?:you|we|they)(?:'re| are)\s+|(?:currently|now|just|still)\s+)+/iu, '');
+  if (byName(saved, text)) return null;
+  const read = value => splitWithin(value, saved, guess), inside = parts => parts.some(part => part.room) && !parts.some(part => part.building && !part.either || part.outdoor);
+  const road = { ...classify('road', []), text: told }, somewhere = { ...classify('', []), text: told, zone: true, beside: true };
+  const between = BETWEEN.exec(text);
+  if (between) { const ends = [read(between[1]), read(between[2])]; return ends.every(inside) ? [somewhere] : ends.some(parts => parts.some(part => part.building || part.outdoor)) ? [road] : null; }
+  const way = WAY.exec(text);
+  if (way) {
+    // "Corridor toward the library" is the corridor.
+    const from = classify(way[1], saved);
+    if (from.room || from.outdoor || from.building) return null;
+    const to = read(way[2]);
+    return inside(to) ? to : [road];
+  }
+  const into = INTO.exec(text);
+  if (into) { const to = read(into[2]); return inside(to) ? to : !to.some(part => part.building) ? null : /^(?:entering|stepping|walking)/iu.test(into[1]) ? to : to.map(part => part.building ? { ...part, outsideOf: true } : part); }
+  const near = NEARLY.exec(text);
+  if (near) { const to = read(near[2]); return inside(to) ? [somewhere] : /^(?:leaving|exiting|departing|left)$/iu.test(near[1]) && to.some(part => part.building) ? to.map(part => part.building ? { ...part, outsideOf: true } : part) : null; }
+  const across = FROM_TO.exec(text);
+  return across && !PASSAGE.test(across[1]) && inside(read(across[1])) && inside(read(across[2])) ? read(across[2]) : null;
+}
 function splitPart(part, saved, guess = true) {
+  const moving = inMotion(squash(part), saved, guess);
+  if (moving) return moving;
   const told = squash(part), text = told.replace(/^(?:(?:you(?:'re| are)|we(?:'re| are)|currently|now)\s+)?(?:(?:just|deep|still)\s+(?=inside))?(?:(?:the\s+)?interior of|inside|in|at|within|into)\s+/iu, '');
   const parts = splitWithin(text, saved, guess);
   return /^(?:\S+\s+){0,3}(?:inside|within|interior of)\s/iu.test(told.slice(0, told.length - text.length)) ? parts.map(item => item.building ? { ...item, within: true } : item) : parts;
@@ -173,6 +205,9 @@ function splitWithin(text, saved, guess) {
   if (open && classify(open[1], saved).outdoor && classify(open[2], saved).building) return [{ ...classify(open[2], saved), outsideOf: true }];
   const outsideOf = /^(?:just\s+)?(?:outside|out front of|in front of|behind|near|beside|by)\s+(?:of\s+)?(.+)$/iu.exec(bare);
   if (outsideOf && classify(outsideOf[1], saved).building) return [{ ...classify(outsideOf[1], saved), outsideOf: true }];
+  // "Kitchen doorway" is at the kitchen.
+  const sill = /^(.+?)(?:'s)?\s+(?:doorway|threshold)$/iu.exec(bare);
+  if (sill && classify(sill[1], saved).room) return [classify(sill[1], saved)];
   const door = /^(.+?)(?:'s)?\s+(?:entrance|door|doors|doorway|threshold)$/iu.exec(bare);
   if (door && DETACHED.has(lastWord(door[1]))) return [{ ...classify(door[1], saved), outsideOf: true }];
   const isBuilding = value => { const read = classify(value, saved); return read.building || read.either && tokens(value).length > 1; };
@@ -198,7 +233,8 @@ function splitWithin(text, saved, guess) {
   return [{ ...classify(withoutSpot(bare, saved), saved), whole: bare }];
 }
 
-const SEPARATORS = /\s*(?:[,;|>»→⟶⇒•·]|->|=>|\/|\s[-–—]\s|[–—])\s*/u;
+const ARROW = /\s*(?:->|=>|[→⟶⇒])\s*/u;
+const SEPARATORS = /\s*(?:[,;|>»→⟶⇒•·\\]|->|=>|\/|:{1,2}(?=\s)|\s[-–—]\s|[–—])\s*/u;
 // Reads one location line. Returns { status, building, room, near, single }:
 //   inside    a building, with its room when the line names one
 //   room      a room with no building named
@@ -211,8 +247,13 @@ export function readPlace(value, saved = []) {
   const line = squash(value).replace(STATE_AFTER, '').replace(/^(?:current\s+)?(?:location|loc|place)\s*:\s*/iu, '').replace(/[.!?]+$/u, '');
   if (!line || /^(?:unknown|none|n\/a|-+)$/iu.test(line)) return { status: 'none', text: line };
   // Parentheses are one more part: "Guest Room (Roswaal Mansion)".
-  const flat = line.replace(/\s*\(([^()]*)\)/gu, ', $1').replace(/\s*\[([^[\]]*)\]/gu, ', $1');
-  const cuts = flat.split(SEPARATORS).map(part => part.trim()).filter(Boolean).slice(0, 12);
+  // "Copper Lantern (inn)" says what the Copper Lantern is.
+  const flat = line.replace(/(\p{Lu}[\p{L}'-]*)\s*\((?:an?\s+)?(\p{Ll}+)\)/gu, (whole, name, kind) => BUILDINGS.has(kind) && !EITHER.has(kind) && !BUILDING.has(name.toLowerCase()) ? `${name} ${kind}` : whole).replace(/\s*\(([^()]*)\)/gu, ', $1').replace(/\s*\[([^[\]]*)\]/gu, ', $1');
+  // "Guest Room → Kitchen" has gone on to the kitchen, and "Building: Alder Inn | Room: Kitchen" names its parts.
+  const legs = flat.replace(/(^|[,;|]\s*)(?:room|building|floor|area|city|town|region|country|district|place|location)\s*:\s*/giu, '$1').replace(/\b(\d)\/F\b/gu, '$1F').split(ARROW).map(leg => leg.split(SEPARATORS));
+  const plainRoom = part => { const read = splitPart(part ?? '', saved); return read.length === 1 && read[0].room && !read[0].building; };
+  for (let n = 0; n + 1 < legs.length; n++) if (plainRoom(legs[n].at(-1)) && plainRoom(legs[n + 1][0])) legs[n].pop();
+  const cuts = legs.flat().map(part => part.trim()).filter(Boolean).slice(0, 12);
   let parts = cuts.flatMap(part => splitPart(part, saved));
   if (parts.some(part => part.building && !part.guessed)) parts = cuts.flatMap(part => splitPart(part, saved, false));
   // "Empty tavern common room, Red Fox Inn": the tavern is what the inn is.
@@ -250,6 +291,8 @@ export function readPlace(value, saved = []) {
     // "Town Hall" alone may be a building; the tracker decides from where the story was.
     if (rooms.length) return { ...result, status: 'room', room: display(withoutState(rooms.at(-1).text)), either: rooms.length === 1 && rooms[0].either };
     if (parts.some(part => part.outdoor)) return { ...result, status: 'outside' };
+    // "Outside the kitchen": still in the building the story was in.
+    if (parts.some(part => part.beside)) return { ...result, status: 'room', others: [] };
     return result;
   }
   const building = parts[at];
@@ -301,16 +344,18 @@ function visitedRoom(building, name, floor) {
   return room;
 }
 
+// A line that says the story is where it was.
+const STAYS = /^[\s([]*(?:(?:the )?same(?: (?:place|location|room))?(?: as (?:before|above))?|(?:still )?(?:unchanged|here)|no change)[\s)\].]*$/iu;
 // Every location line of the chat, oldest first, then where it is now.
 // Returns { place, buildings }: buildings lists each building the story has
 // been in with its rooms in the order first visited; place is where it is now.
 export function trackPlaces({ history = [], location = '', latest = null } = {}, saved = []) {
   const known = Array.isArray(saved) ? saved : [];
   const lines = (Array.isArray(history) ? history : [])
-    .filter(entry => entry && typeof entry.value === 'string' && entry.value.trim() && Number.isSafeInteger(entry.index))
+    .filter(entry => entry && typeof entry.value === 'string' && entry.value.trim() && !STAYS.test(entry.value) && Number.isSafeInteger(entry.index))
     .slice(-600);
   const now = typeof location === 'string' ? location.trim() : '';
-  if (now && (!lines.length || squash(lines.at(-1).value) !== squash(now))) lines.push({ index: Number.isSafeInteger(latest) ? latest : null, value: now });
+  if (now && !STAYS.test(now) && (!lines.length || squash(lines.at(-1).value) !== squash(now))) lines.push({ index: Number.isSafeInteger(latest) ? latest : null, value: now });
   // "Ground floor" and "first floor" for different rooms are two floors, the first one up;
   // for the same room they are one.
   const onFloor = test => new Set(lines.filter(line => test.test(line.value)).map(line => line.value)), roomsOn = values => new Set([...values].map(value => placeKey(readPlace(value, known).room)).filter(Boolean));

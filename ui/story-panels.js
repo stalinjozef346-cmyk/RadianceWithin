@@ -159,12 +159,13 @@ function notebookReplies(state){
 }
 const notebookUser=state=>typeof state.host?.notebook?.user==='string'?state.host.notebook.user.trim():'';
 const notebookTold=(state,replies)=>state.nativeMode&&systemOn(state.values,'notebook')&&Array.isArray(state.host?.notebook?.replies)?replies:null;
-function notebookView(state,replies=notebookReplies(state)){return notebookOf(state.values,replies,{user:notebookUser(state),told:notebookTold(state,replies)});}
+const notebookPresent=state=>index=>Array.isArray(state.host?.notebook?.present?.[index])?state.host.notebook.present[index]:[];
+function notebookView(state,replies=notebookReplies(state)){return notebookOf(state.values,replies,{user:notebookUser(state),told:notebookTold(state,replies),presentAt:notebookPresent(state)});}
 // The author's own change takes everything the story has done so far into the
 // stored notebook. Those replies then count once, even after a swipe.
 export function absorbNotebook(api){
  const replies=notebookReplies(api.state),view=notebookView(api.state,replies),v=values(api);
- Object.assign(v,notebookTakeIn(v,notebookTold(api.state,replies),view,{user:notebookUser(api.state)}));
+ Object.assign(v,notebookTakeIn(v,notebookTold(api.state,replies),view,{user:notebookUser(api.state),presentAt:notebookPresent(api.state)}));
  return view;
 }
 // Looking at a truth changes nothing in the notebook. It is opened by its mark, so
@@ -213,7 +214,7 @@ function truthCard(state,t){
  const top=`<div class="s-truth-top"><span class="s-truth-number">${esc(t.id)}</span>${badge(t.past?'Filed away':'Hidden',t.past?'success':'neutral')}${t.past&&!shown?badge('Settled off screen','neutral'):''}${story}<span class="s-clue-count">${t.clues.length} ${t.clues.length===1?'clue':'clues'} planted</span></div>`;
  if(!shown)return `<article class="s-truth-card ${t.past?'is-past':''}">${top}<div class="s-truth-locked"><div class="s-blur-lines" aria-hidden="true"><i></i><i></i><i></i></div>${act(`${icon('eye')} Show this truth`,'truth-show')}</div></article>`;
  return `<article class="s-truth-card ${t.past?'is-past':''}">${top}<h3>${esc(t.truth)}</h3><div class="s-truth-facts">${filedLine(t)}${fact('Hidden from',t.hiddenFrom)}${fact('Comes out when',t.when)}${fact('What it changes',t.changes)}</div>`+
-  `<details class="s-clue-details"><summary>Clues planted ${icon('chevron-down')}</summary>${t.clues.length?t.clues.map(c=>`<p><span>${esc(placeText(c.turn))}</span>${esc(c.text)}</p>`).join(''):'<p>No clues planted yet.</p>'}${fact('Clue ideas',t.clueIdeas)}</details>`+
+  `<details class="s-clue-details"><summary>Clues planted ${icon('chevron-down')}</summary>${t.clues.length?t.clues.map(c=>`<p><span>${esc(c.turn===0?'Added by you':placeText(c.turn))}</span>${esc(c.text)}</p>`).join(''):'<p>No clues planted yet.</p>'}${fact('Clue ideas',t.clueIdeas)}</details>`+
   `<div class="s-card-actions">${act('Edit','truth-edit')}${act(t.past?'Activate again':'File away',t.past?'truth-activate':'truth-reveal')}${covered?act('Hide','truth-hide','secondary'):''}${act('Delete','truth-delete','text-danger')}</div></article>`;
 }
 function renderNotebook(state){
@@ -257,8 +258,16 @@ function canActivateTruth(api) {
  return false;
 }
 
+// The clues as the player left them: a line that stands as it was keeps its reply, a changed one takes the place
+// of the clue it stood for, and what the story planted while the editor was open stays.
+function cluesTyped(d,clues,shown){
+ const box=d.querySelector('[name="clues"]');if(!box)return clues;
+ const had=clues.slice(0,shown),lines=box.value.split('\n').map(text=>text.replace(/\s+/g,' ').trim().slice(0,NOTEBOOK_LIMITS.clue)).filter(Boolean),left=had.filter(clue=>!lines.includes(clue.text.trim()));
+ return [...lines.map(text=>{const same=had.find(clue=>clue.text.trim()===text);return same?{...same}:{turn:left.shift()?.turn??0,text};}),...clues.slice(shown)].slice(0,NOTEBOOK_LIMITS.clues);
+}
+
 function truthEditor(api,t={}){
- api.modal({title:t.id?'Edit hidden truth':'Add a truth',body:`<div class="s-modal-form" data-guard-changes data-truth-id="${esc(t.id||'')}"${t.id?` data-mark="${esc(truthMark(t))}" data-hidden="${esc(t.hiddenFrom)}"`:''}>${modalField('truth','Truth',t.truth||'','textarea','What is true behind the scenes?',NOTEBOOK_LIMITS.truth)}${modalField('hiddenFrom','Hidden from',t.hiddenFrom||'','text','Names separated by commas; include the reader if needed',NOTEBOOK_LIMITS.names)}${modalField('when','Comes out when',t.when||'','textarea','',NOTEBOOK_LIMITS.field)}${modalField('changes','What it changes',t.changes||'','textarea','',NOTEBOOK_LIMITS.field)}${modalField('clueIdeas','Clue ideas',t.clueIdeas||'','textarea','',NOTEBOOK_LIMITS.field)}</div>`,footer:footer('Save truth','story:truth-save')});
+ api.modal({title:t.id?'Edit hidden truth':'Add a truth',body:`<div class="s-modal-form" data-guard-changes data-truth-id="${esc(t.id||'')}"${t.id?` data-mark="${esc(truthMark(t))}" data-hidden="${esc(t.hiddenFrom)}" data-clues="${t.clues.length}"`:''}>${modalField('truth','Truth',t.truth||'','textarea','What is true behind the scenes?',NOTEBOOK_LIMITS.truth)}${modalField('hiddenFrom','Hidden from',t.hiddenFrom||'','text','Names separated by commas; include the reader if needed',NOTEBOOK_LIMITS.names)}${modalField('when','Comes out when',t.when||'','textarea','',NOTEBOOK_LIMITS.field)}${modalField('changes','What it changes',t.changes||'','textarea','',NOTEBOOK_LIMITS.field)}${modalField('clueIdeas','Clue ideas',t.clueIdeas||'','textarea','',NOTEBOOK_LIMITS.field)}${t.clues?.length?modalField('clues','Clues planted, one on each line',t.clues.map(clue=>clue.text).join('\n'),'textarea','Delete a line to remove that clue'):''}</div>`,footer:footer('Save truth','story:truth-save')});
 }
 // A meter or number starts at a number: "75%" is 75, "full" a meter's maximum.
 export function startNumber(raw,max=null){const text=String(raw??'').trim();let n=/^(?:full|max(?:imum)?)$/i.test(text)&&max!==null?max:Number.parseFloat(text.replace(/,/g,''));if(!Number.isFinite(n))n=0;return max===null?n:Math.max(0,Math.min(max,n));}
@@ -341,7 +350,7 @@ export function handleStoryAction(action,el,api){
    if(fresh)v['notebook.nextId']=fresh.number;
    // Somebody the story let in on it while the editor was open stays in on it.
    const typed=read(d,'hiddenFrom'),hiddenFrom=old&&root.dataset.hidden!==undefined&&typed===root.dataset.hidden.trim()?old.hiddenFrom:typed;
-   const next={...(old||{}),id:old?.id||fresh.id,truth:text,hiddenFrom,when:read(d,'when'),changes:read(d,'changes'),clueIdeas:read(d,'clueIdeas'),clues:old?.clues||[],past:old?.past||false};
+   const next={...(old||{}),id:old?.id||fresh.id,truth:text,hiddenFrom,when:read(d,'when'),changes:read(d,'changes'),clueIdeas:read(d,'clueIdeas'),clues:cluesTyped(d,old?.clues||[],Number(root.dataset.clues)),past:old?.past||false};
    v['demo.notebook']=old?entries.map(t=>t.id===old.id?next:t):[...entries,next];closeTruth(api,next.id);openTruth(api,next);api.closeModal();changed(api,'Truth saved.');
  } else if(a==='truth-reveal'||a==='truth-activate'){
    const t=truthFor(api,el,a==='truth-activate');if(!t)return true;

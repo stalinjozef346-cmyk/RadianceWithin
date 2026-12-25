@@ -172,7 +172,7 @@ test('full-width marks and digits read as plain ones', () => {
 test('a bounty is read as Wealth reads money', () => {
   const bounty = (amount, currencies = []) => { const message = reply(1, hidden('Fame_Update', `Bounty: Dead or alive | Among: Guard | Amount: ${amount} | Issuer: Captain`)); const { bounty: item } = projectFame({ audiences: [], records: [] }, fameReplyEntries(message, parseFameReply(message.mes), 1), { playerNames: ['Ari'], people: [], currencies }).records[0]; return [item.amount, item.currency]; };
   for (const [said, amount, currency] of [['100 silver', 100, 'silver'], ['1.250 Silber', 1250, 'Silber'], ['12,5 srebra', 12.5, 'srebra'], ['1 250 srebra', 1250, 'srebra'], ['銀貨200枚', 200, '銀貨'], ['200枚の銀貨', 200, '銀貨'], ['２００ 銀貨', 200, '銀貨'], ['٢٠٠ فضة', 200, 'فضة'],
-    ['1,250.75 credits', 1250.75, 'credits'], ['2 million credits', 2000000, 'credits'], ['10 gold and a horse', 10, 'gold'], ['500 gold for his head', 500, 'gold for his head'], ['1.250', 1250, 'coins'], ['not stated', 0, 'coins']])
+    ['1,250.75 credits', 1250.75, 'credits'], ['2 million credits', 2000000, 'credits'], ['10 gold and a horse', 10, 'gold'], ['500 gold for his head', 500, 'gold'], ['1.250', 1250, 'coins'], ['not stated', 0, 'coins']])
     assert.deepEqual(bounty(said), [amount, currency], said);
   assert.deepEqual(bounty('15 silver', ['silver coins']), [15, 'silver coins']);
 });

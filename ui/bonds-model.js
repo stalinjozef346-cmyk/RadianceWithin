@@ -18,8 +18,9 @@ import { isPlayerName, presentNames, sameName } from './world-model.js';
 import { JOINED, namedBlocks, nameBook, nameLine, namingRule, sameOne, underName } from './story-names.js';
 export { sameOne };
 import { meaningFor, tellsPast } from './bond-trackers.js';
-import { STANDING, STANDING_RULES, askedStanding, clampStanding, isTitle, standingChange, standingField, standingOf, standingShown, titleIndex, titleOf } from './standing.js';
+import { STANDING, STANDING_RULES, askedStanding, clampStanding, isTitle, standingChange, standingField, standingOf, standingShown, titleIndex, titleNumber, titleOf } from './standing.js';
 import { isPlace } from './message-place.js';
+import { isNobody, numberAtEnd, plainRow, saysNoNews, signedStart } from './loose-lines.js';
 
 export const BONDS_KEY = /^b[0-9a-f]{16}$/;
 export const BONDS_ABSORBED_MAX = 20000;
@@ -220,9 +221,9 @@ export function scaleBondFields(people, scales) {
 }
 
 // ----------------------------------------------------------------- parse --
-const plainLine = line => line.replace(/<[^>]*>/g, '').replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '').replace(/\*+|__|`/g, '').trim();
-const UNCHANGED = /^["'“”‘’]*(?:\(?\s*=\s*\)?|same|unchanged|no changes?|n\/a|-+)\.?["'“”‘’]*\.?$/i;
-const PLACEHOLDER_NAMES = new Set(['name', 'npc name', '[name]', 'npc', 'character']);
+// "=", "unchanged (she only listened)", "same as before".
+const UNCHANGED = /^["'“”‘’]*(?:\(?\s*=\s*\)?|same(?: as (?:before|last time))?|unchanged|not? change[sd]?|n\/a|-+)(?:\s*\(.*\)|\s+(?:this|here|yet|for now|so far|today)\b[^,;]*)?\.?["'“”‘’]*\.?$/i;
+const PLACEHOLDER_NAMES = new Set(['name', 'npc name', '[name]', 'npc', 'character', 'other name', 'another name', 'character name', '[character]']);
 const PLACEHOLDER_REASONS = new Set(['what in this reply moved them', 'what in this reply changed them', 'what happened', 'their shared history', 'why these numbers fit them', 'reason', 'why', 'the reason', 'none', 'no reason', 'n/a', 'na', 'n.a', 'nothing', 'unknown', 'same', 'unchanged', 'no change', 'tbd', 'todo',
   'no reason given', 'none given', 'not given', 'not stated', 'unspecified', 'ok', 'okay', 'idk', 'major', 'minor', 'change', 'update', 'because', 'reasons', 'misc',
   '无', '無', '同', '同上', '没有', '沒有', '不明', '未知', '理由', '原因', 'なし', '特になし', '없음', '이유']);
@@ -230,7 +231,7 @@ const PLACEHOLDER_REASONS = new Set(['what in this reply moved them', 'what in t
 const WORD_LETTERS = /\p{Script=Han}|(?:[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]\s*){2}/u;
 // A reason says something: at least three letters, not one letter repeated, and not a stand-in.
 const realReason = reason => {
-  const text = squash(reason), letters = text.match(/\p{L}/gu) || [];
+  const text = squash(reason).replace(/^\[([^[\]]*)\]$/, '$1').replace(/^(?:reason|why|cause|because)\s*[:=]\s*/i, ''), letters = text.match(/\p{L}/gu) || [];
   const plain = text.toLowerCase().replace(/[.!?…]+$/, '').replace(/\.$/, '');
   return (WORD_LETTERS.test(text) || letters.length >= 3 && new Set(letters.map(letter => letter.toLowerCase())).size > 1) && !PLACEHOLDER_REASONS.has(plain) && !PLACEHOLDER_REASONS.has(plain.replace(/\./g, '')) && !SLOTS.test(text) ? text : '';
 };
@@ -256,7 +257,7 @@ function tailBracket(value) {
 function notesOf(rest) {
   const notes = [];
   let depth = 0, from = 0;
-  const cut = to => { const note = rest.slice(from, to).replace(/^[\s|,;:.–—-]+|[\s|,;:–—-]+$/g, ''); if (/[\p{L}\p{N}]/u.test(note)) notes.push(note); from = to + 1; };
+  const cut = to => { const note = rest.slice(from, to).replace(/^[\s|,;:.→⇒←=<>/–—-]+|[\s|,;:–—-]+$/g, ''); if (/[\p{L}\p{N}]/u.test(note)) notes.push(note); from = to + 1; };
   for (let at = 0; at < rest.length; at++) {
     if (rest[at] === '(' ? ++depth === 1 : rest[at] === ')' && depth > 0 && --depth === 0) cut(at);
   }
@@ -283,6 +284,11 @@ const GRAVE = /^unforgivable\b\s*(?:[:|,;–—-]\s*|[.!]*$)/i;
 const TOTAL = `${NUMBER}(?:\\s*/\\s*\\d+(?:\\.\\d+)?)?`;
 const FROM_TO = new RegExp(`^${TOTAL}\\s*(?:-+>|=+>|[→⇒➔➜]|to\\b)\\s*${TOTAL}(?![\\p{L}\\d])`, 'iu');
 // The same below zero, and "-33/100": where Standing is now.
+// "+1-2" and "+1 to +2" are at least one point; "+2 → 22" is two, and says where that leads.
+const RANGE = /^([+\-−–]\s*[1-5])\s*(?:-|–|to|or|\/)\s*[+\-−–]?\s*[1-5](?=\s*(?:[(|,;:—]|$))/i;
+const LEADS_TO = /^\s*(?:-+>|=+>?|[→⇒➔➜])\s*(?![^(|,;]*[+−])(?:([+\-−–]?\d+(?:\.\d+)?)(?:\s*\/\s*\d+)?\s*%?\s*(?=[(|,;:—–[]|$)|\p{Lu}[^(|,;\d]{0,40}(?=[(|,;:—–[]))/u;
+const FROM_THERE = /^(?:(?:up|down) )?(?:from )?[+\-−–]?\d+(?:\s*\/\s*\d+)?\s*(?:(?:-+>|=+>|[→⇒➔➜]|to)\s*[+\-−–]?\d+(?:\s*\/\s*\d+)?)\s*(?:[;,:—–]\s*|$)/i;
+const ONLY_TOTAL = /^(?:(?:up|down) from|was|from) [+\-−–]?\d+(?:\s*\/\s*\d+)?$|^(?:capped|cap|max(?:imum)?|limit)$|^(?:(?:now|total|new|is|at|→|->|=|=>|to)\s*:?\s*)*[+\-−–]?\d+(?:\.\d+)?(?:\s*\/\s*\d+)?\s*%?$|^\p{L}[\p{L}' -]{0,38}?\s*[:=]\s*(?:=|same|unchanged|no change|[+±]?0)$/iu;
 const SIGNED_TOTAL = new RegExp(`^(?:[+\\-−–]?\\s*${TOTAL}\\s*(?:-+>|=+>|[→⇒➔➜]|to\\b)\\s*([+\\-−–]?)\\s*${TOTAL}|([+\\-−–])\\s*${NUMBER}\\s*/\\s*\\d+(?:\\.\\d+)?)$`, 'iu');
 function signedTotal(value) {
   const match = SIGNED_TOTAL.exec(value);
@@ -290,19 +296,23 @@ function signedTotal(value) {
 }
 
 // "+3 (she laughed)", "+3 major (you saved her)", "45/100 (+5 reason)", "-2 — you lied", "+1 because you smiled", "30 -> 32 (you helped)", "45".
+// Words that say a tracker kept in words is not known, and the ones the instruction shows.
+const NO_WORDS = /^(?:unknown|unconfirmed|undetermined|undecided|tbd|the new words|new words|not (?:yet )?(?:known|established|determined|decided|set|confirmed)(?: yet)?)[.?!]*$/i;
 function changeValue(raw) {
-  let grave = false, value = squash(raw).replace(/^([+\-−–]?\s*\d+),(\d{1,2})(?!\d)/, '$1.$2').replace(FROM_TO, (all, from, to) => `${Number(to) < Number(from) ? '-' : '+'}${round1(Math.abs(to - from))}`), reason = '', major = false;
+  let grave = false, value = signedStart(squash(raw).replace(/^["'“”‘’]\s*([^"'“”‘’()]{1,20}?)\s*["'“”‘’](?=\s*(?:\(|$))/, '$1').replace(/^\[\s*([+\-−–]?\s*\d[^[\]]{0,20})\]/, '$1').replace(/\[(\s*[+\-−–]\s*\d[^[\]]*)\]/, '($1)').replace(/^from\s+(?=[+\-−–]?\d)/i, '').replace(/^\(\s*([+\-−–]\s*\d+(?:\.\d+)?)\s*\)/, '$1')).replace(/^([+\-−–]?\s*\d+),(\d{1,2})(?!\d)/, '$1.$2')
+    .replace(RANGE, '$1').replace(FROM_TO, (all, from, to) => `${Number(to) < Number(from) ? '-' : '+'}${round1(Math.abs(to - from))}`), reason = '', major = false;
   const said = tailBracket(squash(raw))?.before ?? squash(raw), stepped = value !== squash(raw);
-  const amount = AMOUNT.exec(value), after = amount ? value.slice(amount[0].length) : '', lead = amount ? /^(?:[\s,![\]]|(?:major|unforgivable)\b)*/i.exec(after)[0] : '';
+  const amount = AMOUNT.exec(value), leads = amount && /^\D/.test(amount[2]) ? LEADS_TO.exec(value.slice(amount[0].length)) : null;
+  const after = amount ? (leads ? ' ' : '') + value.slice(amount[0].length + (leads?.[0].length ?? 0)).replace(/^(\s*)\[(?!\s*[+\-−–]?\d)([^\]]*)\]\s*\.?$/, '$1($2)') : '', lead = amount ? /^(?:[\s,![\]]|(?:major|unforgivable)\b)*/i.exec(after)[0] : '';
   const rest = after.slice(lead.length), marked = /major|unforgivable/i.test(lead), moved = !!amount && /^\D/.test(amount[2]);
   // Only a bracket, a "|", a dash or a colon after a number starts the reason: "3 wounds" is text.
   // A signed number is a change, so the words right after it are its reason too.
   const plain = moved && /^[\p{L}"'“‘«]/u.test(rest);
-  if (amount && (plain || /^(?:[(|;]|\.?$)/.test(rest) || moved && marked || (moved || !rest.includes('(')) && /^(?:[:—–]|-\s)/.test(rest))) {
+  if (amount && (plain || /^(?:[(|;]|\.?$)/.test(rest) || moved && marked || (moved || !rest.includes('(')) && /^(?:[:—–]|-\s)/.test(rest) || moved && /^(?:->|=>|→|⇒|←|<-|\/\/)/.test(rest) || moved && /^\.\s+\p{L}/u.test(rest))) {
     value = squash(amount[2]);
     grave = /unforgivable/i.test(`${amount[1] ?? ''} ${lead}`);
-    const parts = notesOf(rest.replace(/^(?:points?|pts?)\b\.?/i, '')).map(item => { const left = item.replace(GRAVE, ''); grave ||= left !== item; return left; });
-    const notes = parts.map(withoutMajor);
+    const parts = notesOf(rest.replace(/^(?:points?|pts?)\b\.?/i, '')).map(item => item.replace(FROM_THERE, '')).map(item => { const left = item.replace(GRAVE, ''); grave ||= left !== item; return left; });
+    const notes = parts.filter(item => item && !ONLY_TOTAL.test(item)).map(withoutMajor);
     major = !!amount[1] || marked || lead.includes('!') || grave || notes.some(item => item.major);
     reason = notes.map(item => item.note).filter(Boolean).join('; ');
   } else {
@@ -318,43 +328,86 @@ function changeValue(raw) {
   let delta = null, target = null;
   // A delta in the brackets wins over a written total: "45/100 (+5 reason)" is +5.
   const inReason = new RegExp(`^${SIGN}\\s*${NUMBER}\\b\\s*(.*)$`).exec(reason);
-  const signed = new RegExp(`^${SIGN}\\s*${NUMBER}$`).exec(value);
+  const signed = new RegExp(`^${SIGN}\\s*${NUMBER}$`).exec(value) ?? new RegExp(`^([-−–])\\s*${NUMBER}\\s*/\\s*\\d+$`).exec(value);
   if (inReason) { delta = (inReason[1] === '+' ? 1 : -1) * Number(inReason[2]); const left = withoutMajor(squash(inReason[3]).replace(/^[,;:\s]+/, '')); major ||= left.major; reason = left.note; }
   else if (signed) delta = (signed[1] === '+' ? 1 : -1) * Number(signed[2]);
-  if (delta === null) { const total = new RegExp(`^${NUMBER}(?:\\s*/\\s*\\d+(?:\\.\\d+)?)?$`).exec(value); if (total) target = Number(total[1]); }
+  if (delta === null) { const total = new RegExp(`^[+]?\\s*${NUMBER}(?:\\s*/\\s*\\d+(?:\\.\\d+)?)?$`).exec(value); if (total) target = Number(total[1]); }
+  // "you helped her (+2)" and "(you helped her) +2": the reason first.
+  const words = delta !== null && !reason && /\p{L}/u.test(value) ? value : '', last = delta === null && target === null ? /^(\S.{2,}?)\s*[,:—–]?\s+([+−]|-)(\d+(?:\.\d+)?)$/.exec(squash(raw)) : null;
+  if (words) reason = words; else if (last) { reason = last[1].replace(/^\((.*)\)$/, '$1'); delta = (last[2] === '+' ? 1 : -1) * Number(last[3]); }
   if (delta !== null && Math.abs(delta) > 1e6) delta = null;
   if (target !== null && target > 1e6) target = null;
   // A text field keeps the words as they were written.
-  const text = delta === null && target === null ? value : plain || stepped ? said : '';
-  const total = delta === null && target === null ? signedTotal(value) : null;
-  return { delta, target, text, reason: clip(realReason(reason.replace(/^[,;:\s]+/, '')), BONDS_LIMITS.reason), major, ...(grave ? { unforgivable: true } : {}), ...(total === null ? {} : { total }), ...(target !== null && !value.includes('/') ? { bare: true } : {}) };
+  let text = last ? squash(raw) : delta === null && target === null || words ? value : plain || stepped ? said : '';
+  const because = delta === null && target === null && !reason ? /^(.+?)\s*[|;]\s*(?:reason|why|because)\b\s*[:=]?\s*(.+)$/i.exec(text) : null;
+  if (because) { text = because[1]; reason = because[2]; }
+  if (NO_WORDS.test(text = text.replace(/^\[([^[\]]*)\]$/, '$1'))) text = '';
+  // Standing goes below zero, so "-10 → 5" says where it was and where it is, and "-33/100" where it is.
+  const total = delta === null && target === null || !inReason && /^[+\-−–].*\//.test(value) ? signedTotal(value) : leads?.[1] && delta !== null ? Number(leads[1].replace(/[−–]/, '-')) : null;
+  return { delta, target, text, reason: clip(realReason(reason.replace(/^[,;:\s]+/, '')), BONDS_LIMITS.reason), major, ...(grave ? { unforgivable: true } : {}), ...(total === null ? {} : { total }), ...(target !== null && (!value.includes('/') || /^\+/.test(value)) ? { bare: true } : {}) };
 }
 // "Affection 60, Trust 55 (childhood friends)", also as "+60", "[60]", "60/100", "Affection 60 and
 // Trust 55", with a reason behind each number, or with one after a dash or a comma.
-const START_ITEM = new RegExp(`^(?=.*\\p{L})(.{1,40}?)(?:\\s*[:=]\\s*|\\s+[-−–]\\s+|\\s+|(?=\\d))([+\\-−–]?)${NUMBER}(?:\\s*/\\s*\\d+(?:\\.\\d+)?)?\\s*%?$`, 'u');
+const START_ITEM = new RegExp(`^(?=.*\\p{L})(.{1,40}?)(?:\\s*(?:[:=→>]|->|=>)\\s*|\\s+[-−–]\\s+|\\s+|(?=\\d))([+\\-−–]?)${NUMBER}(?:\\s*/\\s*\\d+(?:\\.\\d+)?)?\\s*%?$`, 'u');
+// "about 20", "20-25", "twenty" and "20." are 20.
+const plainItem = part => numberAtEnd(part.replace(/[.!]+$/, '')).replace(/(?:[~≈]|\b(?:about|around|approximately|approx\.?|roughly|circa|ca\.|nearly|almost)\s)\s*(?=\d)/i, '').replace(/(\d)\s*(?:-|–|to)\s*\d+(\s*(?:\/\s*\d+)?\s*%?)$/, '$1$2');
 function knownValues(raw) {
-  const text = squash(raw).replace(/[[(]\s*([+\-−–]?\d+(?:\.\d+)?(?:\s*\/\s*\d+(?:\.\d+)?)?)\s*[\])]/g, ' $1'), values = [], notes = [], rest = [];
+  const text = squash(raw).replace(/[[(]\s*([+\-−–]?\d+(?:\.\d+)?(?:\s*\/\s*\d+(?:\.\d+)?)?)\s*[\])]/g, ' $1').replace(/^\s*[{[]([^{}[\]]*)[}\]]/, '$1'), values = [], notes = [], rest = [];
   let left = '';
-  // A bracket right after a number says why; any other belongs to the name of the tracker.
+  // A bracket right after a number, after another bracket or at the end says why; any other belongs to the name of the tracker.
   for (let at = 0; at < text.length; at++) {
-    if (text[at] !== '(' || !/\d\s*$/.test(left)) { left += text[at]; continue; }
+    if (text[at] !== '(') { left += text[at]; continue; }
     let end = at, depth = 0;
     for (; end < text.length; end++) if (text[end] === '(') depth++; else if (text[end] === ')' && --depth === 0) break;
+    if (!/(?:\d\s*%?|,)\s*$/.test(left) && !/^\W*$/.test(text.slice(end + 1))) { left += text[at]; continue; }
     notes.push(text.slice(at + 1, end)); left += ', '; at = end;
   }
-  left = left.replace(new RegExp(`(?<=\\d)\\s*?(?:${JOINED.source}|—|–|\\s-\\s)`, 'gu'), ', ');
-  for (const part of left.split(/\s*[,;|，、]\s*/)) {
-    const match = START_ITEM.exec(part);
+  left = left.replace(new RegExp(`(?<=\\d)\\s*?(?:${JOINED.source}|—|–|\\s-\\s|\\.\\s+(?=\\p{L}))`, 'gu'), ', ');
+  const parts = left.split(/\s*[,;|，、]\s*/).map(part => [part, plainItem(part)]);
+  // "20 Affection, 15 Trust", when no number stands behind its name.
+  const turned = !parts.some(([, part]) => START_ITEM.test(part));
+  for (const [part, plain] of parts) {
+    const match = START_ITEM.exec(turned ? plain.replace(/^([+\-−–]?\d+(?:\.\d+)?)\s+(\p{L}[\p{L}\p{M}' -]{0,38})$/u, '$2 $1') : plain), title = match ? null : /^(\p{L}[\p{L}\p{M}' -]{0,38}?)\s*[:=]?\s+(\p{L}[^\d]{0,40})$/u.exec(plain);
     if (match) values.push({ field: squash(match[1]), value: (/[-−–]/.test(match[2]) ? -1 : 1) * Number(match[3]) });
-    else if (part) rest.push(part);
+    else if (part) { rest.push(part); if (title) values.push({ field: squash(title[1]), title: squash(title[2]) }); }
   }
   const reason = [...new Set(notes)].join('; ') || rest.join(', ').replace(/^(?:reason|why|because)\b\s*[:=]?\s*/i, '');
-  return { values, reason: clip(realReason(reason), BONDS_LIMITS.reason) };
+  return { values: values.some(item => item.title === undefined) ? values : [], reason: clip(realReason(reason), BONDS_LIMITS.reason) };
 }
 
 // "Mira.Start: …", and "Mira.Known: …" as it was before 0.5.0.
-const START_LINE = /^(?:known|start|starts|starting|starts at|starting numbers|first impression|history)$/i;
-const PIECE = /^(\p{L}[\p{L}\p{M}' -]{0,38}?)\s*[:=]?\s*([+\-−–]?\d.*)$/u;
+const START = '(?:(?:known|starts?|starting|initial|first|beginning|begins?)(?: (?:at|with|from))?(?: (?:numbers?|values?|points?|scores?|levels?|impressions?|bonds?))?|first impression|history)';
+const START_LINE = new RegExp(`^${START}$`, 'i'), START_AFTER = new RegExp(`^(.{1,80}?)(?:['’]s)?\\s*(?:[-–—|→/(]\\s*)?(?<![\\p{L}\\p{N}])(?:${START}|new)\\)?$`, 'iu'), START_BEFORE = new RegExp(`^${START}\\s*[:=–—-]+\\s*(?=.*\\d)`, 'i');
+const LABEL = "\\p{L}[\\p{L}\\p{M}' -]{0,38}?", SIGNED = '[+\\-−–]\\s*\\d+(?:\\.\\d+)?', MORE = '\\s*(?:[(|,;:/—–→]|$|[-=]|\\.(?:\\s|$)|(?:major|unforgivable|because|for)\\b)';
+const PIECE = new RegExp(`^(${LABEL})\\s*[:=—→]?\\s*([+\\-−–]?\\d.*)$`, 'u'), TURNED = new RegExp(`^(${SIGNED})\\s+(?:in |to )?(${LABEL})(?=${MORE})(.*)$`, 'u');
+// "Status: friends (why)".
+const WORDS = new RegExp(`^(${LABEL})\\s*:\\s*(\\D.*)$`, 'u');
+const NAMED_PIECE = new RegExp(`^[^:.(\\d]{1,80}:\\s*${LABEL}\\s*[:=]?\\s*${SIGNED}`, 'u');
+// Where one more change begins on the same line: "…, Affection +1", "…) | Tomas.Trust: -1".
+const NEXT = new RegExp(`(?:\\s*[|;,、/]|(?<=\\)))\\s*(?:(?:and|&)\\s+)?(?=(?:[^\\s.:|;,()][^.:|;,()]{0,60}[.:]\\s*)?${LABEL}\\s*[:=]?\\s*${SIGNED}${MORE})`, 'gu');
+const NEXT_TOTAL = new RegExp(`\\s*[|;,、]\\s*(?=[\\p{Lu}\\p{Lo}][\\p{L}\\p{M}' -]{0,38}?\\s*[:=—→]?\\s*\\d+(?:\\.\\d+)?${MORE})`, 'gu');
+const NEXT_TURNED = new RegExp(`(?:\\s*[|;,、/]|(?<=\\)))\\s*(?:(?:and|&)\\s+)?(?=${SIGNED}\\s+${LABEL}${MORE})`, 'gu');
+// "… | Status: friends": a tracker kept in words after another one.
+const NEXT_WORDS = /\s*[|;]\s*(?!(?:reason|why|cause|because|note)\b)(?=\p{Lu}[\p{L}\p{M}' -]{0,38}?\s*:\s*\S)/giu;
+// The parts of a line, cut where a pattern says so, but never inside a bracket.
+function cutAt(text, pattern) {
+  let depth = 0;
+  const open = [...text].map(letter => { if (letter === '(') return depth++ ? '·' : letter; if (letter === ')' && depth) return --depth ? '·' : letter; return depth ? '·'.repeat(letter.length) : letter; }).join(''), parts = [];
+  let from = 0;
+  for (const match of open.matchAll(pattern)) { if (match.index === 0) continue; parts.push(text.slice(from, match.index).trim()); from = match.index + match[0].length; }
+  parts.push(text.slice(from).trim());
+  return parts.filter(Boolean);
+}
+// "Mira Trust +2 (why)", "Mira | Trust | +2 | why": a change without its colon. "Mira.Trust (+2): why" the same.
+const NO_COLON = /^([^:：]{2,100}?)(?:\s*(?:[|=,;→]|->|=>)\s*|\s+|(?<=[)\]]))(?=(?:[+−]\s*\d|[-–]\d)\d*(?:\.\d+)?(?![\p{L}\d]))/u;
+const IN_BRACKETS = /^([^:：+\d]{2,100}?)\s*[([]\s*([+\-−–]\s*\d+(?:\.\d+)?)\s*[)\]]\s*[:：,–—-]*\s*(.*)$/u;
+const AMOUNT_FIRST = /^["'“‘([]?\s*(?:[+\-−–]?\s*\d|(?:major|unforgivable|plus|minus|up|down|increase|decrease|rose|fell|raised|lowered)\b|[▲▼↑↓⬆⬇])/iu;
+// Words that head a list, and nobody's name.
+const NO_HEAD = /^(?:(?:current |new |updated )?(?:bonds?|standing|trackers?|feelings?|relationships?)(?: (?:changes?|updates?|tracking))?|changes?|updates?|notes?|reasons?|summary|(?:new |other )?(?:characters?|people|npcs?)|moved?|moves)$/i;
+// "Name: Mira", "Field: Trust", "Change: +2": a change as a sheet of its own.
+const SHEET_LINE = /^(?:(?:name|character|npc|person|who)\s*[:：]\s*([^:：.|]{1,60}|[^:：.|]{1,8}\.[^:：.|]{1,50})|(?:field|tracker|bond|stat)\s*[:：]\s*([^:：.|]{1,40}))$/i, STEP_LABEL = /^(?:change|value|new value|delta|amount|points?)\s*[:：=]\s*/i;
+const REASON_LINE = /^(?:(?:reason|why|cause)\s*[:：-]\s*(.+)|(?:[-–—>→]+\s*)?(because\s.+)|\((.+)\)\.?)$/i;
+const OWN_LINE = /^[^:：=+\-−–(（.．\d|]{1,40}?\s*[:：=|]?\s*[+\-−–]?\s*\d/u;
 function bondOps(body, dropped) {
   const ops = [];
   // "Mira:" on a line of its own, with her fields on the lines below it, or "Mira.Start:" with her first numbers.
@@ -365,73 +418,126 @@ function bondOps(body, dropped) {
     if (!same) ops.push({ op: 'known', name, values, reason });
     else { same.values.push(...values); if (reason && !same.reason.includes(reason)) same.reason = clip([same.reason, reason].filter(Boolean).join('; '), BONDS_LIMITS.reason); }
   };
-  for (const line of body.split('\n')) {
-    let clean = plainLine(line);
-    if (!clean || UNCHANGED.test(clean)) continue;
-    const head = /^([^:：]{1,80}?)\s*[:：]$/.exec(clean);
+  // whole: a name and a tracker with no dot between them; which is which the chat's own trackers say.
+  const push = (name, field, value, whole = '', text = false) => {
+    const change = changeValue(value);
+    if (change.delta === null && change.target === null && !change.unforgivable && (whole && !text || !change.text)) return false;
+    ops.push({ op: 'change', name: clip(name, BONDS_LIMITS.name), field, ...change, ...(whole ? { whole: clip(whole, BONDS_LIMITS.name + BONDS_LIMITS.field) } : {}) });
+    return true;
+  };
+  const read = clean => {
+    const bracketed = IN_BRACKETS.exec(clean);
+    if (bracketed) clean = `${bracketed[1]}: ${bracketed[2]} ${/^\(/.test(bracketed[3]) ? bracketed[3] : bracketed[3] ? `(${bracketed[3]})` : ''}`;
+    else clean = clean.replace(NO_COLON, '$1: ').replace(/^([^:：=]{2,100}?)\s*=\s*(?=\d)/, '$1: ');
+    const match = /^([^:：]{1,120}?)\s*[:：]\s*(.*)$/.exec(clean);
+    if (!match) { dropped.count++; return; }
+    if (nameLine(clean)) return;
+    // A name stays as it is written: "エミリア（幼少）" is the person the World State lists.
+    const key = squash(match[1].replace(/[[\]]/g, '').replace(/[.．\s]+$/, '')), value = squash(plainWidth(match[2]));
+    if (!value || UNCHANGED.test(value)) return;
+    const dot = Math.max(key.lastIndexOf('.'), key.lastIndexOf('．'));
+    const rest = (parts, name, whole) => { for (const part of parts) if (/^[^:(\d]*[.．]/.test(part) || NAMED_PIECE.test(part)) read(part); else { const piece = PIECE.exec(part) ?? WORDS.exec(part); if (!piece || !push(name, squash(piece[1]), piece[2], whole)) dropped.count++; } };
+    if (dot > 0) {
+      const name = squash(key.slice(0, dot)), field = squash(plainWidth(key.slice(dot + 1)));
+      if (!name || !field || PLACEHOLDER_NAMES.has(name.toLowerCase())) return;
+      if (START_LINE.test(field)) {
+        const known = knownValues(value);
+        if (known.values.length) start(clip(name, BONDS_LIMITS.name), known);
+        else if (!/^(?:none|no|not|unknown|tbd|later)\b/i.test(value)) dropped.count++;
+        return;
+      }
+      const parts = (!AMOUNT_FIRST.test(value) ? [value] : /^\d/.test(value) ? cutAt(value, NEXT).flatMap(part => cutAt(part, NEXT_TOTAL)) : cutAt(value, NEXT)).flatMap(part => cutAt(part, NEXT_WORDS));
+      if (!push(name, field, parts[0])) dropped.count++;
+      rest(parts.slice(1), name);
+      return;
+    }
+    if (PLACEHOLDER_NAMES.has(key.toLowerCase())) return;
+    // "Rem (start): Affection 20", "Rem: Start: Affection 20" and "Start: Rem | Affection 20".
+    const after = START_AFTER.exec(key), named = START_LINE.test(key) ? /^([^\d|:,;(]{2,60}?)\s*(?:[|:,;–—]|->|→)\s*(.+)$/u.exec(value) : null;
+    const [who, numbers] = named ? [named[1], named[2]] : after ? [after[1], value] : START_BEFORE.test(value) ? [key, value.replace(START_BEFORE, '')] : [];
+    if (who && !PLACEHOLDER_NAMES.has(who.toLowerCase())) {
+      const known = knownValues(numbers);
+      if (known.values.length) { start(clip(who, BONDS_LIMITS.name), known); return; }
+    }
+    if (AMOUNT_FIRST.test(value) && !TURNED.test(value)) {
+      const parts = cutAt(value, NEXT);
+      if (!push(key, '', parts[0], key)) dropped.count++;
+      rest(parts.slice(1), key, key);
+      return;
+    }
+    // "Mira: Affection +2 (reason) | Trust -1 (reason)", as the original Bonds lines read.
+    let any = false;
+    const from = ops.length;
+    for (const cut of cutAt(value, TURNED.test(value) ? NEXT_TURNED : NEXT).flatMap(part => cutAt(part, NEXT_TOTAL))) {
+      if (/^[^:(\d]*[.．]\s*\p{L}/u.test(cut) && /[+\-−–]\s*\d/.test(cut)) { read(cut); any = true; continue; }
+      const parts = [];
+      for (const part of cut.split(/\s*[|;]\s*/)) {
+        const last = parts.at(-1) ?? '';
+        // "Trust +4 (he smiled; a little)" and "Trust +4 | major | reason" are one change.
+        if (last && !PIECE.test(part) && (last.split('(').length > last.split(')').length || !last.includes('(') || /^(?:major|unforgivable)\b/i.test(part))) parts[parts.length - 1] += `; ${part}`;
+        else parts.push(part);
+      }
+      for (const part of parts) {
+        const piece = PIECE.exec(part) ?? (([all, amount, label, after] = []) => all && [all, label, `${amount}${after}`])(TURNED.exec(part) ?? undefined);
+        if (piece && /\d/.test(piece[2])) any = push(key, squash(piece[1]), piece[2]) || any;
+      }
+    }
+    // Only where they stand, without a word of why: the record itself, said again.
+    if (ops.slice(from).every(op => op.op === 'change' && op.delta === null && !op.reason && !op.unforgivable)) ops.length = from;
+    // "Mira’s Status: friends (why)" and "Mira: Status: friends (why)", for a tracker kept in words.
+    const said = any ? null : WORDS.exec(value);
+    if (said) push(key, squash(said[1]), said[2]); else if (!any && (!/\s/.test(key) || !push(key, '', value, key, true))) dropped.count++;
+  };
+  const rows = body.split('\n').map(plainRow).filter(Boolean);
+  let before = 0, open = '';
+  for (const [n, row] of rows.entries()) {
+    let clean = row;
+    // "Mira.Trust:" with its change on the line below, or "Mira.Nicknames:" with a list there.
+    if (open && !/^[^(\d]*[:：]/.test(clean)) {
+      const list = [];
+      if (!AMOUNT_FIRST.test(plainWidth(clean))) for (let i = n; i < rows.length && !/[:：|]/.test(rows[i]) && !NO_COLON.test(rows[i]) && list.length < 12; i++) { list.push(rows[i]); rows[i] = ''; }
+      clean = `${open}: ${list.length ? list.join(', ') : clean}`;
+    }
+    else if (open && STEP_LABEL.test(clean)) clean = `${open}: ${clean.replace(STEP_LABEL, '')}`;
+    open = '';
+    if (!clean) continue;
+    const label = SHEET_LINE.exec(clean);
+    if (label?.[1] && !/\d/.test(label[1])) { group = PLACEHOLDER_NAMES.has(label[1].toLowerCase()) ? '' : label[1]; starting = false; continue; }
+    if (label?.[2] && group) { open = `${group}.${label[2]}`; continue; }
+    if (UNCHANGED.test(clean) || saysNoNews(clean) || /^recent\s*:\s*(?:reply \d|earlier\b)/i.test(clean)) continue;
+    // The reason of the line above, on a line of its own.
+    const why = REASON_LINE.exec(clean), last = ops.at(-1);
+    if (why && last && !last.reason && ops.length > before) { last.reason = clip(realReason(why[1] ?? why[2] ?? why[3]), BONDS_LIMITS.reason); continue; }
+    if (why?.[3]) clean = why[3].trim();
+    const next = rows[n + 1] ?? '', named = clean.replace(/^\[(.+)\]$/, '$1').trim();
+    const head = /^([^:：]{1,80}?)\s*[:：]$/.exec(clean) ?? (/^["“'‘]?[\p{Lu}\p{Lo}][^:：=|;!?\d+]{0,60}$/u.test(named) && named.split(/\s+/).length <= 6 && (OWN_LINE.test(plainWidth(next)) || START_LINE.test(next.replace(/[:：].*$/, ''))) ? [named, named] : null);
     if (head) {
       const of = /^(.+?)\s*[.．]\s*([^.．]+)$/.exec(head[1]);
       if (group && START_LINE.test(head[1])) { starting = true; continue; }
       starting = !!of && START_LINE.test(of[2]);
+      if (of && !starting && /[:：]$/.test(clean)) open = head[1];
       group = starting ? of[1] : head[1];
-      if (PLACEHOLDER_NAMES.has(group.toLowerCase())) group = '';
+      if (PLACEHOLDER_NAMES.has(group.toLowerCase()) || NO_HEAD.test(group)) group = '';
       continue;
     }
+    before = ops.length;
+    let grouped = false;
     if (group && starting) {
       // A change with its sign, below the first numbers, is a change.
       const signed = /^[^\d(（]*[+\-−–]\s*\d/.test(plainWidth(clean)) && ops.some(op => op.op === 'known' && op.name === clip(group, BONDS_LIMITS.name));
       const known = signed || /^[^:：\d]*[.．]/.test(clean) || nameLine(clean) ? null : knownValues(plainWidth(clean));
-      if (known?.values.length) { start(clip(group, BONDS_LIMITS.name), known); continue; }
+      if (known?.values.length) { start(clip(group, BONDS_LIMITS.name), known); before = ops.findIndex(op => op.op === 'known' && op.name === clip(group, BONDS_LIMITS.name)); continue; }
       starting = false;
     }
     if (group && !nameLine(clean)) {
-      const own = /^([^:：=+\-−–(（.．\d]{1,40}?)\s*(?:[:：=]\s*|(?=[+\-−–]\s*\d))(.+)$/u.exec(clean);
-      if (own && (START_LINE.test(own[1]) || !PIECE.test(plainWidth(own[2])))) clean = `${group}.${own[1]}: ${own[2]}`;
+      const own = /^([^:：=+\-−–(（.．\d|]{1,40}?)\s*(?:[:：=|]\s*|(?=[+\-−–]\s*\d)|(?<=\s)(?=\d))(.+)$/u.exec(clean);
+      if (own && (START_LINE.test(own[1]) || !PIECE.test(plainWidth(own[2])))) { clean = `${group}.${own[1]}: ${own[2]}`; grouped = true; }
       else group = '';
     }
-    const match = /^([^:：]{1,120}?)\s*[:：]\s*(.*)$/.exec(clean);
-    if (!match) { dropped.count++; continue; }
-    if (nameLine(clean)) continue;
-    // A name stays as it is written: "エミリア（幼少）" is the person the World State lists.
-    const key = squash(match[1]), value = squash(plainWidth(match[2]));
-    if (!value || UNCHANGED.test(value)) continue;
-    const dot = Math.max(key.lastIndexOf('.'), key.lastIndexOf('．'));
-    if (dot > 0) {
-      const name = squash(key.slice(0, dot)), field = squash(plainWidth(key.slice(dot + 1)));
-      if (!name || !field || PLACEHOLDER_NAMES.has(name.toLowerCase())) continue;
-      if (START_LINE.test(field)) {
-        const known = knownValues(value);
-        if (known.values.length) start(clip(name, BONDS_LIMITS.name), known);
-        else dropped.count++;
-        continue;
-      }
-      const change = changeValue(value);
-      if (change.delta === null && change.target === null && !change.text) { dropped.count++; continue; }
-      ops.push({ op: 'change', name: clip(name, BONDS_LIMITS.name), field, ...change });
-      continue;
-    }
-    // "Mira: Affection +2 (reason) | Trust -1 (reason)", as the original Bonds lines read.
-    if (PLACEHOLDER_NAMES.has(key.toLowerCase())) continue;
-    let any = false;
-    const from = ops.length, parts = [];
+    read(clean);
+    if (grouped) for (const op of ops.slice(before)) if (op.op === 'change') op.grouped = true;
     // "Trust +2, Affection +1 (you helped her)" is two changes with one reason.
-    const apart = value.replace(/([+\-−–]\s*\d+(?:\.\d+)?)\s*[,、]\s*(?=\p{L}[\p{L}\p{M}' -]{0,38}?\s*[:=]?\s*[+\-−–]\s*\d)/gu, '$1 | '), shared = apart !== value;
-    for (const part of apart.split(/\s*[|;]\s*/)) {
-      const last = parts.at(-1) ?? '';
-      // "Trust +4 (he smiled; a little)" and "Trust +4 | major | reason" are one change.
-      if (last && !PIECE.test(part) && (last.split('(').length > last.split(')').length || !last.includes('(') || /^(?:major|unforgivable)\b/i.test(part))) parts[parts.length - 1] += `; ${part}`;
-      else parts.push(part);
-    }
-    for (const part of parts) {
-      const piece = PIECE.exec(part);
-      if (!piece) continue;
-      const change = changeValue(piece[2]);
-      if (change.delta === null && change.target === null) continue;
-      ops.push({ op: 'change', name: clip(key, BONDS_LIMITS.name), field: squash(piece[1]), ...change });
-      any = true;
-    }
-    if (shared) for (let i = ops.length - 2; i >= from; i--) ops[i].reason ||= ops[i + 1].reason;
-    if (!any) dropped.count++;
+    for (let i = ops.length - 2; i >= before; i--) if (ops[i].op === 'change' && ops[i + 1].op === 'change' && !ops[i].reason && ops[i + 1].reason) { ops[i].reason = ops[i + 1].reason; ops[i].shared = true; }
   }
   return ops;
 }
@@ -531,11 +637,50 @@ export function findPerson(people, name) {
   const same = people.filter(person => sameOne(person.name, name));
   return same.length === 1 ? same[0] : null;
 }
+// Which trackers a line means: "Trust", "Trust in Kai", "Trust level", or each of "Trust & Affection".
+const ABOUT = /\s+(?:(?:level|meter|score|points?|value|change|toward|towards)\b.*|(?:in|for|of|with) \S.*)$/i, MARKED = /^(?:major|unforgivable)\s+|\s*[([]?\b(?:major|unforgivable)\b[)\]]?$/gi;
+function fieldsSaid(fields, said) {
+  const own = findField(fields, said) ?? findField(fields, said.replace(MARKED, '')) ?? findField(fields, said.replace(ABOUT, ''));
+  if (own) return [own];
+  const each = said.split(/\s*[,，、/&+|]\s*|\s+(?:and|und|et|y|e|и|і|i)\s+/u).map(part => findField(fields, part));
+  return each.length > 1 && each.every(Boolean) ? [...new Set(each)] : [];
+}
+// The name and the tracker of "Mira Trust", "Mira’s Trust", "Mira → Trust" or "Trust (Mira)", by the trackers there are.
+const EDGE = /^[\s([|>:.,;–—-]+|[\s.,:;|/([\\>=–—→-]+$/gu;
+function apartFrom(fields, whole) {
+  const said = squash(whole).replace(MARKED, '').replace(/[)\]]+$/, '');
+  const labels = fields.flatMap(field => [field.label, ...(field.was ?? [])].map(label => [label, field])).sort((a, b) => b[0].length - a[0].length);
+  for (const [label, field] of labels) {
+    const own = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const found = new RegExp(`^(.+?)(?:['’]s)?[\\s.,:;|/([>=–—→-]+${own}$`, 'iu').exec(said) ?? new RegExp(`^${own}[\\s.,:;|/([>=–—→-]+(?:(?:of|from|for)\\s+)?(.+)$`, 'iu').exec(said);
+    const name = found && found[1].replace(EDGE, '').replace(/\s+(?:both|each|all|alike)$/i, '');
+    if (name && /\p{L}/u.test(name) && !PLACEHOLDER_NAMES.has(name.toLowerCase())) return { name, field };
+  }
+  return null;
+}
+const SHORT_TITLE = /^(?:dr|mr|mrs|ms|st|prof|lt|capt|sgt|sr|fr|cmdr|gen|col|maj)$/i;
+// One line of a reply for each tracker it means.
+function eachTracker(fields, op) {
+  if (op.op !== 'change' || typeof op.name !== 'string' || typeof op.field !== 'string') return [op];
+  let name = op.name, said = op.field;
+  const whole = typeof op.whole === 'string' ? apartFrom(fields, op.whole) : null;
+  if (whole) { name = whole.name; if (!said) said = whole.field.label; }
+  let found = said ? fieldsSaid(fields, said) : [];
+  // "Trust: Mira +2 (why), Tomas +1 (why)".
+  if (!found.length && said && !whole && (op.delta !== null || op.target !== null) && /^[\p{Lu}\p{Lo}]/u.test(said)) { found = fieldsSaid(fields, op.name); if (found.length) name = said; }
+  if (!found.length && said && !whole) {
+    // "Dr. Mira Trust" and, below another heading, "Mira Trust".
+    const own = apartFrom(fields, said);
+    if (own) { name = SHORT_TITLE.test(op.name) ? `${op.name}. ${own.name}` : op.grouped ? own.name : `${op.name}.${own.name}`; found = [own.field]; }
+  }
+  return found.length ? found.map(field => ({ ...op, name, field: findField(fields, said.replace(MARKED, '')) === field ? said : field.label })) : [{ ...op, name }];
+}
 // "Everyone" is nobody in particular.
 const EVERYONE = /^(?:(?:every(?:one|body)|all|both|others?|the (?:others|group|party|crowd))(?: (?:else|present|here|of (?:them|you)))?|they|them|alle|beide|tous|toutes|tout le monde|tod[oa]s|ambos|ambas|tutti|entrambi|wszyscy|obaj|все|оба|всі|herkes|hepsi|semua|大家|所有人|全员|全員|皆|みんな|二人とも|모두|둘 다)$/iu;
 // The people a name on a line means: usually one, or each of "Mira, Tomas" and "Mira and Tomas"
 // when nobody goes by the whole of it, as the World State reads them (its eachName).
 function eachName(people, name, known) {
+  if (isNobody(name)) return [];
   if (nearPerson(people, name) || /[()（）]/.test(name)) return [name];
   if (EVERYONE.test(name)) return [];
   const parts = presentNames(name.replace(/^both\s+/i, '').replace(new RegExp(JOINED, 'gu'), ', ').replace(/\s*\+\s*/g, ', '));
@@ -605,7 +750,7 @@ export function projectBonds(stored, replies, { fields = [], absorbed = [], tail
     } else {
       // Starting numbers on lines of their own are one first impression.
       const first = entry.kind === 'known' && person.log.at(-1);
-      if (first && first.kind === 'known' && first.at === entry.at) { first.text = clip([first.text, entry.text].filter(Boolean).join(', '), BONDS_LIMITS.starts); if (first.reason === FIRST) first.reason = entry.reason; }
+      if (first && first.kind === 'known' && first.at === entry.at) { first.text = clip([first.text, entry.text].filter(Boolean).join(', '), BONDS_LIMITS.starts); if (first.reason === FIRST) first.reason = entry.reason; else if (entry.reason !== FIRST && !first.reason.includes(entry.reason)) first.reason = clip(`${first.reason}; ${entry.reason}`, BONDS_LIMITS.reason); }
       else person.log.push(entry);
     }
     trimLog(person.log);
@@ -628,11 +773,18 @@ export function projectBonds(stored, replies, { fields = [], absorbed = [], tail
   // One line about several people is a line about each of them.
   const recorded = name => findPerson(view.people, name) ?? findPerson(view.people, book.of(name));
   const eachOp = op => {
-    if (!op || typeof op.name !== 'string') return [];
     if (op.op === 'named' || isPlayer(op.name)) return [op];
     const names = eachName(view.people, op.name, name => isPlayer(name) || !!recorded(name));
     if (!names.length) view.dropped++;
     return names.length === 1 ? [{ ...op, name: names[0] }] : names.filter(name => !isPlayer(name)).map(name => ({ ...op, name }));
+  };
+  // The same line twice in one reply is said twice, not done twice.
+  let place = -1, before = new Set();
+  const again = (index, op) => {
+    if (index !== place) { place = index; before = new Set(); }
+    if (op.op !== 'change' || !op.reason) return false;
+    const line = JSON.stringify([fold(op.name), fold(op.field), op.delta, op.target, op.total, op.reason]);
+    return before.has(line) || !before.add(line);
   };
   for (const reply of list) {
     if (!reply || skip.has(reply.key) || !Array.isArray(reply.ops) || !Number.isSafeInteger(reply.index) || reply.index < 0) continue;
@@ -642,7 +794,8 @@ export function projectBonds(stored, replies, { fields = [], absorbed = [], tail
     // A new version of the last reply the author took in: its changes were already counted.
     if (reply.index === replacedAt) { if (reply.ops.some(op => op?.op !== 'named')) event('replaced', at); continue; }
     let changed = false;
-    for (const line of startsFirst(reply.ops)) for (const op of eachOp(line)) {
+    for (const line of startsFirst(reply.ops).filter(op => op && typeof op.name === 'string').flatMap(op => eachTracker(tracked, op))) for (const op of eachOp(line)) {
+      if (again(reply.index, op)) continue;
       if (isPlayer(op.name)) { if (op.op !== 'named') view.dropped++; continue; }
       if (op.op === 'named') {
         if (typeof op.to !== 'string' || isPlayer(op.to)) continue;
@@ -674,9 +827,10 @@ export function projectBonds(stored, replies, { fields = [], absorbed = [], tail
         if (fresh && view.people.some(other => sameOne(other.name, op.name))) { event('known-late', at); continue; }
         const set = [], given = new Set();
         let late = false;
-        for (const item of Array.isArray(op.values) ? op.values : []) {
-          const field = findField(tracked, item.field);
-          if (!field || !numeric(field) || !finite(item.value) || given.has(field)) continue;
+        for (let item of Array.isArray(op.values) ? op.values : []) {
+          const field = findField(tracked, item.field) ?? findField(tracked, String(item.field).replace(ABOUT, ''));
+          if (!field || !numeric(field) || given.has(field)) continue;
+          if (!finite(item.value)) { if (field.type !== 'standing' || typeof item.title !== 'string') continue; item = { ...item, value: titleNumber(item.title, field.titles, 0) }; if (item.value === null) continue; }
           const moved = fresh ? null : valueOf(person, field);
           if (moved !== null && !unstarted(person, field)) { late = true; continue; }
           given.add(field); set.push(startAt(person, field, item.value));
@@ -691,7 +845,9 @@ export function projectBonds(stored, replies, { fields = [], absorbed = [], tail
           continue;
         }
         enter();
-        note(person, { at, kind: 'known', field: '', text: set.join(', '), reason: op.reason || FIRST });
+        // "Standing 25 (Familiar)" says the number again, not why.
+        const titles = tracked.find(field => field.type === 'standing')?.titles, why = titles ? op.reason.split('; ').filter(part => !isTitle(part, titles)).join('; ') : op.reason;
+        note(person, { at, kind: 'known', field: '', text: set.join(', '), reason: why || FIRST });
         person.updatedAt = at; changed = true;
         continue;
       }
@@ -712,7 +868,8 @@ export function projectBonds(stored, replies, { fields = [], absorbed = [], tail
       // Nothing unforgivable is a great deed.
       const major = (op.major || marked) && (grave || !gravely);
       // A title is no reason: "35 (Familiar)" only says it again.
-      const reason = overall && isTitle(op.reason, field.titles) ? '' : op.reason, total = overall ? op.total ?? op.target : op.target;
+      const reason = isTitle(op.reason, tracked.find(item => item.type === 'standing')?.titles) && (overall || op.shared) ? '' : op.reason;
+      const total = !overall ? op.target : op.total ?? op.target ?? (op.delta === null && op.text ? titleNumber(op.text.split(/->|=>|[→⇒]|\bto\b/).at(-1), field.titles, valueOf(person, field) ?? 0) : null);
       if (op.delta === null && total === null && !grave) { view.dropped++; continue; }
       // A total for a tracker nobody has given them yet is where they start.
       const known = valueOf(person, field), current = known ?? 0;
@@ -725,7 +882,7 @@ export function projectBonds(stored, replies, { fields = [], absorbed = [], tail
         continue;
       }
       // What cannot be forgiven has one size, whatever number stands beside it.
-      const requested = grave ? -Math.max(1, Math.abs(op.delta ?? 0)) : overall ? askedStanding({ ...op, major }, current) : round1(op.delta ?? (op.bare && isStep(field, current, op.target) ? op.target : op.target - current));
+      const requested = grave ? -Math.max(1, Math.abs(op.delta ?? 0)) : overall ? askedStanding({ ...op, total: op.total ?? (op.delta === null && op.target === null ? total : null), major }, current) : round1(op.delta ?? (op.bare && isStep(field, current, op.target) ? op.target : op.target - current));
       if (!requested) continue;
       if (!reason) { if (!quiet(field)) view.unexplained++; continue; }
       const result = countedChange({ field, current, requested, major, unforgivable: grave, log: person.log, at });
@@ -950,7 +1107,7 @@ export function bondsPrompt(view, { user = '', present = [], naming = false, at 
     ] : []),
     ...(overall ? standingMoves(overall, name) : []),
     ...(counted.length < fields.length ? ['- A tracker kept in words is written once the story shows it, and again only when it changes, with the reason.'] : []),
-    `When something changed, add this ${BLOCK_PLACEMENT}, one line for each change, with the reason in brackets:`,
+    `When something changed, add this ${BLOCK_PLACEMENT}, one line for each character and tracker that moved, with the reason in brackets:`,
     '<!--',
     '<Bonds_Update>',
     ...(counted.length ? [`Name.Start: ${first} (why these numbers fit them)`, 'Name.Field: +1 (what in this reply moved them)'] : []),

@@ -90,7 +90,7 @@ export function attachWriting({ getContext, currentScope, storage, isReleaseSele
   }
   function findings(v, chat, skip, window = writingWindow(v?.['writing.window'])) {
     const ignore = Array.isArray(v?.['writing.ignore']) ? v['writing.ignore'] : [];
-    return scanWriting(read(chat, { skip, window, tags: customBlockTags(v) }), { names: chatNames(getContext()), ignore });
+    return scanWriting(read(chat, { skip, window, tags: customBlockTags(v) }), { names: chatNames(getContext()), ignore, player: String(getContext().name1 ?? '').slice(0, 80) });
   }
   // The note this reply should see. A swipe or regeneration replaces the
   // last reply, so that reply is not read; nor is anything when the player's

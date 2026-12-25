@@ -11,7 +11,9 @@ const NUMBERS = { ground: 1, first: 1, main: 1, entry: 1, second: 2, third: 3, f
 const FLOOR = '(?:floor|storey|story|level)';
 const NAMED = new RegExp(`\\b(${Object.keys(NUMBERS).join('|')})[\\s-]+${FLOOR}\\b`);
 const NTH = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)[\\s-]+${FLOOR}\\b`);
-const AFTER = new RegExp(`\\b${FLOOR}\\s+(\\d{1,2}|${Object.keys(NUMBERS).slice(-10).join('|')})\\b`);
+// "2F" and "floor: 2" as well.
+const SHORT = /(?:^|[^\p{L}\p{N}])(\d{1,2})\/?f(?![\p{L}\p{N}])/u;
+const AFTER = new RegExp(`\\b${FLOOR}\\s*:?\\s+(\\d{1,2}|${Object.keys(NUMBERS).slice(-10).join('|')})\\b`);
 const inRange = level => Math.max(LEVEL_RANGE.lowest, Math.min(LEVEL_RANGE.highest, level));
 // The floor a location line names: a number (1 is the ground floor, -1 the
 // basement), 'up', 'down' or 'top' when it only says that much, or null.
@@ -25,7 +27,8 @@ export function readFloor(text, up = false) {
   if (/\bsub-?basement\b/.test(line)) return -2;
   if (new RegExp(`\\b(?:basement|cellar|underground|subterranean|lowest)[\\s-]+${FLOOR}\\b|\\b(?:in|to) the basement\\b|(?:^|[,;>/|→-]\\s*)(?:the\\s+)?(?:basement|cellars?|underground)\\s*(?:$|[,;>/|→-])`).test(line)) return -1;
   const named = NAMED.exec(line), nth = NTH.exec(line), after = AFTER.exec(line);
-  const above = up ? 1 : 0;
+  const above = up ? 1 : 0, short = !named && !nth && !after && SHORT.exec(line);
+  if (short) return inRange(Number(short[1]) || 1);
   if (named) return inRange(NUMBERS[named[1]] + (/^(?:ground|main|entry)$/.test(named[1]) ? 0 : above));
   if (nth || after) { const value = (nth || after)[1], level = NUMBERS[value] ?? Number(value); return level > 0 ? inRange(level + above) : 1; }
   if (new RegExp(`\\b(?:top|topmost|uppermost|highest)[\\s-]+${FLOOR}\\b`).test(line)) return 'top';

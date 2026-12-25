@@ -459,3 +459,35 @@ test('Good prose stays free of reminders, terse chats and whole repeated lines d
   // An ignored phrasing that shifts by a few words stays ignored.
   assert.equal(has(scanWriting(thrice('*Light pools on the old wooden desk between them.*'), { ignore: ['phrase:lantern light pools on the old wooden desk'] }), 'phrase'), false);
 });
+
+test('A habit is the same habit in other words; plain sentences are none', () => {
+  const found = (line, kinds = ['cliche', 'tell', 'contrast', 'handoff']) => scanWriting([1, 3, 5].map(i => reply(i, `*${line}* "All right then." *Door number ${i} stands open.*`))).filter(item => kinds.includes(item.kind)).map(item => item.key);
+  for (const [key, lines] of Object.entries({
+    'tell:raises an eyebrow': ['He arches a brow.', 'One eyebrow rises.', 'She cocks an eyebrow.', 'Her eyebrows shoot up.'],
+    'tell:sighs': ['With a sigh, she sits.', 'She heaves a sigh.', 'She lets out a long, tired sigh.', 'Sighing, she turns.'],
+    'tell:crosses arms': ['She folds her arms.', 'Her arms cross over her chest.'],
+    'tell:clenches fists': ['He balls his hands into fists.', 'His hands curl into fists.'],
+    'tell:bites a lip': ['She chews her lower lip.', 'She bites her bottom lip.'],
+    'tell:knuckles whiten': ['Her knuckles turn white.', 'He holds it white-knuckled.'],
+    'tell:eyes widen': ['Her eyes widen.', 'His eyes go wide.'],
+    'cliche:heart pounding': ['His heart is racing.', 'Her heart was pounding.', 'His heart skips a beat.'],
+    'cliche:a breath they didn’t know they were holding': ['She lets out a breath she hadn’t realized she was holding.', 'He frees a breath he didn’t know he’d been holding.'],
+    'cliche:a smile that doesn’t reach the eyes': ['The smile does not reach her eyes.', 'A smile that never reaches his eyes.'],
+    'cliche:something flickers in their eyes': ['Something unreadable flickers across his face.', 'A flash of anger crosses his features.'],
+    'cliche:voice laced with': ['Her voice is laced with concern.', 'His voice drips with sarcasm.'],
+    'contrast:all': ['Not anger. Grief.', 'She doesn’t just walk; she glides.', 'It wasn’t the cold that made him shake; it was the silence.', 'He does not shout. He does not need to.'],
+  })) for (const line of lines) assert.ok(found(line).includes(key), `${key}: ${line}`);
+  for (const line of ['He raises his sword, brow furrowed.', 'She raises a hand to her brow.', 'He tucks a pencil behind his ear.', 'Smoke hangs in the air.', 'The air is thick with smoke.', 'Two swallows circle the tower.', 'He counts every beat of the drum.', 'It was not long before he saw that the gate was open. It was dark inside.',
+    'She does not answer. She looks at the map.', 'Not today. Tomorrow, maybe.', 'He eats more bread than soup.', 'A sparrow crosses her path.', 'Something in the engine shifts gears.']) assert.deepEqual(found(line), [], line);
+});
+
+test('The turn is handed back by name too, and hesitations have more than one spelling', () => {
+  const ends = (ending, player = 'Kai Ren') => scanWriting([1, 3].map(i => reply(i, `*Rain falls on door ${i}.*\n\n${ending}`)), { names: [player, 'Mira'], player }).some(item => item.kind === 'handoff');
+  for (const ending of ['"Your move, hero."', '"The choice is yours, Kai."', '"It’s up to you."', '*What will Kai do next?*', '*What does Kai Ren do?*', '*The choice is Kai’s.*', '*All eyes turn to Kai.*', '*He watches you expectantly.*', '*What happens next is up to you.*']) assert.equal(ends(ending), true, ending);
+  for (const ending of ['"What will it be, ale or wine?"', '"It’s up to you, not me."', '*All eyes turn to the door.*', '*What will Mira do next?*', '"What do you do for a living?"', '*She waits for the kettle.*']) assert.equal(ends(ending), false, ending);
+  const opens = say => scanWriting([1, 3, 5].map(i => reply(i, `"${say}" *Rain falls on door ${i}.*`))).some(item => item.kind === 'dialogue-opening');
+  for (const say of ['W-wait, what?', 'Oh, wait, really?', 'Hold on a second, what?', 'Wait. What?']) assert.equal(opens(say), true, say);
+  for (const say of ['Wait for me at the gate.', 'Hold on to the rope.', 'No, wait. Sit down.', 'Wait. Papers first.']) assert.equal(opens(say), false, say);
+  // A long line does not hold a reply up.
+  for (const part of ['a shiver ', 'something in her ', 'not a ', 'raises an ', 'let out a long, ', 'it was not the ', 'tucks her ']) { const from = performance.now(); scanWriting([1, 3, 5].map(i => reply(i, `*${part.repeat(3000)}.*`)), { player: 'Kai Ren' }); assert.ok(performance.now() - from < 1500, part); }
+});

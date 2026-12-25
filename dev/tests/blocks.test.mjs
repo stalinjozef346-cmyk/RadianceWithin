@@ -341,3 +341,35 @@ test('Thoughts are asked for in lines that SillyTavern’s trimming of names lea
   assert.match(panelPrompt([{ id: 'chatter' }], { user: 'Ari' }), /<NPC_Inner_Chatter>\n- \[Name\]: [^]*starts with "- "/);
   assert.match(panelPrompt([{ id: 'chatter' }], { user: 'Ari', chatter: 'Name: thought' }), /<NPC_Inner_Chatter>\nName: thought\n[^]*start every line with "- "/);
 });
+
+// ------------------------------------------------ the lines as different AIs really write them --
+const thinks = (body, players = ['Ari']) => parseChatter(body, players).map(item => [item.name, item.text]);
+test('Everybody whose thoughts a reply writes is read under their own name', () => {
+  const both = [['Rem', 'He is late.'], ['Ram', 'Hopeless.']];
+  for (const body of ['- Rem — He is late.\n- Ram — Hopeless.', '- Rem → He is late.\n- Ram → Hopeless.', '- Rem | He is late.\n- Ram | Hopeless.', '### Rem\nHe is late.\n### Ram\nHopeless.', '**Rem**\nHe is late.\n\n**Ram**\nHopeless.', '- Name: Rem | Thought: He is late.\n- Name: Ram | Thought: Hopeless.', '- Name: Rem\n  Thought: He is late.\n- Name: Ram\n  Thought: Hopeless.', '- Rem thinks: He is late.\n- Ram’s thoughts: Hopeless.', '- Rem: He is late. | Ram: Hopeless.', '*Rem: He is late.*\n*Ram: Hopeless.*', '- Rem: [He is late.]\n- Ram: "Hopeless."'])
+    assert.deepEqual(thinks(body), both, body);
+  // A thought with a dash in it names nobody.
+  assert.deepEqual(thinks('- Rem: He is late.\n- Idiot — he never listens.'), [['Rem', 'He is late. Idiot — he never listens.']]);
+  assert.deepEqual(parseChatter('- Fine — whatever he wants.', ['Ari'], 'Mira'), [{ name: '', text: 'Fine — whatever he wants.' }]);
+  assert.deepEqual(thinks('- Rem: I told him; Puck: he knows.'), [['Rem', 'I told him; Puck: he knows.']]);
+  // Nobody there, nothing new, and the example written back are no thoughts.
+  for (const body of ['(No NPCs present)', 'No other characters in the scene.', '- Rem: same as before', "- Rem: [what they really think, or say behind Ari's back]"]) assert.deepEqual(thinks(body), [], body);
+  assert.match(panelPrompt([{ id: 'chatter', tag: 'NPC_Inner_Chatter' }], { user: 'Ari' }), /One line for every one of them, up to 8,/);
+});
+test('A field of a custom block is found however the reply lays the block out', () => {
+  const block = { id: 'ship', tag: 'Ship', label: 'Ship', kind: 'fields', content: 'Fuel: 40/100\nWeather: [sun, rain or fog]\nCrew mood: calm', custom: true };
+  const says = (body, own = block) => Object.fromEntries((readPanels(['Fuel: 35/100\nWeather: rain\nCrew mood: calm', body].map(text => ({ is_user: false, name: 'A', mes: `We sail on.\n<!--\n<Ship>\n${text}\n</Ship>\n-->` })), [own]).custom.ship?.rows ?? []).map(row => [row.label, row.value]));
+  const now = { Fuel: '30/100', Weather: 'fog', 'Crew mood': 'tense' };
+  for (const body of ['Fuel: 30/100 | Weather: fog | Crew mood: tense', 'Fuel: 30/100, Weather: fog, Crew mood: tense', 'Fuel - 30/100\nWeather - fog\nCrew mood - tense', '| Field | Value |\n|---|---|\n| Fuel | 30/100 |\n| Weather | fog |\n| Crew mood | tense |', '"Fuel": "30/100",\n"Weather": "fog",\n"Crew mood": "tense"', '{ "Fuel": "30/100", "Weather": "fog", "Crew mood": "tense" }', 'Fuel level: 30/100\nWeather: fog\nMood: tense', 'Fuel (tank): 40/100 → 30/100\nWeather: fog\nCrew-mood: tense', 'Fuel: 30/100 (was 35)\nWeather: fog\nCrew mood: tense'])
+    assert.deepEqual(says(body), now, body);
+  // What is said once more in other words, or only copied from the template, changes nothing.
+  assert.deepEqual(says('Fuel: 30/100\nWeather: [sun, rain or fog]\nCrew mood: unchanged'), { Fuel: '30/100', Weather: 'rain', 'Crew mood': 'calm' });
+  // An arrow between words is what the block says, and a field with lines beside it stays apart from them.
+  assert.equal(says('Weather: rain → fog').Weather, 'rain → fog');
+  const open = { ...block, content: 'Fuel: 40/100\n[Name]: [value]' };
+  assert.deepEqual(says('Fuel: 30/100\nFuel reserve: 12', open), { Fuel: '30/100', 'Fuel reserve': '12' });
+  const started = Date.now();
+  parseRows(`Fuel ${'- '.repeat(20000)}\n${'| a '.repeat(8000)}\n${'x'.repeat(60000)}`, ['Fuel', 'Weather']);
+  parseChatter(`- Rem ${'— '.repeat(20000)}\n- ${'Aa '.repeat(9000)}|\n${'; Rem'.repeat(9000)}`, ['Ari']);
+  assert.ok(Date.now() - started < 500);
+});

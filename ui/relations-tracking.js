@@ -19,6 +19,7 @@ import { sinceLast, takeReplies } from './last-reply.js';
 import { isRivalPartner, rivalPlayerPartners } from './rival-model.js';
 import { daysBetween, pointOf } from './story-due.js';
 import { namedBlocks } from './story-names.js';
+import { isNobody, saysNoNews } from './loose-lines.js';
 import { agesIn, looksChild, plainText, saysAdult, saysChild, youngerThanOne } from './story-ages.js';
 
 export const RELATIONS_KEY = /^n[0-9a-f]{16}$/;
@@ -45,7 +46,7 @@ const PHRASES = [
   ['former_partners', /\bexes\b|\bex\b(?![- ]\p{L})|\bex[- ](?:husband|wife|wives|spouse|lover|partner|couple|boyfriend|girlfriend|fianc)|\bold flames?\b|\bbrok?en? up\b|\bbroke up\b/u],
   ['partners', /\bpartners? (?:in|for) (?:love|life)\b/],
   ['engaged', /\bto be (?:married|wed)\b|\bpromised to (?:each other|one another|wed|marry)\b/],
-  ['interest', /\blove interests?\b|\bcrush(?:es|ing)?\b|\binfatuat|\bsmitten\b|\bflirt|\battract(?:ed|ion)\b|\bdrawn to\b|\bsweet on\b|\bfalling (?:for|in love)\b|\bunrequited\b|\bone-?sided\b|\bpining\b|\badmirer\b|\bunspoken\b|\bromantic (?:interest|tension|feelings?)\b|\bmutual interest\b|\bmore than (?:just )?friends\b|\b(?:growing|mutual|budding|deep|hidden|secret) feelings\b|\bfeelings for\b|\binterested in\b|\b(?:budding|blossoming|slow) (?:romance|love|feelings)\b|\bhints? of (?:romance|love)\b|\bsecretly in love\b/],
+  ['interest', /\blove interests?\b|^\s*(?:an? |the )?(?:mutual |new |early |growing |romantic |shy )?interest\b(?! in (?!each))|^\s*(?:mutually |romantically )?interested\s*$|\bcrush(?:es|ing)?\b|\binfatuat|\bsmitten\b|\bflirt|\battract(?:ed|ion)\b|\bdrawn to\b|\bsweet on\b|\bfalling (?:for|in love)\b|\bunrequited\b|\bone-?sided\b|\bpining\b|\badmirer\b|\bunspoken\b|\bromantic (?:interest|tension|feelings?)\b|\bmutual interest\b|\bmore than (?:just )?friends\b|\b(?:growing|mutual|budding|deep|hidden|secret) feelings\b|\bfeelings for\b|\binterested in\b|\b(?:budding|blossoming|slow) (?:romance|love|feelings)\b|\bhints? of (?:romance|love)\b|\bsecretly in love\b/],
   ['rivals', /\b(?:romantic|love) rivals?\b|\brivals? (?:in|for|of|over)\b/],
   ['allies', /\b(?:brothers?|sisters?|comrades?)[- ]in[- ]arms\b|\b(?:sworn|blood) (?:brother|sister|sibling)s?\b/],
   ['friends', /\bfamily friends?\b|\bfriends? of (?:the|his|her|their) family\b/],
@@ -84,7 +85,7 @@ const TONE_WORDS = [
 ];
 const pick = (table, text) => { const said = ` ${text.toLowerCase().normalize('NFC')} `; return table.find(([, pattern]) => pattern.test(said))?.[0] || ''; };
 // "Former friends", "ex-colleagues", "no longer dating": the tie that was.
-const PAST = /^(?:they (?:are|were) )?(?:no longer|not (?:really )?|formerly|former|once|previously|ex)[- ]+(.+?)(?: any ?more)?$/i;
+const PAST = /^(?:they (?:are|were) )?(?:no longer|not(?: really)?(?=.*\bany ?more\b)|formerly|former|once|previously|ex)[- ]+(.+?)(?: any ?more)?$/i;
 const endedBond = bond => isLove(bond) ? 'former_partners' : bond === 'family' ? 'family' : 'acquaintances';
 // Two who are in love and something else besides: "Colleagues, dating", "Couple,
 // with a child". Love wins, except between relatives.
@@ -97,7 +98,9 @@ function besides(said) {
 export function bondOf(text) {
   const said = squash(text), past = PAST.exec(said), was = past && !/^former_partners$/.test(pick(PHRASES, said)) ? pick(BOND_WORDS, past[1]) : '';
   if (was) return endedBond(was);
-  const bond = /^never\b/i.test(said) ? '' : pick(BOND_WORDS, said);
+  // "Not dating yet" and "no romance so far" are no romance.
+  if (/^(?:no|not|never|nothing)\b/i.test(said) && !/\b(?:longer|any ?more)\b/i.test(said)) return '';
+  const bond = pick(BOND_WORDS, said);
   return isLove(bond) ? bond : besides(said) || bond;
 }
 const OPPOSITE = { warm: 'distant', steady: 'strained', reconciling: 'strained', strained: 'steady', conflict: 'steady', distant: 'steady' };
@@ -112,12 +115,14 @@ const worse = (one, two) => TONE_WORDS.find(([tone]) => tone === one || tone ===
 const usualTone = bond => ({ friends: 'warm', close_friends: 'warm', interest: 'warm', courting: 'warm', partners: 'warm', engaged: 'warm', married: 'warm', enemies: 'conflict', rivals: 'strained', separated: 'distant', former_partners: 'distant' }[bond] || 'steady');
 // "Friends → rivals", "from friends to enemies", "once friends, now enemies": where it led.
 function afterTurn(said) {
+  // "Couple (from dating)" is a couple, and "Love interest (Mira → Tomas)" says whose it is.
+  said = said.replace(/\s*\((?:from|was|were|previously|formerly|before|no longer|up from|after)\b[^()]*\)/gi, '').replace(/\([^()]*(?:→|⇒|[-=]+>)[^()]*\)/gu, inside => bondOf(inside) || toneOf(inside) ? inside : '').trim();
   const turn = /^.*(?:→|⇒|[-=]+>)\s*(.+)$/u.exec(said) || /^\s*from\b.+?\bto\b\s+(.+)$/i.exec(said) || /^.+?\b(?:turned(?: into)?|now|became|becoming)\b\s+(.+)$/i.exec(said);
   return turn && (bondOf(turn[1]) || toneOf(turn[1])) ? turn[1] : said;
 }
 // "Twin sisters, warm", "Dating · strained", "Friends (uneasy)": the tie and its tone.
 export function tieOf(said) {
-  const parts = afterTurn(squash(said)).replace(/\(([^()]*)\)/g, ', $1').split(/\s*[,;·/]\s*|\s+[-–—]\s+|\s+but\s+/).map(part => part.replace(/^(?:still|now|currently)\s+(?=\S)/i, '')).filter(part => part && !/^(?:the )?(?:same(?: (?:tie|bond|as before))?|unchanged|no change|as before|still|tone)$/i.test(part));
+  const parts = afterTurn(squash(said).replace(/\b(?:step|stage) ?\d{0,2}(?:\s*[:.)–-]\s*|\s*\((?=[^()]*\)))/gi, '')).replace(/\(([^()]*)\)/g, ', $1').split(/\s*[,;·/]\s*|\s+[-–—]\s+|\s+but\s+/).map(part => part.replace(/^(?:still|now|currently)\s+(?=\S)/i, '')).filter(part => part && !/^(?:the )?(?:same(?: (?:tie|bond|as before))?|unchanged|no change|as before|still|tone)$/i.test(part));
   let tone = '';
   const rest = [];
   for (const part of parts) {
@@ -126,7 +131,7 @@ export function tieOf(said) {
     if (mood && count < 5 && (!bond || (rest.length && !tone))) { tone = worse(tone, mood); continue; }
     rest.push(part);
   }
-  const name = rest.join(', '), bond = bondOf(name);
+  const name = rest.join(', ').replace(/^interest$/i, 'Love interest'), bond = bondOf(name);
   return { name: clip(name.replace(/[.\s]+$/, ''), RELATIONS_LIMITS.tie), bond: bond || (name ? 'other' : ''), tone: tone || toneOf(name) };
 }
 
@@ -135,11 +140,11 @@ const VERBS = { new: 'new', tie: 'new', ties: 'new', pair: 'new', relation: 'new
   learned: 'learned', learnt: 'learned', learns: 'learned', discovered: 'learned', 'found out': 'learned', revealed: 'learned', ended: 'changed', person: 'person', persons: 'person', people: 'person', about: 'person', profile: 'person', removed: 'removed', 'not true': 'removed' };
 const SAID = Object.keys(VERBS).sort((a, b) => b.length - a.length).join('|');
 // "New:", "New tie:", "[New]", "Changed -".
-const VERB = new RegExp(`^(?:(${SAID})(?: (?:tie|relation(?:ship)?|connection|pair|bond))?\\s*:\\s*|[[(](${SAID})(?: (?:tie|relation(?:ship)?|connection|pair|bond))?[\\])]\\s*:?\\s*|(new|changed|learned|learnt|off-?screen|ended|removed)\\s+[-–—]\\s+)(.*)$`, 'i');
+const VERB = new RegExp(`^(?:(${SAID})(?: (?:tie|relation(?:ship)?|connection|pair|bond))?\\s*:\\s*|[[(](${SAID})(?: (?:tie|relation(?:ship)?|connection|pair|bond))?[\\])]\\s*:?\\s*|(new|changed|learned|learnt|off-?screen|ended|removed|person)(?:\\s+[-–—]\\s+|\\s*\\|\\s*))(.*)$`, 'i');
 const verbIn = row => { const match = VERB.exec(row); return match ? { verb: (match[1] || match[2] || match[3]).toLowerCase(), rest: match[4] } : null; };
 const EMPTY = /^["'“”([]*(?:none|nothing\b.{0,40}|no (?:one|changes?|ties|new|updates?)\b.{0,60}|unchanged|n\/a|[-–—]+|\.+)[.!]?["'”)\]]*$/i;
 const NO_VALUE = /^["'“”([]*(?:none|unknown|not (?:known|stated|given|recorded|specified)\b.{0,40}|n\/a|unspecified|same|unchanged|[-–—]+|\?+|…|\.+)[.!]?["'”)\]]*$/i;
-const PLACEHOLDER = /^(?:\[[^\]]*\]|name|name \(.*\)|their tie|tone|bond|…|\.{3}|what connects them|what happened|the reason|what .{1,60} found out|yes or no)$/i;
+const PLACEHOLDER = /^(?:step(?:, tone)?|step as .{1,60} now knows it(?:, tone)?|how they met and what draws them to each other|who they are|name|name \(.*\)|their tie|tone|bond|…|\.{3}|what connects them|what happened|the reason|what .{1,60} found out|yes or no)$/i;
 const LABELS = [
   ['tie', /^(?:tie|bond|step|stage|relation(?:ship)?|status|now|type)$/], ['tone', /^(?:tone|mood|feeling|atmosphere)$/], ['summary', /^(?:what(?: happened| connects them| (?:they|he|she|.{1,40}) (?:found out|learned|learns))?|summary|details?|description|state|note)$/],
   ['why', /^(?:why|reason|cause|because)$/], ['when', /^(?:when|since|date|time)$/], ['how', /^(?:how|source|learned (?:from|how|by|through))$/],
@@ -219,10 +224,13 @@ function personOf(text) {
 }
 // "Rem & Ram", "Doran (stall owner's son) and Lissa", "Rem, Ram and Frederica".
 function peopleOf(said) {
+  // "Mira, innkeeper & Tomas, smith": what somebody is, behind each name.
+  const sides = squash(said).split(/\s*(?:&|↔)\s*/);
+  if (sides.length === 2) said = sides.map(side => side.replace(/^(\p{Lu}[^,()–—]*?)(?:,|\s+[-–—])\s+(?=\p{Ll})(?!(?:and|und|et|y|e|i|och|og|и|та|with)\s)([^()]+)$/u, '$1 ($2)')).join(' & ');
   // "Rem, the maid" and "Tom Holt, Jr." are one person each.
   const parts = [], text = squash(said).replace(/,\s*((?:jr|sr|jnr|snr|esq)\b\.?|(?:ii|iii|iv)\b)/gi, ' $1').replace(/(?<!\)),\s+((?:the|an?|his|her|their)\s+[^,&|()↔/+]{2,60}?)(?=\s*(?:,|&|↔|\/|\+|$|\s(?:and|with)\s))/gi, ' ($1)');
   let depth = 0, from = 0, read = 0;
-  const separators = /\s*(?:<?[-–—=]*>|↔|⇄|&|\+|\/)\s*|\s*,?\s+(?:and|with|vs\.?|x)\s+|\s*,\s*|\s+[-–—]\s+/gi;
+  const separators = /\s*(?:<?[-–—=]*>|[↔⇄→⇒➔⟶⟷×♥❤♡💕💞💗💘💖💍;]\uFE0F?|&|\+|\/)\s*|\s*,?\s+(?:and|with|vs\.?|x)\s+|\s*,\s*|\s+[-–—]\s+/giu;
   const marks = [...text.matchAll(separators)];
   for (const mark of marks) {
     for (; read < mark.index; read++) depth += text[read] === '(' ? 1 : text[read] === ')' ? -1 : 0;
@@ -234,7 +242,11 @@ function peopleOf(said) {
   if (parts.length === 1) { const other = /^(\p{Lu}[^()]*?)\s+(?:und|et|y|e|i|och|og|и|та)\s+(\p{Lu}[^()]*)$/u.exec(text); if (other) return [other[1], other[2]].map(personOf); }
   return parts.map(personOf);
 }
-const namesFit = people => people.length > 1 && people.length < 4 && people.every(({ name }) => /\p{L}/u.test(name) && name.length <= RELATIONS_LIMITS.name && !PLACEHOLDER.test(name) && name.split(' ').length < 7);
+// "Mira & unknown": nobody yet.
+const SOMEBODY = /^(?:some(?:one|body|\s(?:man|woman))(?: (?:new|else))?|(?:a |an )?(?:new|another|other|unknown|unnamed|undisclosed) (?:person|one|face|man|woman|character)|who (?:they|he|she) (?:are|is))$/i;
+const namesFit = people => people.length > 1 && people.length < 4 && people.every(({ name }) => /\p{L}/u.test(name) && !name.includes(':') && !isNobody(name) && !SOMEBODY.test(name) && name.length <= RELATIONS_LIMITS.name && !PLACEHOLDER.test(name) && name.split(' ').length < 7);
+const looksPair = text => { const people = peopleOf(text); return namesFit(people) && !tieOf(text).tone && !isLove(bondOf(text)) && people.every(({ name }) => /^[\p{Lu}\p{Lo}]/u.test(name) && name.split(' ').length < 5); };
+const alone = row => { const verb = verbIn(row), parts = (verb?.rest ?? '').split('|'); return !!verb && VERBS[verb.verb] !== 'person' && parts.length < 4 && namesFit(peopleOf(parts[0])); };
 function rowsOf(body) {
   const rows = [];
   for (const raw of body.replace(/\r\n?/g, '\n').replace(/：/g, ':').replace(/｜/g, '|').split('\n')) {
@@ -243,6 +255,8 @@ function rowsOf(body) {
     // "Tone: warm" on a line of its own belongs to the pair above it.
     const label = /^(\p{L}[^:|]{0,60}?)\s*:/u.exec(row), verb = verbIn(row);
     if (rows.length && label && (labelOf(label[1]) || (/^(?:likes?|loves|dislikes?|hates?|wants?|wishes|hopes?|goals?|values?|nature|personality|character)$/i.test(label[1]) && /^(?:persons?|people|about|profile)\b/i.test(rows.at(-1)))) && !(verb && namesFit(peopleOf(verb.rest.split('|')[0])) && !(labelOf(verb.verb) === 'tie' && !/[&↔]/u.test(verb.rest) && tieOf(verb.rest.split('|')[0]).tone + bondOf(verb.rest.split('|')[0]))) && !EMPTY.test(row)) rows[rows.length - 1] += ` | ${row}`;
+    // Under "New: Mira & Tomas", what they are and what happened, on lines without a name for them.
+    else if (rows.length && !verb && !row.includes('|') && alone(rows.at(-1)) && !EMPTY.test(row) && !saysNoNews(row) && !looksPair(row.split(/\s*:\s*/)[0])) rows[rows.length - 1] += ` | ${row}`;
     else rows.push(row);
   }
   return rows;
@@ -260,33 +274,69 @@ function personOp(rest) {
   const pair = lead.includes('&') ? peopleOf(lead) : [], role = pair.length ? null : /^([^,()]+),\s*(.+)$/.exec(lead), all = pair.length > 1 ? pair : [personOf(role ? `${role[1]} (${role[2]})` : lead)];
   return all.filter(who => /\p{L}/u.test(who.name) && !PLACEHOLDER.test(who.name) && who.name.length <= RELATIONS_LIMITS.name && who.name.split(' ').length < 7 && (Object.keys(traits).length || who.role)).map(who => ({ op: 'person', a: who, traits: { ...traits } }));
 }
+// "New couple: Mira & Tomas", "Engaged: Mira & Tomas": the step in place of the word for the line.
+const STEP_HEAD = /^(?:(new|changed?|updated?|now)\s+)?(love interests?|interest|crush|couple|dating|courting|romance|engaged|engagement|married|marriage|separated|broken up|breakup)\s*:\s*([^|]+)(.*)$/i, LIKES = /(?:^|[|:;]\s*)(?:likes?|dislikes?|wants?)\s*:/i;
+const STEP_NAMES = { engagement: 'engaged', marriage: 'married', romance: 'dating', breakup: 'broken up', crush: 'crush' };
+// "Kei learned that Mira & Tomas are dating" as the line it stands for.
+function plainHead(row, names) {
+  const step = STEP_HEAD.exec(row);
+  if (step && namesFit(peopleOf(step[3]))) { const next = squash(step[4].split('|')[1] ?? ''); return `${step[1] || 'New'}: ${step[3].trim()} | ${isLove(bondOf(next)) ? next : STEP_NAMES[step[2].toLowerCase()] || step[2]}${isLove(bondOf(next)) ? step[4].replace(/^\s*\|[^|]*/, '') : ` ${step[4]}`}`; }
+  const self = names.length ? `${names.map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')}|` : '';
+  return row.replace(new RegExp(`^(?:learned\\s*:\\s*)?(?:${self}you)(?: (?:${self}you))*\\s+(?:now |has |just |also )?(?:learned|learnt|learns|found out|finds out|discovered|heard|noticed|saw)\\b\\s*(?:that|about|of|how)?\\s*:?\\s*(?=\\S)`, 'i'), 'Learned: ');
+}
+// What stands with the names and is no part of them: "… & Hanna are engaged", "… & Hanna (now engaged)", "… and Hanna's romance".
+function tieAmong(people, parts) {
+  const last = people.at(-1);
+  if (people.length < 2) return;
+  last.name = last.name.replace(/['’]s? (?:relationship|romance|love|love story|bond|affair|marriage|engagement|courtship|connection)$/i, '');
+  const said = /^(.{2,60}?)\s+(?:are|is|were|was|have been|has been|got|became)\s+(?:both |now |secretly |already |finally |still )*(.+)$/iu.exec(last.name);
+  if (said) { last.name = said[1]; parts.unshift(isLove(tieOf(said[2]).bond) ? said[2] : `They are ${said[2]}`); }
+  const role = last.role, rest = parts.slice(0, 2).some(part => isLove(tieOf(part).bond));
+  if (role && !rest && people.slice(0, -1).every(person => !person.role) && isLove(tieOf(role).bond) && !/['’]s?\b|\b(?:of|to|once|ex|widow|for)\b/i.test(role)) { last.role = ''; parts.unshift(role.replace(/^now /i, '')); }
+}
 function relationOps(body, dropped, names) {
   const ops = [];
   let none = false;
-  for (const row of rowsOf(body)) {
-    if (EMPTY.test(row)) { none = true; continue; }
+  for (const told of rowsOf(body)) {
+    const row = plainHead(told, names);
+    if (EMPTY.test(row) || saysNoNews(row.replace(/^new\s*:\s*/i, ''))) { none = true; continue; }
     const match = verbIn(row), op = match ? VERBS[match.verb] : 'new';
     let rest = match ? match.rest : row;
-    if (op === 'person') { ops.push(...personOp(rest)); continue; }
+    // "New:" over a list of them.
+    if (match && !rest.trim()) continue;
+    // "Rowan | Likes: rain | …" is a Person line without its word.
+    if (op === 'person' || !match && LIKES.test(row) && !namesFit(peopleOf(row.split('|')[0]))) { ops.push(...personOp(op === 'person' ? rest : rest.replace(/^([^|:]{1,80}):\s*(?=\p{L}+:)/u, '$1 | '))); continue; }
     // "Rem and Ram: Family, warm | …", without bars after the names.
-    if (!match || !rest.split('|')[0].includes('&')) { const pair = /^([^:|]{3,170}?)\s*:\s*(.+)$/.exec(rest); if (pair && namesFit(peopleOf(pair[1])) && !labelOf(pair[1])) rest = `${pair[1]} | ${pair[2]}`; }
-    const parts = rest.split('|').map(squash);
-    if (EMPTY.test(parts[0]) && parts.length < 2) { none = true; continue; }
+    if (!match || !rest.split('|')[0].includes('&') || /^[^|]*:/.test(rest)) { const pair = /^([^:|]{3,170}?)\s*:\s*(.+)$/.exec(rest); if (pair && namesFit(peopleOf(pair[1])) && !labelOf(pair[1])) rest = `${pair[1]} | ${pair[2]}`; }
+    // Words left in the brackets or quotes of a form that was filled in.
+    let parts = rest.replace(/\[([^[\]|]*)\]/g, '$1').split('|').map(part => squash(part).replace(/^["“]([^"“”]*)["”][.]?$/, '$1'));
+    if (EMPTY.test(parts[0]) && parts.length < 3) { none = true; continue; }
+    // No bars at all: "Mira & Tomas — couple, warm — she likes his hands", or sentences after the names.
+    if (parts.length === 1) { const cut = parts[0].split(/\s+[–—-]\s+|\s*;\s*/); if (cut.length > 1 && namesFit(peopleOf(cut[0]))) parts = cut; }
+    if (parts.length === 2) parts = [parts[0], ...parts[1].split(/\s+[–—]\s+|\s*;\s*|(?<=\p{Ll}{2})\.\s+(?=\p{Lu})/u)];
+    // "Engaged, warm: he proposed on the bridge".
+    const headed = /^([^:]{3,40}):\s+(.+)$/.exec(parts[1] ?? '');
+    if (headed && !labelOf(headed[1]) && isLove(tieOf(headed[1]).bond)) parts.splice(1, 1, headed[1], headed[2]);
     const people = peopleOf(parts.shift());
+    tieAmong(people, parts);
     if (people.some(person => PLACEHOLDER.test(person.name))) continue;
     if (!namesFit(people)) { if (match || parts.length) dropped.count++; continue; }
     const said = { tie: '', tone: '', summary: '', why: '', when: '', how: '', knows: /^off-?screen$/.test(match?.verb) ? false : null };
     const loose = [];
     for (const part of parts) {
       if (!part || PLACEHOLDER.test(part)) continue;
-      const pair = /^([^:]{1,60}):\s*(.*)$/.exec(part), key = pair ? labelOf(pair[1]) : '', value = squash(key ? pair[2] : part);
-      if (!value || PLACEHOLDER.test(value) || (key !== 'knows' && NO_VALUE.test(value))) continue;
+      const pair = /^([^:]{1,60}):\s*(.*)$/.exec(part), key = pair ? labelOf(pair[1]) || (/^(?:yes|no)\b/i.test(pair[2]) && selfIn(pair[1], names) === SELF ? 'knows' : '') : '', value = squash(key ? pair[2] : part);
+      if (!value || PLACEHOLDER.test(value) || (key !== 'knows' && (NO_VALUE.test(value) || key !== 'tie' && saysNoNews(value)))) continue;
       if (key === 'knows') { said.knows = knowsFrom(value, pair[1], names) ?? said.knows; if (/^what\b/i.test(pair[1]) && value.split(' ').length > 2) loose.push(value); }
       else if (key) said[key] ||= value;
       else if (saysWhoKnows(value, names)) said.knows = knowsFrom(value, '', names) ?? said.knows;
       // "Kai knows Rem stole the ring" says both that they know and what is so.
       else if (selfKnows(value, names)) { said.knows ??= true; loose.push(value); }
-      else loose.push(value);
+      else {
+        // "She likes him. (Kai knows)", "She likes him. Kai does not know."
+        const end = /^(.+?)(?:\s*\(([^()]{3,60})\)|(?<=[.!])\s+([^.!]{3,60}))[.!]?$/.exec(value), who = end && (end[2] ?? end[3]);
+        if (who && said.knows === null && saysWhoKnows(who, names)) { said.knows = knowsFrom(who, '', names); loose.push(end[1]); } else loose.push(value);
+      }
     }
     // The first part names the tie, unless it reads as a sentence.
     const sentence = text => text.split(' ').length > 8 || (/[.!?]$/.test(text) && text.split(' ').length > 4) || /^(?:they|he|she|it|that|how|both|one of them)\b/i.test(text);
@@ -295,11 +345,12 @@ function relationOps(body, dropped, names) {
     if (!said.tie && loose.length && !(sentence(loose[0]) || (op === 'learned' && !nameOnly(loose[0])))) said.tie = loose.shift();
     if (!said.tone && loose.length > 1 && loose[0].split(' ').length < 4 && toneOf(loose[0]) && !bondOf(loose[0])) said.tone = loose.shift();
     if (!said.summary && loose.length) said.summary = loose.shift();
+    if (op === 'learned') said.summary = plainHead(said.summary, names).replace(/^Learned: (?=\S)/, '');
     // "They are secretly engaged" says what they are.
     const plain = op === 'learned' && !said.tie ? /^(?:that )?(?:they|the two(?: of them)?|both)\b.{0,30}?\b(?:are|were|got|have been|became)\b(.{0,60})/i.exec(said.summary)?.[1] || /^(?:that )?(?:he|she|\p{Lu}[\p{L}'’-]+) (?:is|was) (?:(?:his|her|their|\p{Lu}[\p{L}-]+['’]s) )(\p{L}+(?: \p{L}+)?)/u.exec(said.summary)?.[1] || '' : '';
     if (plain && bondOf(plain)) said.found = bondOf(plain);
     const tie = tieOf(said.tie), mood = said.tone ? toneOf(said.tone) : '';
-    if (op !== 'learned' && op !== 'removed' && !tie.bond && !tie.tone && !mood && !said.summary) { dropped.count++; continue; }
+    if (op !== 'learned' && op !== 'removed' && !tie.bond && !tie.tone && !mood && !said.summary) { if (parts.some(part => NO_VALUE.test(part) || saysNoNews(part))) none = true; else dropped.count++; continue; }
     const fields = { tie: tie.name, bond: tie.bond, tone: mood || tie.tone, summary: clip(said.summary, RELATIONS_LIMITS.summary), why: clip(said.why, RELATIONS_LIMITS.why), when: clip(said.when, RELATIONS_LIMITS.when), how: clip(said.how, RELATIONS_LIMITS.why), knows: said.knows, ...(said.found ? { found: said.found } : {}), ...(match?.verb === 'ended' ? { ended: true } : {}) };
     for (let i = 0; i < people.length; i++) for (let j = i + 1; j < people.length; j++) ops.push({ op, a: people[i], b: people[j], ...fields });
   }
@@ -706,7 +757,7 @@ export function relationsPrompt(view, { user = '', tracking = true, family = fal
     // Who keeps coming back is worked out only when it is asked for.
     const regular = first || (quiet && alive < RELATIONS_LIMITS.pairs) ? list(typeof regulars === 'function' ? regulars() : regulars).slice(0, 8).map(name => clip(name, 40)) : [], one = regular.length ? `one of those who keep coming back (${regular.join(', ')})` : 'somebody who keeps coming back';
     if (quiet && !alive && !regular.length) quiet = false;
-    if (first) out.push(`Some people around ${who} have love lives of their own, and nothing is written down about them yet. In this reply only, add the hidden block below ${where}. Write down up to three love interests or couples among them that the card, the lore or the scenes so far already give. ${regular.length ? `If there are none, let ${one} have met a new person out of ${who}'s sight and taken an interest in them.` : 'If there are none, write "New: none".'}`);
+    if (first) out.push(`Some people around ${who} have love lives of their own, and nothing is written down about them yet. In this reply only, add the hidden block below ${where}. Write down, on a New line each, up to three love interests or couples among them that the card, the lore or the scenes so far already give. ${regular.length ? `If there are none, let ${one} have met a new person out of ${who}'s sight and taken an interest in them.` : 'If there are none, write "New: none".'}`);
     else if (!links.length) out.push(`No love interest or couple is written down yet among the people around ${who}.`);
     out.push(`- This is about romance and nothing else: love interests, boyfriends and girlfriends, husbands and wives. Never write down friendships, family, work or any other tie.`,
       `- The steps are ${LOVE_STEPS.map(id => relationshipLabel({ bond: id }).toLowerCase()).join(', ')}; two people can also be separated or broken up. They take one step at a time, with days or weeks of story time between two steps, and only when what they like, want and live through carries it. Couples also quarrel over real things, cool off, make up or part, and an interest may not be returned.`,
@@ -728,7 +779,13 @@ export function relationsPrompt(view, { user = '', tracking = true, family = fal
 const connectionIn = (data, id) => data.connections.find(item => item.id === id);
 // When the present step began. A couple that was one already when the story first told of
 // them has been so for longer than that.
-const bondSince = (data, id) => { const { baseline, events, origin } = connectionIn(data, id), moments = [baseline, ...events.filter(event => event.kind !== 'discovery')]; let first = moments.length - 1; while (first > 0 && moments[first - 1].state.bond === moments[first].state.bond) first--; return { time: moments[first].storyTime, already: first === 0 && alreadySo(origin, baseline.state) }; };
+export function stepBegan(data, id) {
+  const { baseline, events } = connectionIn(data, id), moments = [baseline, ...events.filter(event => event.kind !== 'discovery')];
+  let first = moments.length - 1;
+  while (first > 0 && moments[first - 1].state.bond === moments[first].state.bond) first--;
+  return moments[first];
+}
+const bondSince = (data, id) => { const { baseline, origin } = connectionIn(data, id), began = stepBegan(data, id); return { time: began.storyTime, already: began === baseline && alreadySo(origin, baseline.state) }; };
 const revisionOf = (data, id) => connectionIn(data, id).events.findLast(event => event.kind !== 'discovery')?.sequence ?? 0;
 // The newest change the character neither saw nor found out about.
 const unseen = (data, id) => { const { events } = connectionIn(data, id); return events.findLast(event => event.kind !== 'discovery' && event.visibility === 'offscreen' && !events.some(other => other.kind === 'discovery' && other.asOf === event.sequence)); };

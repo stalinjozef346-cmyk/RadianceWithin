@@ -67,7 +67,7 @@ const YEAR_AFTER = '(?:\\s*,?\\s*(?:of\\s+)?(?:year\\s+\\d{1,6}|[1-9]\\d{2,5}\\b
 
 // Written out plainly: numbers as digits, a range as its end, since that is when the time is up.
 function plainWhen(value) {
-  let text = squash(value).replace(/[’‘]/g, "'");
+  let text = squash(value).replace(/[’‘]/g, "'").replace(/\b(\d{1,4})\s?(h|hrs?|d|wks?|mins?)\b(?![:'])/gi, (_, count, unit) => `${count} ${{ h: 'hours', d: 'days', w: 'weeks', m: 'minutes' }[unit[0].toLowerCase()]}`);
   text = text.replace(COMPOUND, (_, tens, one) => String((TENS.indexOf(tens.toLowerCase()) + 2) * 10 + (one ? ONES.indexOf(one.toLowerCase()) + 1 : 0)));
   // "one day" and "one night" on their own are some day, not tomorrow.
   text = text.replace(/(?<!\b(?:in|within|after|about|next|least|most)\s)\bone (day|night|evening|morning)\b(?!\s+(?:from now|later|hence))/gi, 'some $1');
@@ -114,7 +114,7 @@ function findDate(text, planted) {
 }
 // What follows a stretch of time ties it to something that has not come: "two days after the wedding".
 const TIED = /^\s*(?:after|before|of|from|following|since|past|prior to|as|that|when|once|until)\b(?!\s+(?:now|today|this|that|then)\b)/i;
-const SPAN = new RegExp(`\\b(?:(\\d{1,4})|(?:the |this )?(?:next|coming|following)|an?|the|this)\\s+(?:more\\s+|full\\s+|whole\\s+|next\\s+|coming\\s+)?(${Object.keys(UNIT_DAYS).join('|')})s?\\b(?!'(?!\\s+time))`, 'gi');
+const SPAN = new RegExp(`\\b(?:(\\d{1,4})|(?:the |this )?(?:next|coming|following)|an?|the|this)\\s+(?:more\\s+|full\\s+|whole\\s+|next\\s+|coming\\s+)?(${Object.keys(UNIT_DAYS).join('|')})s?\\b(?!'(?!s?\\s+time))`, 'gi');
 const HOURS = /\b(?:in|within|after)\s+(?:about\s+|around\s+|under\s+|less than\s+)?(?:the\s+)?(?:next\s+|coming\s+)?(half an|(?:\d{1,4})|an?|the)?\s*(hour|minute)s?(\s+and a half)?\b|\b(half an|\d{1,4}|an?)\s+(hour|minute)s?(\s+and a half)?\s+(?:from now|later)\b|\bwithin\s+the\s+(hour)\b/i;
 // Only a time of day, with nothing but small words round it.
 const TIME_ONLY = /^(?:at|by|before|around|about|the|in|on|this|until|till|after|from|just|just after|just before|early|late|later|near|towards?|sharp|o'clock|within|an?|\d{1,2}|half|hours?|minutes?|latest|once|and|or|same|very|next|coming|when|it|is|falls|comes|sometime|some|time|·|,|;|\(|\)|\.|-|–|—|\s)*$/i;

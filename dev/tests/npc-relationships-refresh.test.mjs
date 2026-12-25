@@ -166,6 +166,14 @@ test('A change starts from how they stand and names itself; correcting rewrites 
   const tie = h.data().connections[0];
   assert.equal(tie.events.length, 5, 'nothing is added');
   assert.deepEqual([tie.events.at(-1).state.tone, tie.events.at(-1).summary], ['distant', 'They barely speak.']);
+  // Since when they are married can be put right; the change after it keeps its own date.
+  const last = tie.events.at(-1).storyTime;
+  h.run('connection-edit', { id: BF });
+  assert.match(h.modal.body, /Since when \(optional\)[^]*name="storyTime"[^]*The day this step began/);
+  h.run('connection-save', {}, h.form({ bond: 'married', tone: 'distant', summary: 'They barely speak.', storyTime: '3 May, Year 416' }));
+  const events = h.data().connections[0].events;
+  assert.equal(events.find(event => event.state.bond === 'married').storyTime, '3 May, Year 416');
+  assert.equal(events.at(-1).storyTime, last);
 });
 
 test('Your character finds out about one moment, or about where things stand now', () => {

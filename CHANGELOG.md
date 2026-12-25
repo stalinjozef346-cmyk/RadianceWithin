@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.6.5 (2026-12-25)
+
+This version went through every system and tried several hundred ways an AI may word its hidden notes. Where a line was lost or misread, the reading was corrected. The instructions to the AI grew by about 40 tokens in all.
+
+- **Abilities:** a use, a reveal or a change is read however the line is put, such as "Shamak used on the thief", "Ability used: Shamak", "Shamak's level is now Adept" or a row of a table. "Seen by: everyone except Otto" leaves out Otto, and so do "Otto (asleep)", "Otto (only suspects)" and "possibly Otto". Two abilities used at once both count. "Otto now knows of Shamak" is no new ability. A cooldown, a range and a duration are all kept, where only the last one was before.
+- **Inventory:** "Rope (2 left)" and "Rope (now 4)" set the count and no longer add to it. What stands behind a count is read as a place or a reason. "Spent 2 silver", "10s 3g" and "all silver" are read.
+- **World State:** "same as before" and "unchanged" no longer replace what was known. "Quarter to ten", "20 minutes later" and a date with only the weekday are read. Several threads can open or close on one line.
+- **Quests:** many more words for a quest's progress are read, also when the status stands behind the title or in brackets. "Unchanged" changes nothing, and a deadline can be lifted.
+- **Body State:** a part keeps its level when a line names only its condition. Mana and stamina are read as "spent 20", "40 of 100" or "depleted". Treatment and protective gear you write by hand now reach the story.
+- **Bonds:** a second change on one line is no longer lost, and a line said twice counts once.
+- **NPC Relationships:** "Not dating yet" no longer makes a couple. New: you can write since when two people are together.
+- **Family Tree:** a rumoured or doubtful tie is no longer stored as certain, an age such as "6 (was 5)" is read as 6, and a haircut no longer wipes the rest of somebody's looks.
+- **Rivals:** two names in one line are two people. "Envious" or "Unknown" is no longer proposed as a rival, and a rumour of a death does not kill anyone.
+- **Fame & Infamy:** "No one yet" no longer becomes a group. "Five hundred gold" is read as 500, and "+50 silver" adds to a bounty and no longer replaces it.
+- **Notebook:** a truth told to "everyone present" stays with the people who were there, and a truth told in part stays open. New: you can correct the clues planted for a truth.
+- **Planted Seeds:** somebody who "only suspects" does not know yet, and a postponed event is no longer over.
+- **Character thoughts, custom blocks, Dialogue Colors, Building Layout, Writing Check:** two thoughts on one line are told apart, tables and "40 → 30" are read in custom blocks, a second speaker on a line keeps their color, "on the road to the inn" draws no building, and more rewordings of a tired phrase are noticed.
+- A very long or broken line in a reply can no longer slow the page down.
+
+All tests passed on this version. It was also tried in SillyTavern with one real story reply (Radiance Within V1.0 Alpha): every line of its notes for abilities, body, bonds, fame, colors, thoughts and World State was read, both people who watched a spell were listed as knowing it, and a gardener asleep nearby was not. The replies of three existing chats were read with this version too, and no line was left out. Most of the unusual wordings above were tested with written examples only, because an AI rarely writes them.
+
+If you find a mistake, please open an issue and say what the reply contained and what the extension showed.
+
 ## 0.6.4 (2026-12-25)
 
 - **Continue in a new chat.** When a chat has become long, open Radiance Within, press ••• at the top and choose "Continue in a new chat". A new chat with the same character opens without its greeting, and your story goes on there. Everything tracked comes along: time and place, people, bonds, quests, items, body, abilities, fame, family, rivals, seeds, notebook and colors. You choose how many of the last replies to take. The old chat stays as it is. It works in chats with one character, not in group chats.

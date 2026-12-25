@@ -344,3 +344,25 @@ test('a shed is one room with a door to the open, and gets more rooms only when 
   const known = trackPlaces({ history: [{ index: 2, value: 'inside the basket shed, fish market' }], location: 'inside the basket shed, fish market', latest: 2 }, saved);
   assert.equal(known.place.room.name, 'Net room');
 });
+
+test('a location line in other words names no building or room that is not there', () => {
+  const read = line => { const place = pick(readPlace(line)); return [place.status, place.building, place.room]; };
+  // On the way, or beside a room: neither a building called "On the road to …" nor a room "Outside the kitchen".
+  for (const line of ['On the road to Roswaal Mansion', 'Heading to the Alder Inn', 'En route to the Capital', 'Path to the Alder Inn', 'Approaching the Alder Inn', 'Leaving Roswaal Mansion', 'Between the Alder Inn and the market']) assert.deepEqual(read(line), ['outside', '', ''], line);
+  for (const line of ['Roswaal Mansion, outside the guest room', 'Roswaal Mansion, just left the kitchen', 'Roswaal Mansion, between the kitchen and the study', 'Outside the kitchen, Roswaal Mansion']) assert.deepEqual(read(line), ['inside', 'Roswaal Mansion', ''], line);
+  for (const line of ['Roswaal Mansion, entering the kitchen', 'Roswaal Mansion, door to the kitchen', 'Roswaal Mansion, kitchen doorway', 'Roswaal Mansion, heading to the kitchen', 'Roswaal Mansion, Guest Room → Kitchen', 'Roswaal Mansion: Kitchen', 'Roswaal Mansion :: Kitchen', 'Roswaal Mansion, dining room to kitchen', 'Building: Roswaal Mansion | Floor: 1 | Room: Kitchen', 'Kitchen (Roswaal Mansion)']) {
+    assert.deepEqual(read(line).map(part => part.toLowerCase()), ['inside', 'roswaal mansion', 'kitchen'], line);
+  }
+  assert.deepEqual(read('Copper Lantern (inn), common room'), ['inside', 'Copper Lantern inn', 'Common room']);
+  assert.deepEqual(read('Apartment 4B, 12 Main Street, kitchen'), ['inside', 'Apartment 4B', 'Kitchen']);
+  assert.deepEqual(read('Alder Inn, corridor toward the Upper Library'), ['inside', 'Alder Inn', 'Corridor']);
+  // A story keeps its one building and its real rooms.
+  const track = lines => trackPlaces({ history: lines.map((value, index) => ({ index, value })), location: lines.at(-1) });
+  const story = track(['Alder Inn, kitchen', 'Same as before', 'Outside the kitchen', '(unchanged)', 'Alder Inn, 2F Guest Room', 'Alder Inn, Guest Room (2/F)', 'still here']);
+  assert.deepEqual(story.buildings.map(building => [building.name, building.rooms.map(room => [room.name, room.level])]), [['Alder Inn', [['Kitchen', 1], ['Guest Room', 2]]]]);
+  assert.equal(story.place.room.name, 'Guest Room');
+  // A long line does not hold the page up.
+  for (const line of ['on the road to '.repeat(60), 'between the kitchen and '.repeat(60), 'from the hall to '.repeat(60), 'Kitchen → '.repeat(200), 'outside the '.repeat(100), 'A'.repeat(4000), 'Room: '.repeat(300)]) {
+    const from = performance.now(); readPlace(line); assert.ok(performance.now() - from < 400, line.slice(0, 20));
+  }
+});

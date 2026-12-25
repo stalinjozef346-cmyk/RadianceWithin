@@ -56,6 +56,14 @@ export const standingField = standing => ({ label: STANDING, type: 'standing', m
 export const clampStanding = (value, limit = RULES.max) => Math.max(-limit, Math.min(limit, value));
 // "Familiar" says where somebody stands, not why it moved.
 export const isTitle = (text, titles) => [...STANDING_TITLES, ...(titles || [])].some(title => plain(title) === plain(text).replace(/[.!]+$/, ''));
+// The number a title stands for: the one nearest to where they are, or null for any other words.
+export function titleNumber(text, titles, current) {
+  const word = plain(text).replace(/^[\s"'“‘(]+|[\s"'”’).!]+$/g, ''), index = STANDING_TITLES.findIndex((usual, i) => plain(titles?.[i] || usual) === word || plain(usual) === word);
+  if (index < 0) return null;
+  const from = (index - NEUTRAL) * RULES.tier, last = RULES.tier - 1;
+  const [low, high] = index === NEUTRAL ? [-last, last] : from < 0 ? [from - last, from] : [from, from + last];
+  return clampStanding(Math.max(low, Math.min(high, current)));
+}
 
 // -------------------------------------------------------------- changes --
 // Two titles down, at the number of that title nearest to where they were.

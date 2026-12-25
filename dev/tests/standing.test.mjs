@@ -67,6 +67,11 @@ test('Standing is read in every form the story may write it', () => {
   assert.equal(after(10, 'Mira.Standing: unforgivable (you killed her brother)'), -50);
   assert.equal(after(10, 'Mira.Standing: -50 (unforgivable: you killed her brother)'), -50);
   assert.equal(after(10, 'Mira.Standing (unforgivable): -50 (you killed her brother)'), -50);
+  // A title in place of a number says which way, and moves no further than any other line.
+  assert.equal(after(23, 'Mira.Standing: Stranger → Familiar (you kept her secret)'), 25);
+  assert.equal(after(30, 'Mira.Standing: Familiar (you kept her secret)'), 30);
+  assert.equal(after(-10, 'Mira.Standing: -10 → -8 (you kept her secret)'), -8);
+  assert.equal(after(30, 'Mira.Standing: +2 → Familiar (you kept her secret)'), 32);
   // The word at the end of a reason is only a word, and a rise is never unforgivable.
   assert.equal(after(10, 'Mira.Standing: -2 (you called her cooking unforgivable)'), 8);
   assert.equal(after(10, 'Mira.Standing: +2 unforgivable (you hid the letter, and she laughed)'), 12);

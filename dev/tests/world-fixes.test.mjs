@@ -216,7 +216,7 @@ test('A clock line keeps its newest time, and a reply that names the day does no
   for (const [line, want] of [['Clock: 16:45 → 17:10', '1 May 17:10'], ['Clock: 16:45 -> 18:05', '1 May 18:05'], ['Clock: 16:45–17:10', '1 May 17:10'], ['Clock: from 16:45 to 17:10', '1 May 17:10'], ['Clock: 17:10 (25 minutes later)', '1 May 17:10'],
     ['Clock: 20.30', '1 May 20:30'], ['Clock: 20 Uhr', '1 May 20:00'], ['Clock: 20h', '1 May 20:00'], ['Clock: 午後8時30分', '1 May 20:30'], ['Clock：20：30', '1 May 20:30'], ['Clock: 2030', '1 May 20:30'], ['Clock: 24:00', '2 May 00:00'], ['Clock = 17:10', '1 May 17:10'],
     ['Clock: 08:00', '2 May 08:00'], ['Date: 1 May, Year 417\nClock: 08:00', '1 May 08:00'], ['Clock: 08:00\nDate: 2 May, Year 417', '2 May 08:00'], ['Clock: 18:00 (next day)', '2 May 18:00'], ['Time: 2 May, 16:45 → 18:00', '2 May 18:00'], ['Date: 1 May → 2 May, Year 417', '2 May 16:45'],
-    ['Clock: 2h later', '1 May 16:45'], ['Clock: 16:00', '1 May 16:45']]) assert.equal(after(line), want, line);
+    ['Clock: 2h later', '1 May 18:45'], ['Clock: 16:00', '1 May 16:45']]) assert.equal(after(line), want, line);
   // The same through the character's own status block.
   const told = story({ 'world.card': [{ label: 'Date', feeds: 'date', show: true }, { label: 'Time', feeds: 'clock', show: true }] });
   const block = (date, time) => { told.turn('Rem.Mood: calm'); const message = told.context.chat.at(-1); message.mes = message.swipes[0] = `**Date:** ${date}\n**Time:** ${time}\n**Place:** Inn\n\n${message.mes}`; return told.view().scene; };

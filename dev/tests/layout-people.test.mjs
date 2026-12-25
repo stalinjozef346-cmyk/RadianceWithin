@@ -196,3 +196,11 @@ test('the floor tabs use the words of the location line', () => {
   assert.match(tabs(['Kitchen, ground floor, Roswaal Mansion', 'Guest room, first floor, Roswaal Mansion']), /<p>Roswaal Mansion · 1st floor<\/p>|· 1st floor</);
   assert.match(tabs(['Kitchen, ground floor, Roswaal Mansion', 'Guest room, second floor, Roswaal Mansion']), /· 2nd floor</);
 });
+
+test('a position in other words puts someone in the room it names, or in none', () => {
+  const mansion = plan('Roswaal Mansion', ['Living Room', 'Kitchen', "Rem's Room"]), room = roomOf(mansion, 'Living Room'), where = position => { const at = whereabouts(mansion, room, position, 'Ram'); return at ? at.room?.name ?? 'away' : 'here'; };
+  for (const position of ['Kitchen - by the stove', 'Kitchen: by the stove', 'Roswaal Mansion, Kitchen', 'Roswaal Mansion - kitchen, stirring soup', 'Living room → kitchen', 'Kitchen → by the stove', 'Moved from the living room to the kitchen', 'Went back from the garden to the kitchen', 'Offscreen, in the kitchen']) assert.equal(where(position), 'Kitchen', position);
+  for (const position of ['Not present', 'Absent', 'Off-scene', 'elsewhere', 'Gone', 'Gone for water', 'Out of the room', 'No longer present', 'Unknown (last seen in the kitchen)', 'En route to the capital', 'Travelling to the capital', 'The kitchen garden']) assert.equal(where(position), 'away', position);
+  for (const position of ['Kitchen → Living Room', 'Moved from the kitchen to the living room', 'Gone quiet by the window', 'Gone to sleep on the sofa', 'Missing a shoe, on the sofa', 'Not here to fight, by the door', 'Travelling with you', 'Heading to the kitchen', 'Kitchen doorway → sofa', 'unknown', 'same as before']) assert.equal(where(position), 'here', position);
+  for (const position of ['→ '.repeat(80), 'moved from '.repeat(16), 'x - '.repeat(40)]) { const from = performance.now(); where(position); assert.ok(performance.now() - from < 400); }
+});

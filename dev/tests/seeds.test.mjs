@@ -431,3 +431,37 @@ test('Workspaces keep seeds valid: part of World State, defaults, a fresh chat s
   delete older['seeds.items'];
   assert.equal(validateValues(older, { strict: false })['blockStack.custom'][0].tag, 'Planted_Seeds_Custom');
 });
+
+// ----------------------------------------------- the lines as different AIs really write them --
+const inPlay = () => [
+  { id: 'S1', what: 'The Duke sends an assassin after Kai', kind: 'threat', when: 'within 3 days', changes: 'the Duke dies', known: false, status: 'open', source: 'story', plantedAt: 3, plantedTime: 'Day 2 · 10:00' },
+  { id: 'S2', what: 'Mira waits for a visit at the mill', kind: 'threat', when: 'Day 5', changes: '', known: false, status: 'open', source: 'story', plantedAt: 4, plantedTime: 'Day 2 · 10:00' }];
+const after = lines => { const parsed = parseSeedsReply(`The rain goes on.\n<!--<Seeds_Update>\n${lines}\n</Seeds_Update>-->`); return projectSeeds(inPlay(), parsed ? [{ key: 's' + '7'.repeat(16), index: 8, ops: parsed.ops, dropped: parsed.dropped }] : [], { next: 3 }); };
+test('A seed written with other signs, or a part on each line, is one whole seed', () => {
+  const mill = { id: 'S3', kind: 'threat', what: 'The guild plans to burn the mill', when: 'within 2 days', changes: 'guards at the gate', known: false };
+  for (const lines of ['Planted: S3 → threat → The guild plans to burn the mill → within 2 days → guards at the gate → no', 'Planted: S3; threat; The guild plans to burn the mill; When: within 2 days; Changes it: guards at the gate; Known: no', 'Planted: S3, threat, The guild plans to burn the mill, When: within 2 days, Changes it: guards at the gate',
+    'Planted: S3 (threat): The guild plans to burn the mill | When: within 2 days | Changes it: guards at the gate', 'Planted:\nS3 | threat | The guild plans to burn the mill\nWhen: within 2 days\nChanges it: guards at the gate\nKnown: no', 'Planted:\n- ID: S3\n- Kind: threat\n- What: The guild plans to burn the mill\n- When: within 2 days\n- What can change it: guards at the gate\n- Known: no', 'Planted: S3\nThreat: The guild plans to burn the mill\nWhen: within 2 days\nCan be changed by: guards at the gate']) {
+    const seed = after(lines).items.find(item => item.id === 'S3') ?? {};
+    assert.deepEqual(Object.fromEntries(Object.keys(mill).map(key => [key, seed[key]])), mill, lines);
+  }
+  const vague = after('Planted: S3 | promise | Lena expects Kai at dawn | When: unknown | Changes it: unknown | Known: Kai gave it himself').items.find(item => item.id === 'S3');
+  assert.deepEqual([vague.when, vague.changes, vague.known], ['', '', true], 'Kai knows his own promise');
+});
+test('What only is suspected, unconfirmed, put off or unchanged neither tells nor ends a seed', () => {
+  for (const line of ['Aware: S1 | unconfirmed', 'Aware: S1 | Kai only suspects it', 'Aware: S1 | same as before', 'Aware: S1 | partially', 'Known: S1 | no', 'Dismissed: S1 | nothing changed', 'Dismissed: S1 | not dismissed', 'Dismissed: S1 | postponed to next week']) {
+    const [seed] = after(line).items;
+    assert.deepEqual([seed.known, seed.status], [false, 'open'], line);
+  }
+});
+test('Everybody and every seed a line names counts, whatever stands between them', () => {
+  for (const line of ['Aware: S1/S2 | Mira told him', 'Aware: S1 and S2 -> Mira told him', 'S1 → Aware: Mira told him\nS2: Aware - Mira told him', 'Aware S1 → Mira told him\nS2 aware (Mira told him)', 'Aware: Seed S1 | How: Mira told him\nAware (S2): Mira told him'])
+    assert.deepEqual(after(line).items.map(seed => [seed.known, seed.knownHow]), [[true, 'Mira told him'], [true, 'Mira told him']], line);
+  const how = line => { const seed = after(line).items.find(item => item.id === 'S1'); return [seed.status, seed.outcome]; };
+  for (const line of ['Ended: S1 | he struck and failed', 'S1 | Status: attended | he struck and failed', 'Update: S1 | Attended | he struck and failed', 'S1: Attended (he struck and failed)']) assert.deepEqual(how(line), ['attended', 'he struck and failed'], line);
+  assert.deepEqual(how('Resolved: S1 | the Duke died before he could send anyone'), ['dismissed', 'the Duke died before he could send anyone']);
+  assert.equal(dueDay({ when: "in a week's time", plantedTime: 'Day 2 · 10:00' }), 9);
+  assert.equal(dueDay({ when: 'within 72h', plantedTime: 'Day 2 · 10:00' }), 5);
+  const started = Date.now();
+  parseSeedsReply(`x\n<!--<Seeds_Update>\nPlanted: S3 ${'→ a '.repeat(6000)}\nPlanted: S3, ${'a, '.repeat(6000)}\nAware: ${'S1, '.repeat(5000)}\n</Seeds_Update>-->`);
+  assert.ok(Date.now() - started < 400);
+});

@@ -17,13 +17,15 @@ export function createBodyReader() {
   return function read(chat, { skip = -1 } = {}) {
     const replies = [];
     if (!Array.isArray(chat)) return replies;
+    // What the player is called in this chat, for a line that says whose arm it means.
+    const names = [...new Set(chat.filter(message => message?.is_user && typeof message.name === 'string' && message.name.trim()).map(message => message.name.trim()))].slice(-6), who = names.join('|');
     for (let index = 0; index < chat.length; index++) {
       const message = chat[index];
       if (index === skip || !isStoryReply(message) || typeof message.mes !== 'string' || message.mes.length > 100000) continue;
       let cached = cache.get(message);
-      if (!cached || cached.text !== message.mes || cached.swipe !== message.swipe_id) {
-        const parsed = /Body_Update/i.test(message.mes) ? parseBodyReply(message.mes) : null;
-        cached = { text: message.mes, swipe: message.swipe_id, entries: parsed ? bodyReplyEntries(message, parsed, 0) : [] };
+      if (!cached || cached.text !== message.mes || cached.swipe !== message.swipe_id || cached.who !== who) {
+        const parsed = /Body_Update/i.test(message.mes) ? parseBodyReply(message.mes, { names }) : null;
+        cached = { text: message.mes, swipe: message.swipe_id, who, entries: parsed ? bodyReplyEntries(message, parsed, 0) : [] };
         cache.set(message, cached);
       }
       for (const entry of cached.entries) replies.push({ ...entry, index, ...hiddenMark(message) });

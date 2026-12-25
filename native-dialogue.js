@@ -77,24 +77,35 @@ export function attachDialogue({getContext, currentScope, document, storage, ena
 export { paletteRows };
 const PALETTE_SLOT = 'radiance-within:dialogue-colors';
 const oneLine = (value, size) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, size);
-// "Emilia = #C8B5F1", "Emilia: `#c8b5f1`", "1. Emilia = <font color="#C8B5F1">", "Guard #1 (#AA0000)".
-function colorLine(line) {
-  const text = line.slice(0, 300), hex = /#[\da-f]{6}(?![\da-f])/i.exec(text);
-  if (!hex) return null;
-  const said = /^(.*?)\s*([=:：＝→(（])$/.exec(text.slice(0, hex.index).replace(/<font\s+color\s*=\s*["']?$/i, '').replace(/[\s"'`“*_]+$/, ''));
-  const name = said ? said[1].replace(/^(?:[\s>*•·-]+|\d{1,3}[.)]\s+)+/, '').replace(/^[\s"“'`[*_]+|[\s"”'`\]*_]+$/g, '') : '';
-  return name && name.length <= SPEAKER_LIMITS.name && !/[<>=]/.test(name) ? { name: oneLine(name, SPEAKER_LIMITS.name), color: hex[0].toUpperCase() } : null;
+// "Emilia = #C8B5F1", "Emilia: `#c8b5f1`", "1. Emilia -> <font color="#C8B5F1">", "Guard #1 (#AA0000)",
+// "Emilia: lavender (#C8B5F1)", several of them on one line, and "<font color="#C8B5F1">Emilia</font>".
+const HEX = /#[\da-f]{6}(?![\da-f])/gi, LEAD = /^(?:[\s>*•·|,;.)\]}{"'`-]+|\d{1,3}[.)]\s+)+/, MARKS = /^[\s"“'`[*_]+|[\s"”'`\]*_]+$/g;
+const EXAMPLE = /^(?:\[?name\]?|speaker|character|(?:new |unknown )?speaker|unknown|none|nobody)$/i;
+function colorPicks(line) {
+  const text = line.slice(0, 4000), picks = [];
+  let from = 0;
+  for (const hex of text.matchAll(HEX)) {
+    const before = text.slice(from, hex.index).slice(-300).replace(/<font\s+color\s*=\s*["']?$/i, '').replace(/[\s"'`“*_]+$/, ''), after = text.slice(hex.index + hex[0].length, hex.index + 200);
+    from = hex.index + hex[0].length;
+    const sign = /\s*(?:->|=>|[=:：＝→⇒(（|]|(?<=\s)[-–—])$/.exec(before);
+    // What stands between two colors but names nobody, such as "(lavender)", is about the one before.
+    let name = (sign ? before.slice(0, sign.index) : before).replace(/^\s*(?:\([^()]*\)|<\/font>)/i, '').replace(LEAD, '');
+    if (!sign && !(name && name.split(/\s+/).length <= 3 && /^\p{Lu}|^\p{Lo}/u.test(name)) && !/[=:：]/.test(name)) name = '';
+    // "Emilia: lavender (#…)" tells what the color is called.
+    if (!sign || /[(（]$/.test(sign[0])) name = name.replace(/\s*[=:：][^=:：]*$/, '');
+    name = name.replace(/^(?:name|(?:new )?speaker|character)\s*[=:：]\s*/i, '').replace(/\s*[|,;=:：]?\s*(?:colou?r|hex)$/i, '').replace(/\s*\(new(?: speaker)?\)$/i, '');
+    if (!name && !before.trim()) name = /^["'\s]*>\s*([^<>]{1,100})<\/font>/i.exec(after)?.[1] ?? /^[\s"'`]*[=:：→]\s*([^=:：#<>]{1,100})$/.exec(after)?.[1] ?? '';
+    name = name.replace(MARKS, '');
+    if (name && name.length <= SPEAKER_LIMITS.name && /\p{L}/u.test(name) && !/[<>=]/.test(name) && !EXAMPLE.test(name)) picks.push({ name: oneLine(name, SPEAKER_LIMITS.name), color: hex[0].toUpperCase() });
+  }
+  return picks;
 }
-const EXAMPLE = /^(?:\[?name\]?|speaker|character)$/i;
 export function parseColorsReply(text) {
   const located = locateHiddenBlocks(text);
   const found = located?.found.filter(item => item.name === 'Colors_Update') ?? [];
   const colors = [];
   for (const block of found) {
-    for (const line of String(block.body).split('\n')) {
-      const pick = colorLine(line);
-      if (pick && /\p{L}/u.test(pick.name) && !EXAMPLE.test(pick.name)) colors.push(pick);
-    }
+    for (const line of String(block.body).split('\n')) colors.push(...colorPicks(line));
   }
   return colors;
 }

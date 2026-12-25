@@ -387,3 +387,32 @@ test('What you removed or rewrote stays that way however the story names it', as
   await p.act('member-save', { botId: 'story' }, p.typed({ name: 'Naoko', anchor: 'self', role: 'mother' }, { botId: 'story', id: '', kind: 'custom' }));
   assert.ok(!(saved(p).removed || []).some(mark => /naoko/.test(mark)), JSON.stringify(saved(p).removed));
 });
+
+test('A family line counts however a model writes it, and only a certain tie of a named person joins', () => {
+  const told = lines => { const bot = projectFamily([], '', entries([].concat(lines), 1), { user: 'Natsuki Subaru' }).active, name = id => id === bot.rootId ? 'You' : bot.members.find(item => item.id === id).name; return bot.relations.map(item => `${name(item.from)}, ${item.fromLabel} of ${name(item.to)}`); };
+  for (const lines of ['Family | Kenichi | Father of Subaru | Kind: lore', 'Family - Kenichi | Father of Subaru', 'Family: Kenichi / Father of Subaru / Kind: lore', 'Family: Kenichi; Father of Subaru; Kind: lore', 'Family: Kenichi → Father of Subaru', 'Father of Subaru: Kenichi', 'Kenichi is the father of Subaru.', 'Subaru’s father is Kenichi.',
+    ['### Family', '- Kenichi – Father of Subaru'], ['Name: Kenichi', 'Relation: Father of Subaru', 'Kind: lore'], ['| Name | Tie | Kind |', '|---|---|---|', '| Kenichi | Father of Subaru | lore |'], 'Family: Kenichi | Father of Subaru and his sister']) assert.deepEqual(told(lines), ['Kenichi, Father of You'], String(lines));
+  for (const lines of ['Family: Kenichi | Father of Subaru | Kind: lore | Family: Sora | Brother of Subaru', '1. Family: Kenichi | Father of Subaru 2. Family: Sora | Brother of Subaru', 'Family: Father: Kenichi, Brother: Sora']) assert.deepEqual(told(lines), ['Kenichi, Father of You', 'Sora, Brother of You'], lines);
+  // Nobody, a rumour and a question are no relative; an unknown name goes by the tie.
+  for (const line of ['Family: None | Father of Subaru', 'Family: Tomas | Uncle of Subaru?', 'Family: Tomas | Uncle of Subaru (rumoured)']) assert.deepEqual(told(line), [], line);
+  assert.deepEqual(told('Family: Unknown | Father of Subaru'), ["Subaru's father, Father of You"]);
+  // The wife under her new name is no second wife.
+  assert.deepEqual(told(['Family: Emilia Tivey | Wife of Subaru', 'Family: Emilia Natsuki | Wife of Subaru']), ['Emilia Tivey, Wife of You']);
+});
+
+test('What changed is read as it is now, and an end or a death reaches only whom it names', () => {
+  const START = ['Family: Naoko | Mother of Subaru', 'Family: Rem | Wife of Subaru', 'Family: Lina | Daughter of Subaru and Rem | Kind: story | Age: 5 | Appearance: freckles', 'Family: Patrasche | Pet of Subaru | Age: 2'];
+  const after = lines => projectFamily([], '', [...entries(START, 1), ...entries([].concat(lines), 3)], { user: 'Natsuki Subaru' }).active, who = (bot, name) => bot.members.find(item => item.name === name);
+  for (const line of ['Changed: Lina | Age: 5 → 6', 'Changed: Lina | Age: 6 (was 5)', 'Changed: Lina | Age: from 5 to 6', 'Changed: Lina | Age: +1', 'Changed: Lina - Age: 6 - her birthday', 'Changed: Lina (Age: 6)', 'Changed: Lina | New age: 6', 'Lina.Age: 6', 'Lina | Age: 6', 'Birthday: Lina turns 6']) assert.equal(who(after(line), 'Lina').profile.age, '6', line);
+  const year = after('Changed: Everyone | Age: +1 | Why: a year passed');
+  assert.deepEqual([who(year, 'Lina').profile.age, who(year, 'Patrasche').profile.age], ['6', '3']);
+  // One new detail does not wipe out the rest.
+  assert.equal(who(after('Changed: Lina | Hair: cut short | Why: lice'), 'Lina').profile.appearance, 'freckles; Hair: cut short');
+  assert.equal(who(after('Changed: Lina | Appearance: +a scar'), 'Lina').profile.appearance, 'freckles; a scar');
+  for (const [line, note] of [['Died: Naoko of a fever', 'a fever'], ['Died: Naoko - a fever', 'a fever'], ['Changed: Naoko | Died of a fever', 'a fever'], ['Changed: Naoko | Status: deceased', '']]) { const bot = after(line); assert.deepEqual([who(bot, 'Naoko').deceased, who(bot, 'Naoko').deceasedNote, who(bot, 'Rem').deceased], [true, note, undefined], line); }
+  assert.equal(who(after('Died: Naoko | Why: presumed dead'), 'Naoko').deceased, undefined);
+  const parted = after('Ended: Rem & Subaru | Why: they divorced').relations.map(item => item.toLabel + item.fromLabel).filter(text => /former/i.test(text));
+  assert.equal(parted.length, 1);
+  assert.equal(who(after('Changed: Subaru’s father | Name: Kenichi'), 'Kenichi').name, 'Kenichi');
+  assert.equal(who(after('Family: Kenichi | Late father of Subaru'), 'Kenichi').deceased, true);
+});

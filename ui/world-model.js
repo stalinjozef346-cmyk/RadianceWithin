@@ -26,7 +26,7 @@
 // the scene with it. The first change the author makes takes everything the
 // story has done so far into the stored values (see absorbed keys).
 import { BLOCK_PLACEMENT, locateHiddenBlocks, replyKey, takenIn } from './reply-blocks.js';
-import { addMinutes, clockLine, clockMinutes, clockValue, dateParts, datedInFull, formatClock, latestOf, keepWeek, rollDate, sameDate, splitTime, storyClock, weekdayOf, withinPart } from './world-clock.js';
+import { addMinutes, carryDate, clockLine, clockMinutes, clockValue, dateParts, datedInFull, formatClock, latestOf, keepWeek, minutesLater, rollDate, sameDate, splitTime, storyClock, toldClock, weekdayOf, withinPart } from './world-clock.js';
 import { byShorterName, isDescribed, nameBook, nameLine, namingRule, underName } from './story-names.js';
 import { isPlace } from './message-place.js';
 
@@ -475,7 +475,7 @@ const plainLine = line => line.replace(/^([^:：]{1,120})：\s*/, '$1: ').replac
 const narrow = text => text.replace(/[０-９ｘＸ（）：；｜＋－＝．／＃]/g, sign => String.fromCharCode(sign.charCodeAt(0) - 0xfee0)).replace(/(?<=\d)，(?=\d{3}(?!\d))/g, ',');
 // Marks around the whole value go; `"Loud" and merry` keeps its own.
 const stripQuotes = value => { const inner = value.replace(/^["'“”„]+|["'“”]+$/g, '').trim(); return /["“”„]/.test(inner) ? value.trim() : inner; };
-const UNCHANGED = /^(?:same|unchanged|no changes?|n\/a|-+)[.。]?$/i;
+const UNCHANGED = /^(?:(?:(?:still|exactly) )?(?:the )?same(?: (?:place|as (?:before|above|ever|earlier|previous(?:ly)?|last (?:time|turn|reply|scene))))?|(?:still )?unchanged(?: (?:from|since) .{1,40})?|(?:no|not) (?:real |new |visible )?change[sd]?(?: (?:from|since) .{1,40}| here| this (?:turn|reply))?|as before|n\/a|-+)[.。]?$/i;
 // The preset fills a template's unknown fields with "unknown" or "none": a season
 // that is not known yet is no season, so the story can still record it later.
 const NO_SEASON = /^(?:unknown|none|unclear|unspecified|undetermined|not (?:yet )?(?:established|known|clear|stated|specified|mentioned|shown)|tbd|tba|\?+|—|–)\.?$/i;
@@ -519,7 +519,7 @@ const bareName = name => stripQuotes(squash(name).replace(/^\[+|\]+$/g, ''));
 
 function offscreenEntry(value) {
   // "Jo (the cook) = in the kitchen" keeps the bracket in the name; without a sign it says where: "Tomas (in the yard)".
-  const match = /^((?:[^()（）=:＝：]|[(（][^()（）]*[)）])+?)\s*(?:[=:＝：]|\s[-–—]\s)\s*(.*)$/.exec(value) ?? /^(.+?)\s*[(（]\s*(.*?)[)）]?$/.exec(value);
+  const match = /^((?:[^()（）=:＝：]|[(（][^()（）]*[)）])+?)\s*(?:[=:＝：]|→|->|\s[-–—]\s)\s*(.*)$/.exec(value) ?? /^(.+?)\s*[(（]\s*(.*?)[)）]?$/.exec(value);
   const name = bareName(match ? match[1] : value);
   return name && name.length <= WORLD_LIMITS.name ? { name, note: clip(match ? match[2] : '', 160) } : null;
 }
@@ -533,10 +533,15 @@ function offscreenEntries(value) {
 
 // "Time: Night | Loc: Tavern | Wx: Rain" is three lines; a pipe inside one value is not.
 function sceneCells(line) {
-  if (!line.includes('|')) return [line];
-  const cells = line.split(/\s*\|\s*/), labelled = cells.filter(cell => Object.hasOwn(SCENE_ALIAS, squash(/^[\s*_-]*([^:：]{1,24})[:：]/.exec(plainLine(cell))?.[1] ?? '').toLowerCase()));
-  return labelled.length > 1 && labelled.length === cells.length ? cells : [line];
+  // "[Loc: Kitchen]", "<Loc>Kitchen</Loc>" and "| Loc | Kitchen |"
+  const tagged = /^\s*<([\p{L}][\p{L} ._-]{1,40})>([^<>]{1,600})<\/\1>\s*$/u.exec(line), row = tagged ?? /^\s*\|?\s*([^|:]{2,60}?)\s*\|\s*([^|]+?)\s*\|?\s*$/.exec(line);
+  if (row && labelled(row[1])) line = `${row[1]}: ${row[2]}`;
+  else if (/^\s*\[[^\[\]:]{1,60}:[^\[\]]+\]\s*$/.test(line)) line = line.trim().slice(1, -1);
+  if (!/[|;]/.test(line)) return [line];
+  const cells = line.split(/\s*(?:\||;(?=\s*[\p{L} ]{2,24}[:：]))\s*/u), named = cells.filter(cell => Object.hasOwn(SCENE_ALIAS, squash(/^[\s*_-]*([^:：]{1,24})[:：]/.exec(plainLine(cell))?.[1] ?? '').toLowerCase()));
+  return named.length > 1 && named.length === cells.length ? cells : [line];
 }
+const labelled = label => { const text = squash(plainLine(label)), dot = text.lastIndexOf('.'); return Object.hasOwn(SCENE_ALIAS, text.toLowerCase()) || dot > 0 && !!characterField(text.slice(dot + 1)); };
 // One person's fields together, "Mira.Outfit: apron | Mood: calm", "Mira | Outfit: apron" or "Mira:" with
 // "- Outfit: apron" below it, are a line for each field. Loc and Mood alone may be the scene's own.
 const FIELD_CELL = /^([^:：]{1,24})[:：]\s*\S/;
@@ -570,14 +575,36 @@ function dateSaid(text, bare = true) {
   const days = /\b(\d{1,2}|a|one|two|three|four|five|six|seven|eight|nine|ten)\s+days?\s+(?:later|after)\b/i.exec(said), count = days ? COUNTED_DAYS[days[1].toLowerCase()] ?? Number(days[1]) : /\b(?:next|following)(?:\s+(?:day|morning|afternoon|evening|night))?$|^tomorrow\b/i.test(said) ? 1 : 0;
   return count ? { days: count } : {};
 }
+// "from the common room to the kitchen" is the kitchen, and so is "Hall, Red Lion → Kitchen, Red Lion".
+// Other arrows may be a path down to a room: "Arlen Vale → Red Lion → Kitchen".
+function placeSaid(value) {
+  const way = /^from\s+(?:the\s+)?[^→]{2,120}?\s+(?:in)?to\s+(?:the\s+)?(?=\S)(.+)$/i.exec(value), steps = value.split(/\s*(?:→|➔|➜|[-=]+>)\s*/).filter(Boolean);
+  if (way && !/→|->/.test(value)) return way[1][0].toUpperCase() + way[1].slice(1);
+  return steps.length === 2 && steps.every(step => step.includes(',')) ? steps[1] : value;
+}
 // "- Mira" on a line of its own, as Megumin Suite wrote someone who left.
 const GONE_LINE = /^\s*[-–—]\s+(\p{Lu}[^:=|.]{1,60})$/u;
+// "Rem's Mood: angry", "Rem Mood: angry", "Rem - Mood: angry" and "Rem: Mood: angry" without their dot.
+const FIELD_WORDS = Object.keys(FIELD_ALIAS).sort((a, b) => b.length - a.length).join('|');
+const UNDOTTED = new RegExp(`^(\\p{Lu}[^:=.|]{0,60}?)(?:['’]s?\\s+|\\s*[-–—]\\s*|\\s+|\\s*:\\s*)(${FIELD_WORDS})$`, 'iu'), NOT_WHO = /^(?:current|new|scene|the|general|overall|story|player|npc|character|time|date|main)\b/i;
+const FIELD_FIRST = new RegExp(`^(${FIELD_WORDS})\\s*[:=]\\s*(\\S.*)$`, 'iu');
+// "cheerful (unchanged)", "still in the kitchen": said again, not new.
+const SAME_TAIL = /\s*(?:\(\s*|[,;–—-]\s*)(?:still )?(?:unchanged|no change|(?:the )?same(?: as before)?|as before)\s*\)?[.。]?$/i, STILL = /^still\s+(?:in |at |on )?(?=\S)/i;
+// "angry | Why: insulted": the reason is not part of the value.
+const WHY_TAIL = /\s*[|｜]\s*(?:why|reason|because|note)\s*[:：].*$/i;
+const NOT_SAID = /^(?:unknown|unclear|unspecified|undetermined|not (?:yet )?(?:known|clear|stated|specified|shown|revealed)|tbd|tba|\?+)\.?$/i;
+const FIT = /^(?:none|normal|fine|healthy|well|ok(?:ay)?|good|no (?:condition|conditions|issues?|ailments?)|nothing(?: (?:notable|special|wrong))?|unharmed|recovered|clear(?:ed)?)\.?$/i;
+const PHASES = /\b(?:simmer|building|build[- ]?up|rising|midpoint|tension|climax|peak|breather|cool[- ]?down|aftermath|opening|falling|calm|quiet|slow burn)\b/i;
+const COMES = /^(?:enter(?:s|ed|ing)?|arriv(?:es|ed|ing|als?)|joins?|joined|back|returns?|returned|present|here|in (?:the )?scene|cast|characters(?: present)?|people present)$/i, GOES = /^(?:exit(?:s|ed)?|step(?:s|ped) (?:out|away)|walk(?:s|ed) (?:out|away|off)|went away)$/i;
 const NO_THREADS = /^(?:none|nothing|no|n\/a|nil|[-–—]+|no (?:new |open |other )*threads?|none (?:new|open|yet|so far))[.!]?$/i;
+// Nothing a line says is longer than this, and a line that only repeats itself must not stall a reader.
+const LINE_MAX = 2400;
+const linesOf = body => body.split('\n').map(line => line.slice(0, LINE_MAX * 4).replace(/[^\S\n]{3,}/g, '  ').slice(0, LINE_MAX));
 // whole: a <World_State>, where every dash is a bullet.
 function worldOps(body, dropped, whole = false) {
   const ops = [];
   let heading = false, listing = false;
-  for (const line of personLines(body.split('\n').flatMap(sceneCells))) {
+  for (const line of personLines(linesOf(body).flatMap(sceneCells))) {
     const clean = plainLine(line);
     if (!clean || UNCHANGED.test(clean)) continue;
     // "Threads:" with one thread on each line below it.
@@ -589,21 +616,27 @@ function worldOps(body, dropped, whole = false) {
     if (gone) { ops.push({ op: 'offscreen', name: bareName(gone[1]), note: '' }); continue; }
     if (/^[^:=]{1,60}:$/.test(clean)) heading = true;
     const match = /^([^:=]{1,120}?)\s*[:=]\s*(.*)$/.exec(clean);
+    // "Rem left the room", "Rem leaves"
+    const walks = match ? null : /^(\p{Lu}[\p{L}'’. -]{0,60}?)\s+(?:has\s+)?(?:left|leaves|exits|exited|departs|departed|walks out|stepped out|steps out|went out)(?:\s+(?:the\s+)?(?:room|scene|building|inn|house|area|table))?\s*[.!]?$/u.exec(clean);
+    if (walks) { ops.push({ op: 'offscreen', name: bareName(walks[1]), note: '' }); continue; }
     if (!match) continue;
-    const key = squash(match[1].replace(/[．＃０-９]/g, sign => narrow(sign))), value = stripQuotes(squash(match[2]));
+    let key = squash(match[1].replace(/[．＃０-９]/g, sign => narrow(sign))), value = stripQuotes(squash(match[2]).replace(WHY_TAIL, ''));
     if (!value || placeholder(value)) continue;
+    // "New thread: ...", "Thread closed: #1"
+    key = key.replace(/^(?:new|added|opened) threads?$|^threads? (?:added|opened|new)$/i, 'Thread+').replace(/^(?:closed|resolved|settled|finished|ended|removed) threads?$|^threads? (?:closed|resolved|settled|finished|ended|removed)$/i, 'Thread-');
     // "Thread #2: …" is how the current state lists an open thread: copying one back keeps it,
     // other words are what it says now. "Thread-: #2" and "Thread-: #2, #5" close by number.
     const thread = /^threads?\s*(?:([+＋])|([-−‐‑–—－]))?\s*(?:#?\s*(\d{1,2}))?\s*([+＋])?([-−‐‑–—－])?$/iu.exec(key);
     if (thread) {
-      if (NO_THREADS.test(value)) continue;
+      if (NO_THREADS.test(value) || UNCHANGED.test(value)) continue;
       // "Threads: one; another" lists several.
-      const several = /^threads$/i.test(key) && !/^#?\s*\d/.test(value) ? value.split(/;\s+/).map(squash).filter(Boolean) : [];
-      if (several.length > 1) { for (const text of several) ops.push({ op: 'thread+', text: clip(text, WORLD_LIMITS.thread) }); continue; }
+      const several = (/^1[.)]\s/.test(value) ? value.split(/\s*[;,|]?\s+(?=\d{1,2}[.)]\s)/).map(part => part.replace(/^\d{1,2}[.)]\s+/, '')) : /^threads?\s*\+?$/i.test(key) && value.includes(' | ') ? value.split(/\s+\|\s+/) : /^threads$/i.test(key) && !/^#?\s*\d/.test(value) ? value.split(/;\s+/) : []).map(squash).filter(Boolean);
+      if (several.length > 1 && !thread[2] && !thread[5]) { for (const text of several) ops.push({ op: 'thread+', text: clip(text, WORLD_LIMITS.thread) }); continue; }
       // "Thread #2: settled" closes it as well.
       const [, plus, minus, own, plusAfter, minusAfter] = thread, closes = !!(minus || minusAfter) || (!!own && !plus && !plusAfter && /^(?:done|settled|resolved|closed|completed?|finished|over|dropped|no longer matters)[.!]*$/i.test(value));
       const listed = /^((?:(?:threads?\s*)?#?\s*\d{1,2}\s*(?:,|&|\band\b|$)\s*)+)$/i.exec(narrow(value).replace(/[，、]/g, ',')), first = /^(?:#\s*(?=\d{1,2}\b)|(?=\d{1,2}\s*[.:)–—-]\s))(\d{1,2})[\s.:)–—-]*(.*)$/.exec(value.replace(/^[＃#]?\s*[０-９\d]{1,2}(?=[\s.:)–—-]|$)/, start => narrow(start)));
-      if (closes && listed) for (const [number] of narrow(value).matchAll(/\d{1,2}/g)) ops.push({ op: 'thread-', text: '', number: Number(number) });
+      if (closes && /^(?:all(?: of them| (?:open )?threads)?|every(?:thing| (?:open )?thread))[.!]?$/i.test(value)) ops.push({ op: 'thread-', text: '', all: true });
+      else if (closes && listed) for (const [number] of narrow(value).matchAll(/\d{1,2}/g)) ops.push({ op: 'thread-', text: '', number: Number(number) });
       else {
         const number = Number(own ?? (closes ? first?.[1] : 0) ?? 0), words = clip(first && (closes || first[2]) ? first[2] : value, WORLD_LIMITS.thread);
         ops.push({ op: closes ? 'thread-' : 'thread+', text: words, ...(number && !plus && !plusAfter ? { number } : {}) });
@@ -613,29 +646,48 @@ function worldOps(body, dropped, whole = false) {
     if (/^off[- ]?screen\s*\+?$/i.test(key)) { for (const entry of offscreenEntries(value)) { const kept = belongingsParts(entry.note); dropped.count += kept.dropped; ops.push({ op: 'offscreen', ...entry, note: kept.value }); } continue; }
     // Someone who leaves for a long time leaves the World State; so does an Offscreen- line.
     if (/^(?:off[- ]?screen\s*[-–]|left|gone|departed|leaves|leaving)$/i.test(key)) { for (const { name, note } of offscreenEntries(value)) ops.push({ op: 'forget', name, ...(note ? { note } : {}) }); continue; }
+    if (COMES.test(key)) { if (!ALL_HERE.test(value)) for (const name of presentNames(value)) ops.push({ op: 'come', name }); continue; }
+    if (GOES.test(key)) { for (const entry of offscreenEntries(value)) ops.push({ op: 'offscreen', ...entry }); continue; }
     const given = nameLine(clean);
     if (given) { ops.push({ op: 'named', ...given }); continue; }
+    // "Rem: Mood: angry"
+    const inner = !key.includes('.') && !Object.hasOwn(SCENE_ALIAS, key.toLowerCase()) && /^\p{Lu}/u.test(key) ? FIELD_FIRST.exec(value) : null, undotted = UNDOTTED.exec(inner ? `${key} ${inner[1]}` : key);
+    if (undotted && !Object.hasOwn(SCENE_ALIAS, key.toLowerCase()) && !NOT_WHO.test(undotted[1])) { key = `${undotted[1]}.${undotted[2]}`; if (inner) value = inner[2]; }
+    const away = /^(\p{Lu}[^:=|]{0,79}?)\s*[.]\s*(?:off[- ]?screen|left|away|gone|exit(?:ed|s)?)$/iu.exec(key) ?? (/^(?:off[- ]?screen|left|away|gone|exit(?:ed|s)|left the (?:room|scene|building))\.?$/i.test(value) && /^\p{Lu}[^.]{0,59}$/u.test(key) && !Object.hasOwn(SCENE_ALIAS, key.toLowerCase()) ? [key, key] : null);
+    if (away) { ops.push({ op: 'offscreen', name: bareName(away[1]), note: /^(?:yes|true|off[- ]?screen|left|away|gone|exit(?:ed|s)|left the .*)\.?$/i.test(value) ? '' : clip(value, 160) }); continue; }
     const dot = key.lastIndexOf('.');
     if (dot > 0) {
       const name = bareName(key.slice(0, dot)), field = characterField(key.slice(dot + 1));
       if (!name || name.length > WORLD_LIMITS.name || fold(name) === 'name') continue;
       if (!field) { dropped.count++; continue; }
-      if (UNCHANGED.test(value)) continue;
+      if (UNCHANGED.test(value) || NOT_SAID.test(value)) continue;
+      const again = SAME_TAIL.test(value);
+      if (again) value = value.replace(SAME_TAIL, '');
+      if (!value) continue;
+      if (field === 'condition' && FIT.test(value)) { ops.push({ op: 'set', who: name, field, value: '' }); continue; }
       // "calm → furious" is furious now; an agenda may name its steps that way.
       const now = field === 'agenda' ? value : latestOf(value);
       let kept = { value: clip(now, SIZE[field]), dropped: 0 };
       if (field === 'hands') kept = handsParts(now);
       else if (field === 'outfit') kept = belongingsParts(clip(now, SIZE[field]));
       dropped.count += kept.dropped;
-      if (kept.value) ops.push({ op: 'set', who: name, field, value: kept.value });
+      if (kept.value) ops.push({ op: 'set', who: name, field, value: kept.value, ...(again ? { same: true } : {}) });
       continue;
     }
     const scene = SCENE_ALIAS[key.toLowerCase()];
     if (!scene) { dropped.count++; continue; }
     if (UNCHANGED.test(value)) continue;
+    const again = scene !== 'clock' && scene !== 'time' && scene !== 'date' && (SAME_TAIL.test(value) || STILL.test(value)) || scene === 'location' && NOT_SAID.test(value);
+    if (again) value = value.replace(SAME_TAIL, '').replace(STILL, '');
+    if (!value) continue;
+    // "Scene: Kitchen" is no phase, and "Scene phase: 3" says nothing.
+    if (scene === 'pace' && (/^scene$/i.test(key) ? !PHASES.test(value) : !/\p{L}/u.test(value))) { dropped.count++; continue; }
     if (scene === 'season' && NO_SEASON.test(value.trim())) continue;
     if (scene === 'clock') {
       // "Clock: 14:35", "Clock: 2:35 pm", or a part of the day ("Clock: evening").
+      const later = minutesLater(value), told = later ? null : toldClock(latestOf(value));
+      if (later) { ops.push({ op: 'minutes', minutes: later }); continue; }
+      if (told) { ops.push({ op: 'scene', field: 'clock', value: told.clock, ...(told.either ? { either: true } : {}) }); continue; }
       const split = splitTime(clockLine(value));
       if (split.clock) ops.push({ op: 'scene', field: 'clock', value: split.clock, ...(split.part ? { part: split.part } : {}), ...(/\b(?:next|following) (?:day|morning|afternoon|evening)\b|^tomorrow\b/i.test(value) ? { nextDay: true } : {}) });
       else dropped.count++;
@@ -647,7 +699,7 @@ function worldOps(body, dropped, whole = false) {
       if (date) ops.push({ op: 'scene', field: 'date', value: clip(date, SIZE.date) });
       else if (days) ops.push({ op: 'days', days });
       if (split.clock) ops.push({ op: 'scene', field: 'clock', value: split.clock, ...(split.part ? { part: split.part } : {}) });
-    } else ops.push({ op: 'scene', field: scene, value: clip(scene === 'location' ? value : latestOf(value), SIZE[scene]) });
+    } else ops.push({ op: 'scene', field: scene, value: clip(scene === 'location' ? placeSaid(value) : latestOf(value), SIZE[scene]), ...(again ? { same: true } : {}) });
   }
   return ops;
 }
@@ -665,23 +717,40 @@ const counted = part => LEAD_NUMBER.test(part) || LEAD_WORD.test(part) || TAIL_N
 const KEPT = /^(.{2,}?)(?:\s*[,–—]\s*|\s+-\s+|\s+)((?:(?:stowed|tucked|kept|packed|stored|left|hanging|strapped|slung|sheathed|worn|carried|clipped)\s+)?(?:in|inside|into|on|at|from|under|behind|across|around|over)\s+.{2,78})$/i;
 // "(bought at the market)" and "(eaten)" say why, not where.
 const PUT = /^(?:left|kept|stored|stowed|in|inside|on|at|under|behind)\b/i;
+const ANOTHER = /^(?:[Aa]nother|[Oo]ne more|(?:[Aa]n )?(?:[Ee]xtra|[Aa]dditional))\s+(?!of\b)(?=\p{Ll})|^(?:another|one more|(?:an )?(?:extra|additional))\s+(?!of\b)(?=\p{Lu})/u;
+const LEFT = /^(?:now|still|total(?: of)?|only)?\s*[x×]?\s*(\d{1,6})\s*(?:(?:are |is )?(?:left|remaining|remain|in total|total|now)(?: (?:over|in all))?)?$/i;
+// "Apple x5 – pack", "Apple x5 (pack), bought from the vendor": what follows the count is not its name.
+const AFTER = /^(.*(?:[x×]\s*\d{1,6}|\([^()]*\)))(\s*[,–—]\s*|\s+-\s+)([^()]{2,120})$/i;
 const REASON = /^(?:bought|purchased|found|given|gifts?|gifted|received|taken|stolen|borrowed|from|made|crafted|won|looted|earned|picked|eaten|ate|drunk|used|sold|lost|broken|burn[et]d?|thrown|handed|returned|spent|paid|destroyed|gone|consumed)\b/i;
 
 // "rope", "arrows x12", "12 arrows", "two apples", "bread ×2 (in the satchel)", "Rope (x2)", "Apple (all)".
 function itemEntry(value) {
   // "Apple: 3", "りんご3個" and a Cyrillic "х3" count like "Apple x3".
-  let rest = squash(value).replace(/[.。]+$/, '').replace(/\s*:\s*(\d{1,6})$/, ' x$1').replace(/\s*(\d{1,6})\s*[個个개](?=\s*(?:\(|$))/, ' x$1').replace(/(?<=^|\s)[хХ](?=\s*\d)|(?<=\d)[хХ](?=\s)/g, 'x'), note = '', why = '', qty = null, all = false;
+  let rest = squash(value).replace(/[.。]+$/, '').replace(ANOTHER, 'one ').replace(/\s*:\s*(\d{1,6})$/, ' x$1').replace(/\s*(\d{1,6})\s*[個个개](?=\s*(?:\(|$))/, ' x$1').replace(/(?<=^|\s)[хХ](?=\s*\d)|(?<=\d)[хХ](?=\s)/g, 'x'), note = '', why = '', qty = null, all = false, total = null;
   // "Rope → backpack" is the rope with its new place, "Apple x5 → x3" the apples with how many are left.
   const steps = rest.replace(/\([^()]*\)/g, inside => `(${latestOf(inside.slice(1, -1)).trim()})`).split(/\s*(?:→|➔|➜|[-=]+>)\s*/);
   if (steps.length > 1 && steps[0] && steps.at(-1)) {
     const count = /^[x×]?\s*(\d{1,6})$/.exec(steps.at(-1));
     rest = count ? `${steps[0].replace(TAIL_NUMBER, '')} x${count[1]}` : /\([^()]*\)$/.test(steps[0]) ? steps[0].replace(/\([^()]*\)$/, `(${steps.at(-1)})`) : `${steps[0]} (${steps.at(-1)})`;
   } else rest = steps.join('');
+  const after = AFTER.exec(rest), place = after && (PLACED.test(`in ${after[3]}`) || PUT.test(after[3]));
+  if (after && (place || REASON.test(after[3]) || !after[1].endsWith(')'))) {
+    rest = after[1];
+    if (REASON.test(after[3]) && !place) why = after[3]; else note = after[3];
+  }
+  // "Rope, bought from Otto"
+  const told = after ? null : /^([^,]{2,}?)\s*,\s+((?:bought|purchased|found|given|gifted|received|stolen|borrowed|won|looted|handed|sold|traded)\s[^()]+)$/i.exec(rest);
+  if (told) [, rest, why] = told;
   for (let turn = 0; turn < 3; turn++) {
     const tail = /\s*\(([^()]{1,120})\)$/.exec(rest);
     if (!tail) break;
     const said = placeholder(tail[1]) ? '' : squash(tail[1]), count = /^[x×]?\s*(\d{1,6})\s*[x×]?$/.exec(said);
+    const left = count ? null : LEFT.exec(said);
     if (count) qty ??= Number(count[1]);
+    // "(2 left)", "(now 4)": how many there are after the change. "x4 (total)" says it of its own count.
+    else if (left) total = Number(left[1]);
+    else if (/^(?:none|nothing|no more)(?: left| remaining)?$/i.test(said)) total = 0;
+    else if (/^(?:in )?total$/i.test(said)) total = -1;
     else if (!said) { /* the template's own words */ }
     else if (/^all(?: (?:of )?(?:them|it))?$/i.test(said)) all = true;
     else if (REASON.test(said)) why = why ? `${said}; ${why}` : said;
@@ -697,7 +766,7 @@ function itemEntry(value) {
   const kept = note ? null : KEPT.exec(rest);
   if (kept && (PLACED.test(kept[2]) || (/[,–—-]\s*$/.test(rest.slice(0, rest.length - kept[2].length)) && PUT.test(kept[2])))) { rest = kept[1].trim(); note = kept[2]; }
   const name = clip(stripQuotes(rest.replace(/^(?:the|his|her|their|my|your|its|some)\s+/, '')), WORLD_LIMITS.item);
-  return name && /[\p{L}\p{N}]/u.test(name) ? { name, qty: qty === null ? null : Math.min(WORLD_LIMITS.qty, qty), note: clip(note, WORLD_LIMITS.note), ...(why ? { why } : {}), ...(all ? { all: true } : {}) } : null;
+  return name && /[\p{L}\p{N}]/u.test(name) ? { name, qty: qty === null ? null : Math.min(WORLD_LIMITS.qty, qty), note: clip(note, WORLD_LIMITS.note), ...(why ? { why } : {}), ...(all ? { all: true } : {}), ...(total === null || (total < 0 && qty === null) ? {} : { total: Math.min(WORLD_LIMITS.qty, total < 0 ? qty : total) }) } : null;
 }
 // One line may name several things: "rope; torch x3" or "6 carrots, 8 potatoes and 3 onions (sack)".
 // A comma only separates things after "Items:", or when at least two of them are counted, so
@@ -706,7 +775,9 @@ function itemEntries(value, several = false, lost = false) {
   // "x1,000" is one number, not two things.
   return value.replace(/(\d),(?=\d{3}(?!\d))/g, '$1').split(/\s*;\s*/).filter(Boolean).flatMap(part => {
     const things = listParts(part.replace(/\s*[，、]\s*/g, ', ')).flatMap(item => item.split(new RegExp(`\\s+(?:and|plus)\\s+(?=\\d|${COUNT_WORD}\\s)`, 'i')));
-    if (things.length < 2 || (things.filter(counted).length < 2 && !several)) {
+    // "Apple x5, Rope" is two things, "Apple x5, pack" and "Arrow x20, iron tips" one.
+    const named = things.length > 1 && counted(things[0]) && things.slice(1).every(thing => /^\p{Lu}/u.test(thing) && !PLACED.test(`in ${thing}`) && !REASON.test(thing));
+    if (things.length < 2 || (things.filter(counted).length < 2 && !several && !named)) {
       // One name, unless the inventory turns out to hold each of them ("Rope and apple").
       const entry = itemEntry(part), each = !lost ? [] : part.replace(/\([^()]*\)/g, ' ').split(/\s*(?:[,，、&]|\band\b)\s*/i).filter(Boolean).map(itemEntry);
       return [entry && each.length > 1 && each.every(Boolean) ? { ...entry, each } : entry];
@@ -776,7 +847,9 @@ function wealthParts(value) {
     else continue;
     const number = amountOf(amount.replace(/^([+-])\s+/, '$1'));
     // "silver pieces in his coin purse" is silver, and so is "silver remaining".
-    currency = squash(currency).replace(/\s+(?:in|on|at|inside|from|carried|kept|stashed|hidden|left|remaining|remain|total|altogether)\b.*$/i, '').replace(COIN_TAIL, '').trim();
+    currency = squash(currency).replace(/\s+(?:in|on|at|inside|from|carried|kept|stashed|hidden|left|remaining|remain|total|altogether|to|for|as|by)\b.*$/i, '').replace(COIN_TAIL, '').trim();
+    // "10s 3g"
+    currency = { g: 'gold', s: 'silver', c: 'copper' }[currency] ?? currency;
     const symbol = SYMBOLS[currency.replace(/^(?:US|A|C|NZ|HK)(?=\$$)/, '')];
     if (symbol) { currency = symbol; nameFirst = false; }
     if (number === null || !currency || currency.split(' ').length > 3 || /^(?:none|nothing|zero)$/i.test(currency)) continue;
@@ -787,27 +860,40 @@ function wealthParts(value) {
 // Money words a story uses; a capitalised name before an amount that is none of these may be a person.
 const KNOWN_MONEY = /^(?:gold|silver|copper|platinum|electrum|coins?|credits?|dollars?|crowns?|marks?|gp|sp|cp|pp|pieces?|yen|euros?|pounds?|bits|shillings?|pence|pennies|florins?|ducats?|sovereigns?|gil|zeni|rupees?|money|cash)\b/i;
 
-const GAINED = /^(?:items?\s*\(?\+\)?|gained|added|picked up|got|bought|purchased|received|found|acquired|looted|made|crafted|won|earned|new items?)$/;
-const LOST = /^(?:items?\s*\(?[-–−]\)?|lost|used(?: up)?|removed|dropped|gave(?: away)?|given(?: away)?|sold|ate|eaten|drank|consumed|broke|broken|destroyed|discarded|threw away|spent item)$/;
+const GAINED = /^(?:items?\s*\(?\+\)?|adds?|gains?|gets?|buys?|receives?|finds?|obtain(?:s|ed)?|t(?:akes?|ook)|taken|gained|added|picked up|got|bought|purchased|received|found|acquired|looted|made|crafted|won|earned|new items?)$/;
+const LOST = /^(?:items?\s*\(?[-–−]\)?|lost|removes?|loses?|uses?|drops?|gives?|sells?|consumes?|used(?: up)?|removed|dropped|gave(?: away)?|given(?: away)?|sold|ate|eaten|drank|consumed|broke|broken|destroyed|discarded|threw away|spent item)$/;
 const KEPT_KEY = /^(?:items?|moved|stored|put away|stashed)$/;
 const MONEY_KEY = /^(?:wealth|money|purse|coins?|gold|silver|copper|funds|cash|spent|paid)\s*\(?[+\-–−]?\)?$/;
+// "Item used", "Lost items" and "Used item" say the same as "Used".
+const itemKey = key => { const bare = key.replace(/^items?\s+(?=\p{L})|(?<=\p{L})\s+items?$/gu, ''); return bare !== key && (GAINED.test(bare) || LOST.test(bare)) ? bare : key; };
+// "Rope x1 used", "Rope (lost)": a line without a label that says itself that the thing is gone.
+const GONE = /^(.+?)(?:\s+(?:was\s+|were\s+)?|\s*[-–—,:]\s*|\s*\()(?:used(?: up)?|lost|sold|eaten|consumed|broken|destroyed|discarded|given away|dropped)\)?[.]?$/i;
+// "Paid Otto 2 silver", "Got 5 apples": the verb without its colon.
+const SAID = new RegExp(`^(Spent|Paid|Got|Gained|Received|Found|Bought|Earned|Lost|Used|Sold|Ate|Drank)\\s+(?:(?:to\\s+)?\\p{Lu}[\\p{L}'’-]*\\s+)?((?:[+-]?\\d|${COUNT_WORD}\\s).*)$`, 'u');
+// "Healing potion x2 → x1"
+const STEPPED = /^\p{L}[^|:=→]*[x×]\s*\d{1,6}\s*(?:→|->|=>)\s*[x×]?\s*\d{1,6}$/iu;
 const inventoryKey = key => GAINED.test(key) || LOST.test(key) || KEPT_KEY.test(key) || MONEY_KEY.test(key);
+// "Apple x5 | Pear x2" are two things, "Apple | x5" is one with its count.
+const thingsApart = value => value.replace(/\s*[|｜]\s*(?=(?:\p{L}[^|｜:：]*?\s*[x×]\s*\d{1,6}\s*(?:\([^()]*\)\s*)?(?:[|｜]|$)))/gu, '; ').replace(/\s*[|｜]\s*[x×]?\s*(\d{1,6})(?=\s*(?:[|｜]|$))/g, ' x$1');
 function inventoryOps(body, dropped) {
   const ops = [];
-  for (const line of body.split('\n')) {
+  for (const line of linesOf(body)) {
     const clean = plainLine(line);
     if (!clean || UNCHANGED.test(clean) || /^(?:none|nothing(?: changed)?|empty)[.。]?$/i.test(clean)) continue;
-    const match = /^([^:|=]{1,60}?)\s*[:=]\s*(.*)$/.exec(clean) ?? (/^\+\s*\p{L}/u.test(clean) || /^\+\s*\d/.test(clean) ? [clean, 'item+', clean.slice(1)] : null);
+    const count = /^(\p{L}[^:|=]{0,59}?)\s*[:=]\s*([+\-–−])\s*(\d{1,6})$/u.exec(clean);
+    const steps = /^(\p{L}[^:|=]{0,59}?)\s*[:=]\s*[x×]?\s*\d{1,6}\s*(?:→|->|=>)\s*[x×]?\s*(\d{1,6})$/u.exec(clean);
+    // "Rope: -1" is one rope less, "Rope: +2" two more, "Rope: 3 → 2" two.
+    const match = count && !inventoryKey(squash(narrow(count[1])).toLowerCase()) ? [clean, `item${count[2] === '+' ? '+' : '-'}`, `${count[1]} x${count[3]}`] : steps && !inventoryKey(squash(narrow(steps[1])).toLowerCase()) ? [clean, 'item', `${steps[1]} x${steps[2]}`] : /^([^:|=]{1,60}?)\s*[:=]\s*(.*)$/.exec(clean) ?? (/^\+\s*\p{L}/u.test(clean) || /^\+\s*\d/.test(clean) ? [clean, 'item+', clean.slice(1)] : GONE.test(clean) ? [clean, 'item-', GONE.exec(clean)[1]] : SAID.test(clean) ? [clean, ...SAID.exec(clean).slice(1)] : STEPPED.test(clean) ? [clean, 'item', clean] : null);
     if (!match) { if (/\p{L}/u.test(clean)) dropped.count++; continue; }
     const lead = narrow(match[1]);
-    let key = squash(lead).toLowerCase(), who = '';
-    const { head: value, ...said } = lineFields(squash(match[2]));
+    let key = itemKey(squash(lead).toLowerCase()), who = '';
+    const { head: value, ...said } = lineFields(squash(GAINED.test(key) || LOST.test(key) || KEPT_KEY.test(key) ? thingsApart(match[2]) : match[2]));
     if (!value || UNCHANGED.test(value) || placeholder(value)) continue;
     // "Kai.Item+: rope" is Kai's own line only when Kai is the player.
     const dot = lead.lastIndexOf('.');
     if (dot > 0 && inventoryKey(squash(lead.slice(dot + 1)).toLowerCase())) { who = squash(lead.slice(0, dot)); key = squash(lead.slice(dot + 1)).toLowerCase(); }
     const extra = { ...(said.why ? { why: clip(said.why, WORLD_LIMITS.why) } : {}), ...(who ? { who } : {}) };
-    const item = (op, entry) => ops.push({ op, ...entry, ...(said.qty !== undefined && entry.qty === null ? { qty: said.qty } : {}), ...(said.note && !entry.note ? { note: clip(said.note, WORLD_LIMITS.note) } : {}), ...extra });
+    const item = (op, { total, ...entry }) => ops.push({ op: total === undefined ? op : 'item', ...entry, ...(total !== undefined ? { qty: total } : said.qty !== undefined && entry.qty === null ? { qty: said.qty } : {}), ...(said.note && !entry.note ? { note: clip(said.note, WORLD_LIMITS.note) } : {}), ...extra });
     const several = /^(?:new )?items\b/.test(key);
     if (GAINED.test(key)) for (const entry of itemEntries(value, several)) item('item+', entry);
     else if (LOST.test(key)) for (const entry of itemEntries(value.replace(/\s[-−–](\d{1,6})(?=\s*(?:\(|$))/, ' x$1'), several, true)) {
@@ -820,17 +906,23 @@ function inventoryOps(body, dropped) {
       if (!entries.length) ops.push({ op: 'checked', ...(who ? { who } : {}) });
       for (const entry of entries) item('item', entry);
     } else if (MONEY_KEY.test(key)) {
-      const sign = /\+\)?$/.test(key) ? 'wealth+' : /[-–−]\)?$|^(?:spent|paid)/.test(key) ? 'wealth-' : 'wealth';
+      // "Wealth: spent 2 silver" is a change, whatever the label says.
+      const verb = /^(?:(spent|paid|lost|gave)|gained|earned|received|found|got)\s+(?=\S)/i.exec(value), money = (verb ? value.slice(verb[0].length) : value).replace(/^(\d[\d.,]*)\s+(?:out )?of\s+(?:the\s+|his\s+|her\s+|my\s+|your\s+)?\d[\d.,]*(?=\s*\p{L})/iu, '$1');
+      const sign = verb ? verb[1] ? 'wealth-' : 'wealth+' : /\+\)?$/.test(key) ? 'wealth+' : /[-–−]\)?$|^(?:spent|paid)/.test(key) ? 'wealth-' : 'wealth';
       const named = /^(gold|silver|copper)/.exec(key)?.[1];
       // "Wealth: none" is an empty purse, unless it says that nothing changed.
       if (sign === 'wealth-' ? /^(?:all|everything|all (?:of )?(?:it|(?:(?:the|his|her|their|my|your) )?(?:money|coins?)))$/i.test(value) : sign === 'wealth' && NO_MONEY.test(value.replace(/\([^)]*\)/g, ' ').replace(/[.!]+\s*$/, '').trim()) && !/\b(?:un|no |not |nothing )\w*\s*chang/i.test(`${value} ${said.why ?? ''}`)) {
         ops.push(named ? { op: 'wealth', currency: named, amount: 0, ...extra } : { op: 'broke', ...extra });
         continue;
       }
-      const entries = wealthParts(value);
+      // "Wealth-: all silver" leaves none of it.
+      const every = sign === 'wealth-' ? /^all\s+(?:of\s+)?(?:(?:the|his|her|their|my|your)\s+)?(?:\d[\d.,]*\s+)?(\p{L}[\p{L}' -]{1,38}?)(?:\s+(?:coins?|pieces?))?$/iu.exec(money) : null;
+      if (every) { ops.push({ op: 'wealth', currency: every[1], amount: 0, ...extra }); continue; }
+      const entries = wealthParts(money);
       // "Gold: 12" and "Gold: 5 coins" name their currency in the key.
       if (!entries.length && named && amountOf(value) !== null) entries.push({ currency: named, amount: amountOf(value), change: /^[+-]/.test(value) });
       // "12 crowns, 3 gold crowns": two names alike on one line are two currencies, never one written twice.
+      if (!entries.length && !/^(?:unknown|unclear|unsure|unspecified|uncounted)\b/i.test(value)) dropped.count++;
       const apart = ({ currency }) => entries.some(other => !sameCurrency(other.currency, currency) && (kinCurrency(other.currency, currency) || kindOf(other.currency, currency) || kindOf(currency, other.currency)));
       for (const { nameFirst, change, ...entry } of entries) {
         // Under "Gold:", anything but gold or plain coins ("Gold: Mira 30") is not the player's money.
@@ -1078,6 +1170,8 @@ const WE = '(?:you|us|them|me)';
 const NOBODY = new RegExp(`^(?:none|nobody|no ?one|no-one|n\\/?a|alone|empty(?: room)?|[-–—]+|(?:just|only) ${WE}|(?:just|only)? ?the two of ${WE}|(?:no ?one|nobody|none|no-one)(?: else)?(?: (?:but|besides|except|other than|apart from) ${WE})?|${WE} alone)$`, 'i');
 // "Only Beatrice" and "her knight Julius" are Beatrice and Julius; "you" is nobody new.
 const nameOf = part => bareName(part.replace(/[(（][^)）]*[)）]/g, ' ').replace(/^[\s.,;:!?…"“”'‘’*_-]+|[\s.,;:!?…"“”'‘’*_-]+$/g, '').replace(/^(?:only|just)\s+/i, '').replace(/^(?:[a-z][\p{L}'’-]*\s+)+(?=\p{Lu})/u, ''));
+// Everyone in the scene, said without a name.
+const ALL_HERE = /^(?:every(?:one|body)|all|both(?: of them)?|they|them|(?:the )?others|(?:the )?rest|all of them)(?: else)?(?: (?:present|here|there|in the (?:room|scene)))?(?:\s+(?:except(?: for)?|but|apart from|besides|other than)\s+.+)?$/i;
 const NOT_A_NAME = /^(?:you|me|us|them|yourself|myself)$/i;
 export function presentNames(value) {
   const whole = squash(value).replace(/[.!…]+$/, '');
@@ -1261,11 +1355,13 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
   view.inventoryStarted = !!(view.items.length || view.wealth.length || view.log.length || list.some(reply => reply?.part === 'inventory' && reply.ops?.length && !skip.has(reply.key)));
   // Coins reported as an item are money: "Item+: 12 silver coins", or the story's own currency.
   const COINS = /^(?:(?:gold|silver|copper|bronze|platinum|electrum)(?:\s+(?:coins?|pieces?))?|[gscp]p|credits?|dollars?|yen|euros?)$/i;
-  const asMoney = op => {
-    if (op.op !== 'item+' && op.op !== 'item-') return op;
+  const asMoney = given => {
+    if (given.op !== 'item+' && given.op !== 'item-') return given;
+    // "5 silver from Rem"
+    const op = /\s(?:from|to|for)\s/i.test(given.name) ? { ...given, name: given.name.replace(/\s+(?:from|to|for)\s.*$/i, '') } : given;
     const own = [...storyCurrencies, ...view.wealth.map(item => item.currency)].some(name => kinCurrency(name, op.name));
     const amount = op.qty ?? (/\b(?:coin|piece)$/i.test(op.name) ? 1 : null);
-    return amount !== null && (own || COINS.test(op.name)) ? { op: op.op === 'item+' ? 'wealth+' : 'wealth-', currency: op.name.replace(COIN_TAIL, ''), amount, ...(op.why ? { why: op.why } : {}) } : op;
+    return amount !== null && (own || COINS.test(op.name)) ? { op: op.op === 'item+' ? 'wealth+' : 'wealth-', currency: op.name.replace(COIN_TAIL, ''), amount, ...(op.why ? { why: op.why } : {}) } : given;
   };
   // The people a name on a line means: usually one, or each of "Rem, Ram" and "Rem and Ram" when
   // nobody goes by the whole of it. `known`: only people already recorded.
@@ -1288,6 +1384,13 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
     return proper.length === parts.length && (parts.length > 2 || /[&\/]|\s(?!of\b|the\b)\p{Ll}+\s/u.test(name) || parts.every(part => !/\s/.test(part))) ? parts : [name];
   };
   // Who steps away or leaves: "Jo (the cook)" may be all of a listed name, or Jo and a word about them.
+  // "Everyone", "both", "the others" and "everyone except Rem" are whoever is in the scene.
+  const together = (name, at, mine = false) => {
+    if (typeof name !== 'string' || !ALL_HERE.test(name) || recorded(name)) return null;
+    const but = /\b(?:except(?: for)?|but|apart from|besides|other than)\s+(.+)$/i.exec(name), left = but ? presentNames(but[1]).map(fold) : [], here = view.cast.filter(person => person.present && !left.some(word => fold(person.name) === word || recorded(word) === person));
+    if (/^both\b/i.test(name)) return here.length > 2 ? [] : here.map(person => person.name);
+    return (/\b(?:others?|else|rest)\b/i.test(name) || mine ? here.filter(person => person.updatedAt !== at) : here).map(person => person.name);
+  };
   const goer = op => {
     const whole = words(`${op.name} (${op.note})`).join(' '), exact = op.note && view.cast.find(person => words(person.name).join(' ') === whole), short = op.name.replace(/\s*[(（][^()（）]*[)）]/g, '').trim();
     if (exact) return { ...op, name: exact.name, note: '' };
@@ -1359,7 +1462,7 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
     const at = reply.index + 1, part = reply.part === 'inventory' ? 'inventory' : reply.part === 'world' ? 'world' : null;
     const replacement = reply.index === replacedAt;
     // Whether this reply gives a new date, wherever its Date line stands.
-    const dates = givenDates(reply.ops), daysOn = !dates.length && reply.ops.some(op => op?.op === 'days'), newDay = daysOn || dates.some(date => !sameDate(date, view.scene.date));
+    const dates = givenDates(reply.ops).map(date => carryDate(view.scene.date, date)), daysOn = !dates.length && reply.ops.some(op => op?.op === 'days'), newDay = daysOn || dates.some(date => !sameDate(date, view.scene.date));
     let world = false, inventory = false;
     if (part === 'world') { turn ??= { at, from: view.scene.location, replies: [], listed: false }; turn.replies.push(reply); }
     if (Number.isSafeInteger(reply.dropped) && reply.dropped > 0) { if (part === 'inventory') view.droppedInventory += reply.dropped; else view.droppedWorld += reply.dropped; }
@@ -1371,10 +1474,25 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
     for (const raw of [...reply.ops.filter(op => op?.op === 'thread-'), ...reply.ops.filter(op => op?.op !== 'thread-')]) {
       if (!raw || typeof raw.op !== 'string') continue;
       if (raw.op !== 'set' && raw.who && !isPlayer(raw.who)) { drop('inventory'); continue; }
-      const op = raw.op === 'offscreen' || raw.op === 'forget' ? goer(raw) : /^item/.test(raw.op) ? asMoney(withBracket(view.items, raw)) : raw;
+      let op = raw.op === 'offscreen' || raw.op === 'forget' ? goer(raw) : /^item/.test(raw.op) ? asMoney(withBracket(view.items, raw)) : raw;
       if (replacement && part !== 'world' && RELATIVE.has(op.op)) { event('replaced', at); continue; }
+      // "20 minutes later" counts from the clock as it stood.
+      if (op.op === 'minutes') {
+        const base = clockMinutes(view.scene.clock);
+        if (replacement || base === null || !Number.isSafeInteger(op.minutes)) continue;
+        op = { op: 'scene', field: 'clock', value: formatClock(base + op.minutes), later: Math.floor((base + op.minutes) / 1440) };
+      }
       if (op.op === 'scene' && SCENE_FIELDS.some(field => field.id === op.field)) {
         if (skipPart.has(SCENE_PART[op.field])) continue;
+        if (op.same && view.scene[op.field]) continue;
+        // "Quarter to ten" is the next one after the time on record.
+        if (op.either) { const base = clockMinutes(view.scene.clock), one = clockMinutes(op.value); if (base !== null && !newDay) op = { ...op, value: formatClock([one, one + 720].find(time => time % 1440 >= base) ?? one) }; }
+        if (op.field === 'clock' && op.later !== undefined) {
+          if (view.scene.clock === op.value && !op.later) continue;
+          view.scene.clock = op.value; view.clockIndex = reply.index; world = true;
+          if (op.later && !dates.length && !daysOn && view.scene.date) view.scene.date = rollDate(view.scene.date, op.later);
+          continue;
+        }
         if (op.field === 'clock') {
           // "Evening" while the clock already shows 19:40 leaves it running.
           if (op.part && withinPart(clockMinutes(view.scene.clock), op.part)) continue;
@@ -1383,7 +1501,9 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
           if ((step === 'roll' || op.nextDay) && !dates.length && !daysOn) { view.scene.date = rollDate(view.scene.date, 1); world = true; }
           view.clockIndex = reply.index;
         }
-        const value = op.field === 'date' ? clip(keepWeek(view.scene.date, op.value), SIZE.date) : op.value;
+        // "Hall → Kitchen" after the hall is the kitchen.
+        const way = op.field === 'location' ? op.value.split(/\s*(?:→|➔|➜|[-=]+>)\s*/).filter(Boolean) : [];
+        const value = op.field === 'date' ? clip(keepWeek(view.scene.date, carryDate(view.scene.date, op.value)), SIZE.date) : way.length === 2 && samePlace(way[0], view.scene.location) ? way[1] : op.value;
         if (view.scene[op.field] !== value) { view.scene[op.field] = value; world = true; }
       } else if (op.op === 'days') {
         if (!daysOn || skipPart.has('date') || !view.scene.date || !Number.isSafeInteger(op.days)) continue;
@@ -1399,7 +1519,10 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
         view.threads.push(op.text); world = true;
       } else if (op.op === 'thread-') {
         // Its words say which one it is, then its number in the list the reply was given.
-        const byWords = op.text ? findThread(view.threads, op.text) : -1;
+        if (op.all) { const open = view.threads.filter(text => !listed.includes(text)); if (open.length !== view.threads.length) { view.threads.splice(0, view.threads.length, ...open); world = true; } continue; }
+        let byWords = op.text ? findThread(view.threads, op.text) : -1;
+        // "The storm" is enough to close "The storm is coming" when no other thread speaks of one.
+        if (byWords < 0 && op.text && !op.number) { const said = words(op.text).filter(word => !/^(?:the|a|an|of|to|in|on|is|was|and)$/.test(word)), like = said.length ? view.threads.filter(text => { const own = words(text); return said.every(word => own.includes(word)); }) : []; if (like.length === 1) byWords = view.threads.indexOf(like[0]); }
         const index = byWords >= 0 || !op.number ? byWords : view.threads.indexOf(listed[op.number - 1]);
         if (index >= 0) { view.threads.splice(index, 1); world = true; }
       } else if (op.op === 'named') {
@@ -1417,10 +1540,11 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
         world = true;
       } else if (op.op === 'set') {
         if (skipPart.has(DETAIL_PART[op.field])) continue;
-        for (const name of eachName(op.who)) {
+        for (const name of together(op.who, at) ?? eachName(op.who)) {
           if (isPlayer(name)) {
             if (skipPart.has('player')) continue;
             if (!PLAYER_IDS.has(op.field)) { drop('world'); continue; }
+            if (op.same && view.player[op.field]) continue;
             if (view.player[op.field] !== op.value) { view.player[op.field] = op.value; view.player.updatedAt = at; world = true; }
             continue;
           }
@@ -1433,8 +1557,19 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
             person = { ...emptyPerson(who), addedAt: at };
             view.cast.push(person);
           }
-          person[op.field] = op.value; person.present = true; person.note = ''; delete person.awayAt; delete person.place; person.updatedAt = at; world = true;
+          if (!op.same || !person[op.field]) person[op.field] = op.value;
+          person.present = true; person.note = ''; delete person.awayAt; delete person.place; person.updatedAt = at; world = true;
         }
+      } else if (op.op === 'come') {
+        if (skipPart.has('cast') || isPlayer(op.name)) continue;
+        let person = recorded(op.name);
+        if (!person) {
+          if (!room(at)) continue;
+          person = { ...emptyPerson(op.name), addedAt: at };
+          view.cast.push(person);
+        }
+        if (!person.present || person.addedAt === at) world = true;
+        person.present = true; person.note = ''; delete person.awayAt; delete person.place; person.updatedAt = at;
       } else if (op.op === 'here' || op.op === 'whole') {
         // Everybody the reply lists is here, and anyone else has gone.
         if (skipPart.has('cast')) continue;
@@ -1454,7 +1589,7 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
         if (turn) turn.listed = true;
       } else if (op.op === 'offscreen') {
         if (skipPart.has('cast')) continue;
-        for (const name of eachName(op.name, true)) {
+        for (const name of together(op.name, at, true) ?? eachName(op.name, true)) {
           // Only someone already in the World State can step away; nobody new comes in this way.
           const person = isPlayer(name) ? null : recorded(name);
           if (!person) continue;
@@ -1468,13 +1603,17 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
       } else if (op.op === 'forget') {
         if (skipPart.has('cast')) continue;
         // "Left: Everyone" is everyone this reply says nothing else about.
-        const gone = /^(?:everyone|everybody|all)(?: else)?$/i.test(op.name) && !recorded(op.name) ? view.cast.filter(person => person.present && person.updatedAt !== at).map(person => person.name) : eachName(op.name, true);
+        const gone = together(op.name, at, true) ?? eachName(op.name, true);
         for (const name of gone) {
           const person = isPlayer(name) ? null : recorded(name);
           if (person) { view.cast.splice(view.cast.indexOf(person), 1); world = true; }
         }
       } else if (op.op === 'item+' || op.op === 'item') {
-        const item = findItem(view.items, op.name, op.op === 'item');
+        let item = findItem(view.items, op.name, op.op === 'item' && !/[+-]\s*\d{1,3}$/.test(op.name));
+        // "Rope +1" is one more of the listed rope; "Sword +1" keeps its name.
+        const more = item ? null : /^(.+?)\s*([+-])\s*(\d{1,3})$/.exec(op.name), base = more && op.qty === null ? findItem(view.items, more[1], false) : null;
+        if (base) { item = base; op = { ...op, op: 'item', qty: Math.max(0, base.qty + Number(`${more[2]}${more[3]}`)) }; }
+        if (!item && op.op === 'item+' && /^(?:Another|One more|Extra)\s/.test(op.name) && (item = findItem(view.items, op.name.replace(/^\w+(?: more)?\s+/, ''), false))) op = { ...op, name: item.name };
         if (item) {
           // "Item:" sets how many, or only the note when no number is given.
           const qty = op.op === 'item' ? (op.qty === null ? item.qty : Math.max(0, op.qty)) : Math.min(WORLD_LIMITS.qty, item.qty + (op.qty ?? 1));
@@ -1555,7 +1694,7 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
   // Saved people no longer say which reply spoke of them last, so in a full scene the replies do.
   if (view.cast.filter(person => person.present).length > PROMPT.present) {
     view.active = new Map();
-    for (const reply of list) if (reply?.part === 'world' && Array.isArray(reply.ops)) for (const op of reply.ops) {
+    for (const reply of list) if (reply?.part === 'world' && Array.isArray(reply.ops)) for (let op of reply.ops) {
       for (const name of op?.op === 'set' ? eachName(op.who) : []) {
         const person = recorded(name);
         if (person) view.active.set(person.name, reply.index + 1);

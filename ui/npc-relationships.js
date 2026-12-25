@@ -6,7 +6,7 @@ import { alreadySo,
   relationshipExampleNeeds, relationshipExampleStatus, restoreRelationshipExample,
   planRelationshipRemoval, hasHiddenRelationshipText, isBlankRelationshipText, isLove
 } from './npc-relationship-model.js';
-import { RELATIONS_ABSORBED_MAX, relationsHost, relationsProjection, relationsPrompt, relationsTakeIn, relationsTracking, removedTie, traitsIn, welcomeRelation, withoutRelation } from './relations-tracking.js';
+import { RELATIONS_ABSORBED_MAX, relationsHost, relationsProjection, relationsPrompt, relationsTakeIn, relationsTracking, removedTie, stepBegan, traitsIn, welcomeRelation, withoutRelation } from './relations-tracking.js';
 import { storyPeople } from './story-people.js';
 import { forget } from './last-reply.js';
 import { daysBetween, pointOf } from './story-due.js';
@@ -509,7 +509,7 @@ function openConnectionEditor(api, connection = null) {
   const view = viewOf(api.state, 'overview'), names = [...new Set([...view.actors.map(actor => actor.name), ...peopleMet(api.state)])].slice(0, 120);
   const people = connection ? '' : `<datalist id="nr-people">${names.map(name => `<option value="${esc(name)}"></option>`).join('')}</datalist><div class="nr-form-grid">${['a', 'b'].map(name => field(editorLabels[name], input(name, '', RELATIONSHIP_LIMITS.name, 'Name').replace('<input ', '<input list="nr-people" autocomplete="off" '))).join('')}</div>`;
   const tie = tieFields(connection?.current || { bond: 'interest', tone: 'warm', summary: '' }, 'What draws them to each other (optional)', 'e.g. He stays until her shop closes.');
-  const rest = connection ? '' : `<div class="nr-form-grid">${field('Does your character know?', select('visibility', visibilityOptions, 'offscreen'))}${field('Since when (optional)', input('storyTime', nowIn(api.state), RELATIONSHIP_LIMITS.storyTime, 'e.g. Early spring'))}</div>`;
+  const rest = connection ? field('Since when (optional)', input('storyTime', stepBegan(dataOf(api.state), connection.id).storyTime, RELATIONSHIP_LIMITS.storyTime, 'e.g. 12 May, Year 417'), 'The day this step began. The AI is told how long ago that was.') : `<div class="nr-form-grid">${field('Does your character know?', select('visibility', visibilityOptions, 'offscreen'))}${field('Since when (optional)', input('storyTime', nowIn(api.state), RELATIONSHIP_LIMITS.storyTime, 'e.g. Early spring'))}</div>`;
   api.modal({ title: connection ? `Correct ${pairTitle(view, connection)}` : 'Add a couple', size: 'wide', body: editor(api, 'connection', connection ? { id: connection.id } : { id: uid('connection'), isNew: true }, 'The couple you typed is not saved.', `${connection ? '' : `<div class="nr-notice">${icon('info')}<p>For a love interest or couple among the people around your character. Your character’s own ties are in Bonds.</p></div>`}${people}${tie}${rest}`), footer: `${cancel}${button(icon('save') + (connection ? ' Save' : ' Add couple'), 'connection-save', '', 'btn btn-primary')}` });
   focusFirstField();
 }
@@ -563,6 +563,7 @@ function saveConnection(api, form, target) {
   if (!target.isNew) {
     const connection = data.connections.find(item => item.id === target.id);
     if (!connection) throw new TypeError('This couple is no longer available.');
+    const shownSince = stepBegan(data, connection.id).storyTime;
     // The present state is put right where it was written.
     const record = connection.events.findLast(event => event.kind !== 'discovery') ?? connection.baseline, before = record.state, state = stateOf(form, before);
     record.state = { ...state, summary: summary || relationshipLabel(state) };
@@ -574,6 +575,9 @@ function saveConnection(api, form, target) {
     }
     if (record.sequence && record.summary === before.summary && summary) record.summary = summary;
     if (record.sequence) record.id = uid('change');
+    // Since when they are at this step.
+    const since = read(form, 'storyTime');
+    if (form.querySelector('[name="storyTime"]') && since !== shownSince) { const began = stepBegan(data, connection.id); began.storyTime = since; if (began.sequence) began.id = uid('change'); }
     if (connection.origin === 'story') connection.origin = 'manual';
     commit(api, data);
     return target.id;

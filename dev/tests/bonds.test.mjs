@@ -359,8 +359,34 @@ test('A line about several people is about each of them, and one about everyone 
   }
 });
 
+test('A change counts however a model writes the line: separators, headings, tables, words for numbers', () => {
+  const both = ['Mira', 'Tomas'].map(name => ({ name, values: {} }));
+  const told = line => project(replies(line, 1), { people: both }).people.flatMap(person => person.log.map(entry => `${person.name} ${entry.field} ${entry.applied} ${entry.reason}`));
+  for (const line of ['Mira → Trust: +2 (you helped her)', 'Mira | Trust | +2 | you helped her', '| Mira | Trust | +2 | you helped her |', 'Mira - Trust: +2 (you helped her)', 'Mira’s Trust: +2 (you helped her)', 'Mira Trust +2 (you helped her)', 'Mira.Trust +2 (you helped her)', 'Mira (Trust): +2 (you helped her)', 'Mira.Trust in Kai: +2 (you helped her)', 'Mira.Trust (+2): you helped her', 'Mira: +2 Trust (you helped her)', 'Trust: Mira +2 (you helped her)',
+    '**Mira**\n- Trust: +2 (you helped her)', '### Mira\nTrust +2 (you helped her)', 'Name: Mira\nField: Trust\nChange: +2\nReason: you helped her', 'Mira.Trust:\n+2 (you helped her)', 'Mira.Trust: +2\nReason: you helped her', 'Mira.Trust: +2\n(you helped her)',
+    'Mira.Trust: +2 | Why: you helped her', 'Mira.Trust: +2 [you helped her]', 'Mira.Trust: +2. you helped her', 'Mira.Trust: +2 → 32 (you helped her)', 'Mira.Trust: +2 = 32 (you helped her)', 'Mira.Trust: +2 (32/100) (you helped her)', 'Mira.Trust: +2 (30→32; you helped her)', 'Mira.Trust: +2/100 (you helped her)', 'Mira.Trust: plus two (you helped her)', 'Mira.Trust: increased by 2 (you helped her)', 'Mira.Trust: ▲2 (you helped her)', 'Mira.Trust: +2-3 (you helped her)', 'Mira.Trust: you helped her (+2)',
+    // The same line twice in one reply is one change.
+    'Mira.Trust: +2 (you helped her)\nMira.Trust: +2 (you helped her)']) assert.deepEqual(told(line), ['Mira Trust 2 you helped her'], line);
+  // Several changes on one line, each with its own reason or with one for all; what stands in a bracket is only a reason.
+  for (const line of ['Mira: Trust +2 (you helped her), Affection +1 (you smiled)', 'Mira.Trust: +2 (you helped her) | Affection: +1 (you smiled)', 'Mira.Trust: +2 (you helped her); Mira.Affection: +1 (you smiled)']) assert.deepEqual(told(line), ['Mira Trust 2 you helped her', 'Mira Affection 1 you smiled'], line);
+  for (const line of ['Mira.Trust & Affection: +1 (you came)', 'Mira.Trust/Affection: +1 (you came)', 'Mira: +1 Trust, +1 Affection (you came)', 'Mira | Trust: +1 | Affection: +1 | Reason: you came']) assert.deepEqual(told(line), ['Mira Trust 1 you came', 'Mira Affection 1 you came'], line);
+  assert.deepEqual(told('Tomas and Mira both Trust: +1 (you came)'), ['Mira Trust 1 you came', 'Tomas Trust 1 you came']);
+  assert.deepEqual(told('Mira.Trust: +2 (you paid 3 silver, Affection +1 would be too much)'), ['Mira Trust 2 you paid 3 silver, Affection +1 would be too much']);
+  // Nothing new, nobody, headings and the record itself add nothing and nobody.
+  for (const line of ['No changes this reply.', 'None', 'Mira.Trust: unchanged (she only listened)', 'Mira.Trust: same as before']) { const view = tell(both, line); assert.deepEqual([view.dropped, view.people.length, view.people[0].log.length], [0, 2, 0], line); }
+  for (const line of ['No one.Trust: +1 (nobody came)', 'Unknown.Trust: +1 (nobody came)', 'Changes:\nTrust: +2 (you helped)', 'Mira: Affection 21/100, Trust 32/100, Standing 11 (Stranger)']) { const view = tell(both, line); assert.deepEqual([view.people.length, view.people[0].log.length], [2, 0], line); }
+  // Words of a tracker kept in words.
+  const status = line => project(replies(line, 1), { people: both }, { fields: [...FIELDS, { label: 'Status', type: 'text' }] }).people[0].values.Status;
+  for (const line of ['Mira - Status: friends (after the duel)', 'Mira: Status: friends (after the duel)', 'Mira.Status: friends | Why: after the duel', 'Mira.Trust: +1 (you won) | Status: friends (after the duel)']) assert.equal(status(line), 'friends', line);
+  for (const line of ['Mira.Status: the new words (what in this reply changed them)', 'Mira.Status: unknown']) assert.equal(status(line), undefined, line);
+  // Long lines of anything are read in no time.
+  const from = performance.now();
+  for (const unit of ['+2 ', '20 ', ' ', '(a', '1 -> 2 ', 'Mira Trust ', '| Affection +1 ']) for (const start of ['', 'Mira.Start: ', 'Mira: ']) parseBondsReply(block(start + unit.repeat(80000 / unit.length)));
+  assert.ok(performance.now() - from < 2000);
+});
+
 test('One person has one entry, whether a reply says the short name or the long one', () => {
-  for (const [short, long] of [['Kadomon', 'Kadomon the fruit vendor'], ['Mira', 'Mira Holt'], ['Doran', 'Harbour master Doran'], ['Hale', 'Captain Hale'], ['Mira', 'Mira (innkeeper)']]) {
+  for (const [short, long] of [['Kadomon', 'Kadomon the fruit vendor'], ['Mira', 'Mira Holt'], ['Doran', 'Harbour master Doran'], ['Hale', 'Captain Hale'], ['Mira', 'Mira (innkeeper)'], ['Mira Holt', 'Mira “Red” Holt']]) {
     assert.deepEqual(numbers(tell([], `${short}.Trust: +1 (you helped)`, `${long}.Trust: +1 (you helped again)`)), [`${short} Trust 32`], long);
     assert.deepEqual(numbers(tell([], `${long}.Trust: +1 (you helped)`, `${short}.Trust: +1 (you helped again)`)), [`${long} Trust 32`], long);
     const view = tell([], `${short}.Trust: +1 (you helped)`), prompt = bondsPrompt(view, { user: 'Kai', present: [long] });
@@ -393,8 +419,9 @@ test('A tracker under a new name, or with a new maximum, keeps everybody’s num
 test('First numbers are read whichever way they are written, for a tracker with any name', () => {
   const first = (lines, labels = ['Affection', 'Trust']) => { const view = projectBonds({ people: [] }, replies(lines, 1), { fields: labels.map(label => ({ label, type: 'meter', max: 100 })) }); return view.people.map(person => [person.name, Object.values(person.values), person.log[0].reason]); };
   const both = [['Mira', [12, 6], 'a wary guard']];
-  for (const line of ['Affection 12, Trust 6 (a wary guard)', 'Affection +12, Trust +6 (a wary guard)', 'Affection [12], Trust [6] (a wary guard)', 'Affection: 12/100 | Trust: 6/100 (a wary guard)', 'Affection 12 and Trust 6 (a wary guard)', 'Affection 12, Trust 6 — a wary guard', 'Affection 12 (a wary guard), Trust 6'])
+  for (const line of ['Affection 12, Trust 6 (a wary guard)', 'Affection +12, Trust +6 (a wary guard)', 'Affection [12], Trust [6] (a wary guard)', 'Affection: 12/100 | Trust: 6/100 (a wary guard)', 'Affection 12 and Trust 6 (a wary guard)', 'Affection 12, Trust 6 — a wary guard', 'Affection 12 (a wary guard), Trust 6', 'Affection 12-15, Trust ~6 (a wary guard)', 'Affection twelve, Trust six (a wary guard)', 'Affection → 12, Trust → 6 (a wary guard)', '12 Affection, 6 Trust (a wary guard)', 'Affection 12%, Trust 6% (a wary guard)', 'Affection 12, Trust 6. a wary guard', '{Affection: 12, Trust: 6} (a wary guard)'])
     assert.deepEqual(first(`Mira.Start: ${line}`), both, line);
+  for (const line of ['Mira Start: Affection 12, Trust 6 (a wary guard)', 'Mira - Start: Affection 12, Trust 6 (a wary guard)', 'Mira (new): Affection 12, Trust 6 (a wary guard)', 'Mira.First numbers: Affection 12, Trust 6 (a wary guard)', 'Start: Mira | Affection 12, Trust 6 (a wary guard)', 'Mira: Start: Affection 12, Trust 6 (a wary guard)', 'Mira: Affection 12, Trust 6 (a wary guard)', 'Mira.Start\nAffection 12\nTrust 6\n(a wary guard)']) assert.deepEqual(first(line), both, line);
   // On lines of their own, below "Mira.Start:" or "Start:"; a change there stays a change.
   assert.deepEqual(first('Mira.Start:\n- Affection: 12 (a wary guard)\n- Trust: 6'), both);
   assert.deepEqual(first('Mira.Start:\nAffection 12, Trust 6 (a wary guard)\nTomas.Trust: +2 (you helped him)'), [...both, ['Tomas', [2], 'you helped him']]);

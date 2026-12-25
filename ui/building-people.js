@@ -25,7 +25,13 @@ const says = position => {
   if (!spoken.has(position)) spoken.set(position, readPosition(position));
   return spoken.get(position);
 };
-const readPosition = position => plain(inEnglish(plain(position))).toLowerCase().replace(/\b(mr|mrs|ms|dr|st|sr|jr)\./gu, '$1')
+// "Living room → kitchen" has gone on to the kitchen; "Kitchen - by the stove" is a room and a spot in it.
+const lastLeg = text => {
+  const legs = text.split(/\s*(?:-+>|=+>|[→⟶⇒➜])\s*/u).filter(Boolean);
+  const places = leg => placesIn(leg.toLowerCase(), []);
+  return legs.length > 1 && !places(legs.at(-1)).length && places(legs.at(-2)).some(place => place.how === 'in') ? legs.slice(-2).join(', ') : legs.at(-1) ?? '';
+};
+const readPosition = position => lastLeg(plain(inEnglish(plain(position)))).replace(/\s-{1,2}\s/gu, ', ').toLowerCase().replace(/\b(mr|mrs|ms|dr|st|sr|jr)\./gu, '$1')
   .replace(/\b(?:looking|gazing|staring|peering|glancing) out(?: of)?(?: (?:the|a|an|his|her|their))? window\b/gu, 'at the window')
   .replace(/\bback (?:pressed |flat |resting )?(?:to|against) (?=(?:the|a) (?:\p{L}+ )?wall)/gu, 'against ')
   .replace(GAZE, ' ').replace(/\s+/gu, ' ').trim();
@@ -59,6 +65,7 @@ const DET = /^(?:the|a|an|his|her|their|your|my|our|its|this|that)$/u, OWN = /^(
 const INSIDE = /\b(?:in|inside|within|into|around|throughout|cleaning|searching|exploring|guarding|sweeping|tidying|patrolling|pacing|roaming|wandering|entering|entered)$/u;
 const ON_PLACE = /^(?:balcony|terrace|veranda|porch|stairs|staircase|stairwell|landing|street|streets|road|roof|rooftop|grounds|lawn|field|fields|beach|bridge|dock|docks|path|trail|pier|shore|hill|cliff|battlements|highway|square|plaza|gallery|loft)$/u;
 const WENT = /\b(?:gone|went|goes|moved|retreated|retired|withdrew|withdrawn|returned|escaped|fled|slipped|ran|hurried|sent|taken|carried|brought|disappeared|vanished|off)(?: back| over| off| out| away| down| up)? (?:to|into)$/u;
+const WENT_FROM = /\b(?:gone|went|goes|moved|moves|walked|crossed|came|come|returned|retreated|slipped|ran|hurried|followed)\b[^,;:.()]{0,24} from [^,;:.()]{1,40} (?:to|into)$/u;
 const PART = /\b(?:middle|cent(?:er|re)|corner|back|front|end|side|floor|edge|heart|depths|rear|half|part|top|bottom|foot)$/u;
 const RIDES = /^(?:carriage|coach|wagon|cart|car|van|truck|boat|ship|train|taxi|cab|bus)$/u;
 const OPEN_AIR = /^(?:outside|outdoors)$/u;
@@ -76,6 +83,8 @@ function sameRoom(said, room) {
   const a = said.filter(word => !DET.test(word)), b = nameWords(room.name);
   if (!a.length || !b.length) return false;
   const covers = (list, other) => list.every(word => other.includes(word));
+  // The kitchen garden is not the kitchen.
+  if (a.length > 1 && isOutdoorWord(a.at(-1)) && !isRoomWord(a.at(-1)) && !b.includes(a.at(-1))) return false;
   if (covers(a, b) || covers(b, a) && !(b.length === 1 && GENERIC.has(b[0]))) return true;
   const type = typeOf(a.join(' ')), theirs = typeOf(b.join(' '), room.kind);
   if (type !== theirs || !LOOSE_KIND.has(type)) return false;
@@ -112,7 +121,7 @@ function placesIn(text, rooms) {
     else if (BELONGS.test(next)) how = 'none';
     else if (FURNISHED.test(next) && /\b(?:in|on|at|by|near|beside|against|behind|under|along|before|of|across|around)$/u.test(lead) && !/ from$/u.test(lead)) how = 'in';
     else if (of !== null) how = PART.test(of) || INSIDE.test(of) || FURNISHED.test(of.split(' ').at(-1)) ? 'in' : 'none';
-    else if (alone || INSIDE.test(lead) || WENT.test(lead)) how = /\b(?:door|leading|leads|opening|leaning|calling|shouting)\b/u.test(lead) ? 'none' : 'in';
+    else if (alone || INSIDE.test(lead) || WENT.test(lead) || / from .* to$/u.test(` ${lead}`) && WENT_FROM.test(list.slice(0, from).join(' '))) how = /\b(?:door|leading|leads|opening|leaning|calling|shouting)\b/u.test(lead) ? 'none' : 'in';
     else if (/\b(?:down|along|up)$/u.test(lead) && /^(?:hall|hallway|corridor|passage|passageway)$/u.test(head)) how = 'in';
     else if (/\bon$/u.test(lead)) how = ON_PLACE.test(head) ? 'in' : 'none';
     else if (/\bat$/u.test(lead)) how = isOutdoorWord(head) || TOWN_HALL.test(words.join(' ')) || isBuildingWord(head) && !isRoomWord(head) ? 'in' : 'none';
@@ -152,7 +161,9 @@ export function whereabouts(location, room, position, person = '') {
   const near = list => [...list].sort((a, b) => Math.abs(levelOf(a) - here) - Math.abs(levelOf(b) - here));
   const pieces = new Set(location.furniture.filter(item => item.roomId === room.id).map(item => item.type));
   // "Left the room" has gone; where to may follow.
-  const gone = /\b(?:left|exited|stepped out of|no longer in|not in) the (?:room|chamber|building|house|scene)\b|\bstepped out(?! of)\b/u.test(text);
+  const gone = /\b(?:left|exited|stepped out of|no longer in|not in|out of) the (?:room|chamber|building|house|scene)\b|\bstepped out(?! of)\b|^(?:currently |now )?(?:gone(?= (?:for|out|home)\b|$|[,;.(])|(?:absent|away|elsewhere|missing|off-? ?(?:screen|scene|stage)|not (?:present|here|there|in scene)|no longer (?:present|here|there))(?=$|[,;.(]| (?:in|at|from|on)\b))/u.test(text);
+  // On a journey, or nobody knows: not in this room, wherever they were seen last.
+  if (/^(?:currently |now |still )?(?:en route|travell?ing|sailing|riding|driving)(?: back| home)? (?:to|for|toward|towards) |^unknown[^\p{L}]+\p{L}|\blast (?:seen|known)\b/u.test(text)) return { room: null, note: '' };
   const clause = text.search(/[,;]/u) < 0 ? text : text.slice(0, text.search(/[,;]/u));
   for (const place of placesIn(text, location.rooms)) {
     const { how, words, head, own, owner } = place, said = words.join(' ');
@@ -193,7 +204,7 @@ export function whereabouts(location, room, position, person = '') {
     if (isBuilding) {
       // The building itself, or another one of an unknown kind, says nothing new.
       const kind = buildingKind(said);
-      if (HOME.test(head) && !TOWN_HALL.test(said) || kind < 0 || buildingKind(location.name) < 0 || kind === buildingKind(location.name) || nameWords(location.name).includes(head)) { if (!other) return null; continue; }
+      if (HOME.test(head) && !TOWN_HALL.test(said) || kind < 0 || buildingKind(location.name) < 0 || kind === buildingKind(location.name) || nameWords(location.name).includes(head)) continue;
       return { room: null, note: '' };
     }
     if (isOutdoorWord(head) && !isRoomWord(head) || RIDES.test(head)) {

@@ -9,6 +9,7 @@ import { seedsPlanting } from './native-seeds.js';
 import { hiddenMark, isStoryReply } from './ui/reply-blocks.js';
 import { hasNamed } from './ui/story-names.js';
 import { attachStorySlot } from './native-story-slot.js';
+import { storyTime } from './native-story-time.js';
 
 const SLOT = 'radiance-within:author-notebook';
 
@@ -51,13 +52,18 @@ export function attachNotebook({ getContext, currentScope, storage, isReleaseSel
     const chat = getContext().chat;
     const last = Array.isArray(chat) ? chat.length - 1 : -1;
     const skip = ['swipe', 'regenerate'].includes(type) && chat?.[last]?.is_user === false ? last : -1;
-    const user = userName(), view = notebookOf(v, read(chat, { skip }), { user });
+    const user = userName(), view = notebookOf(v, read(chat, { skip }), { user, presentAt: index => storyTime(v, chat, skip, user).castAt(index) });
     return notebookPrompt(view.truths, { cap: v['notebook.maxTruths'], nextId: view.nextId, user, latest: last + 1, seeds: seedsPlanting(v) });
   }
   const slot = attachStorySlot({ getContext, currentScope, isReleaseSelected, name: SLOT, isOn: tracking, write: promptFor });
   return {
-    // Story changes in the active transcript, for the workspace to show.
-    read() { const chat = getContext().chat; return { replies: read(chat), latest: Array.isArray(chat) ? chat.length : 0, user: userName() }; },
+    // Story changes in the active transcript, for the workspace to show. `present` holds who was
+    // there where a reply says that everyone there found out.
+    read() {
+      const chat = getContext().chat, replies = read(chat), v = values(currentScope()), present = {};
+      if (notebookOn(v)) for (const reply of replies) if (!(reply.index in present) && reply.ops.some(op => op.there)) present[reply.index] = storyTime(v, chat, -1, userName()).castAt(reply.index);
+      return { replies, latest: Array.isArray(chat) ? chat.length : 0, user: userName(), present };
+    },
     refresh: slot.refresh,
     dispose: slot.dispose,
   };

@@ -16,7 +16,7 @@
 import { BLOCK_PLACEMENT, locateHiddenBlocks, replyKey, takenIn, withoutHiddenBlocks } from './reply-blocks.js';
 import { sinceLast, takeReplies } from './last-reply.js';
 import { findRivalByName, rivalNameWords } from './rival-model.js';
-import { namedBlocks, nameBook } from './story-names.js';
+import { ALL_THERE, namedBlocks, nameBook, withoutMissed } from './story-names.js';
 import { isPlayerName } from './world-model.js';
 import { isPlace } from './message-place.js';
 
@@ -70,12 +70,32 @@ const sameText = (a, b) => fold(a) === fold(b);
 // "Mira, Old Tomas (asleep) and the reader" -> ["Mira", "Old Tomas", "the reader"].
 // Reasons and asides are not names: "Ari, who was away" keeps only "Ari".
 const REASON_START = /^(?:who|which|that|because|since|as|until|while|unless|though|although|after|before|when|except|but)\b/i;
-const REASON_TAIL = /\s+(?:who|which|because|since|until|while|unless|though|although|except)\b.*$|\s+[-–—:]\s+.*$/i;
+const REASON_TAIL = /\s+(?:who|which|because|since|until|while|unless|though|although|except|but)\b.*$|\s+[-–—:]\s+.*$/i;
 const NAME_SPLIT = /\s*[,;/&+、，；،]\s*|\s+(?:and|und|et|y|e|и)\s+|\.\s+(?=\p{Lu}|the reader)/iu;
 const QUOTES = /^["'“”„«»‘’]+|["'“”„«»‘’]+$/g;
+const READER = '(?:(?:the|der|die|le|la|el|il) )?(?:readers?|audience|leser(?:in)?|lecteur|lectrice|lector|lettore|leitor|czytelnik|читатель|读者|讀者|読者|독자)';
+// "everyone except Mira and Tomas" is one entry, kept whole: Mira and Tomas know. It stands
+// last, so that the names after "except" are never read as more people it is hidden from.
+const BUT = '(?:except(?:ing)?(?: for)?|but(?: not)?|save(?: for)?|apart from|aside from|other than|besides)';
+const ALL_BUT = new RegExp(`(?:^|[,;，；]|\\band\\b)\\s*((?:(?:every|any)(?:one|body)|all|the (?:whole|entire|rest))\\b[^,;，；]{0,60}?),?\\s+${BUT}\\s+(\\S.*)$`, 'iu');
+const BUT_NOTE = new RegExp(`\\(\\s*(${BUT}\\s[^()]*)\\)`, 'gi'), READER_TOO = new RegExp(`\\s*[,，]\\s*(?:and\\s+)?${READER}[\\s.]*$`, 'iu');
+const isGroup = name => /^(?:(?:every|any)(?:one|body)|all|the (?:whole|entire|rest))\b/i.test(name);
+const allBut = (who, names) => names.length ? `${who} except ${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ` : ''}${names.at(-1)}` : who;
+// Such an entry as { who: "everyone", names: ["Mira", "Tomas"] }.
+function exceptions(entry) {
+  const match = ALL_BUT.exec(entry);
+  return match ? { who: match[1].trim(), names: hiddenNames(match[2]) } : { who: entry, names: [] };
+}
 export function hiddenNames(text) {
   const result = [], seen = new Set();
-  const plain = squash(text).replace(/\{\{user\}\}/gi, '\uE000').replace(/\([^)]*\)|\[[^\]]*\]|\{[^}]*\}/g, ' ');
+  const plain = squash(text).replace(/\{\{user\}\}/gi, '\uE000').replace(BUT_NOTE, ' $1 ;').replace(/\([^)]*\)|\[[^\]]*\]|\{[^}]*\}/g, ' ');
+  const group = ALL_BUT.exec(plain);
+  if (group) {
+    // A bracket ends the exceptions, and a reader behind a comma is one more it is hidden from.
+    const [but, ...after] = group[2].split(';'), names = hiddenNames(but.replace(READER_TOO, ''));
+    const others = hiddenNames([plain.slice(0, group.index), ...after, ...(READER_TOO.test(but) ? ['the reader'] : [])].join(', '));
+    return [...others, allBut(group[1].trim(), names).slice(0, 300)].map(name => name.replace(/\uE000/g, '{{user}}'));
+  }
   for (const part of plain.split(NAME_SPLIT)) {
     const name = part.trim().replace(/^(?:and|or)\s+/i, '').replace(REASON_TAIL, '').replace(/[.!?:]+$/, '').trim().replace(QUOTES, '').trim().replace('\uE000', '{{user}}');
     if (!name || REASON_START.test(name) || /^(?:no one|nobody|none|-)$/i.test(name) || seen.has(fold(name))) continue;
@@ -83,7 +103,6 @@ export function hiddenNames(text) {
   }
   return result.slice(0, 20);
 }
-const READER = '(?:(?:the|der|die|le|la|el|il) )?(?:readers?|audience|leser(?:in)?|lecteur|lectrice|lector|lettore|leitor|czytelnik|читатель|读者|讀者|読者|독자)';
 const READER_ONLY = new RegExp(`^${READER}$`, 'iu'), READER_INSIDE = new RegExp(`(?:^|\\s)${READER}(?:\\s|$)`, 'iu');
 const isReader = name => READER_ONLY.test(fold(name));
 const possessive = name => /['’]s\s+\p{L}/u.test(name);
@@ -93,6 +112,7 @@ const isPlayer = (name, players) => isPlayerName(name, players) || (!possessive(
 // "Mira's sister" is not Mira. A name that could mean two people names no one.
 function matchName(names, said, players = []) {
   const exact = names.filter(name => fold(name) === fold(said));
+  names = names.filter(name => !isGroup(name));
   if (exact.length) return exact.length === 1 ? exact[0] : null;
   if (isReader(said)) return names.find(isReader) || null;
   if (isPlayerName(said, players)) return names.find(name => isPlayer(name, players)) || null;
@@ -192,41 +212,45 @@ export const withoutNotebookTail = withoutHiddenBlocks;
 
 const LABELS = [
   ['truth', /^(?:the )?truth$/],
-  ['hiddenFrom', /^(?:hidden|kept|secret) (?:from|to)$|^unknown to$|^who (?:does not|doesn['’]t) know(?: it)?$/],
-  ['when', /^(?:it )?comes? out (?:when|if|once)$|^when it comes out$|^revealed when$/],
+  ['hiddenFrom', /^(?:hidden|kept|secret) (?:from|to)$|^hidden$|^unknown to$|^who (?:does not|doesn['’]t) know(?: it)?$/],
+  ['when', /^(?:it )?comes? out(?: when| if| once)?$|^when it comes out$|^reveal(?:s|ed)?(?: when| if| once| condition)?$/],
   ['changes', /^what (?:it|this) changes?$|^what changes(?: once it is out)?$|^changes$|^consequences?$/],
-  ['clueIdeas', /^(?:possible |potential )?clue ideas?$|^ideas? for clues$/],
+  ['clueIdeas', /^(?:possible |potential )?clue ideas?$|^(?:possible|potential) clues?$|^ideas? for clues$/],
   // What the notebook itself lists under a truth is not the story's to write.
-  ['skip', /^clues? planted$|^live truths?$|^next id$/],
+  ['skip', /^clues? planted$|^live truths?$|^next id$|^known (?:to|by)$|^who (?:already )?knows(?: it)?$/],
 ];
 const ID = 'T\\s*0*(\\d{1,6})(?![\\p{L}\\p{N}])';
-const ID_AT_START = new RegExp(`^[#[(]*\\s*${ID}\\s*[\\])]?\\s*[:.|\\-–—]?\\s*`, 'iu');
+const ID_END = '\\s*[\\])]?\\s*(?:->|=>|[→⇒:.|\\-–—])?\\s*';
+const ID_AT_START = new RegExp(`^(?:truth\\s+)?[#[(]*\\s*${ID}${ID_END}`, 'iu');
 // "Clue T1, T2: …" is about both.
-const IDS_AT_START = new RegExp(`^[#[(]*\\s*${ID}(?:\\s*(?:,|;|&|/|and)\\s*#?\\s*${ID})+\\s*[\\])]?\\s*[:.|\\-–—]?\\s*`, 'iu');
+const IDS_AT_START = new RegExp(`^[#[(]*\\s*${ID}(?:\\s*(?:,|;|&|/|and)\\s*#?\\s*${ID})+${ID_END}`, 'iu');
 const DASH = '[-−‐‑–—－]', PLUS = '[+＋]';
-const KIND = `clues?|learn(?:ed|t)|truth\\s*${DASH}|truth\\s*${PLUS}|new truth|truth(?=\\s+T\\s*\\d)`;
+const KIND = `(?:new |planted )?clues?(?: planted)?|hints?|(?:learn(?:ed|t)|found out|discovered|revealed)(?: (?:by|to))?|known (?:to|by)|truth\\s*${DASH}|(?:truth )?(?:resolved|closed)|truth\\s*${PLUS}|new truth|truth(?=\\s+T\\s*\\d)`;
 // "Clue T1: …", "Clue: T1 …" or "Truth+: T4 …", and "T1.Clue: …" as the other blocks write a name first.
-const CHANGE = new RegExp(`^(${KIND})(?=\\s*:|\\s*[#[(]*\\s*T\\s*\\d)\\s*:?\\s*(.*)$`, 'iu');
+const CHANGE = new RegExp(`^(${KIND})(?=\\s*:|\\s*(?:truth\\s+)?[#[(]*\\s*T\\s*\\d)\\s*:?\\s*(.*)$`, 'iu');
 const CHANGE_AFTER_ID = new RegExp(`^[#[(]*\\s*(T\\s*0*\\d{1,6})\\s*[\\])]?\\s*[.:|\\-–—]?\\s*(${KIND})\\s*:\\s*(.*)$`, 'iu');
 const NOTHING = /^(?:no|none|nothing|n\/a|no (?:new )?(?:changes?|updates?|clues?|truths?)|nothing (?:new|changed)|unchanged|-+)(?: (?:yet|so far|(?:this|in this) (?:turn|reply|scene)))?$/i;
 const isEmpty = text => /^\[[^\]]*\]$/.test(text) || NOTHING.test(squash(text).replace(/^\((.*)\)$/, '$1').replace(/[.!]+$/, '').trim());
 // "Truth-: T1 not yet" closes nothing.
-const NOT_OUT = /^\(?(?:no|none|not (?:yet|out|now)|nothing|still (?:hidden|live|secret)|remains? (?:hidden|secret)|unchanged|n\/a)(?:\s*[.,;:()–—-].*| yet\b.*)?$/i;
+const NOT_OUT = /^\(?(?:(?:only |just )?(?:part(?:ly|ially)?|half|almost|nearly|hinted|suspected|rumou?red)\b.*|no|none|not (?:yet|out|now)|nothing|still (?:hidden|live|secret)|remains? (?:hidden|secret)|unchanged|n\/a)(?:\s*[.,;:()–—-].*| yet\b.*)?$/i;
 // The instructions' own example, copied.
-const EXAMPLE = /^\(?(?:\[|<|the small thing this reply showed|who on its hidden from list|who does not know it, only|what is actually true, in|what has to happen for it to|who acts differently once|two or three small things that point|player\s*[,/|]\s*off-?screen|how it came out\)?$)/i;
+const EXAMPLE = /^\(?(?:\[|<|the small thing this reply showed|who on its hidden from list|everyone on its hidden from list who|who does not know it, only|everyone in the story who does not know it, each|what is actually true, in|what has to happen for it to|who acts differently once|two or three small things that point|player\s*[,/|]\s*off-?screen|how it came out\)?$)/i;
 const readId = rest => {
   const many = IDS_AT_START.exec(rest), match = many ?? ID_AT_START.exec(rest);
   if (!match) return null;
   const ids = many ? [...many[0].matchAll(/T\s*0*(\d{1,6})/gi)].map(item => 'T' + Number(item[1])) : ['T' + Number(match[1])];
-  return { id: ids[0], ids, rest: rest.slice(match[0].length) };
+  return { id: ids[0], ids, rest: rest.slice(match[0].length).replace(/^(?:->|=>|[→⇒])\s*/, '') };
 };
+// "Learned: Mira (T01)" and "Clue: a wet boot print (T01)" name the truth at the end.
+const idAtEnd = rest => { const match = /^(.+?)\s*[[(]\s*(?:truth\s+)?T\s*0*(\d{1,6})\s*[\])]\s*\.?$/iu.exec(rest); return match ? { id: `T${Number(match[2])}`, ids: [`T${Number(match[2])}`], rest: match[1] } : null; };
 const BULLET = /^\s*(?:[-*•–—]|\d{1,2}[.)])\s+/;
 // Markdown marks are not part of a line: quotes, headings, bold and italics.
 const unmark = text => text.replace(/\*+|`+|__+/g, '').replace(/^\s*(?:>\s*)+/, '').replace(/^\s*#+\s+/, '').replace(/^\s*_+(?=\S)|(?<=\S)_+\s*$/g, '');
 function labelled(line) {
   const match = /^([A-Za-z][A-Za-z'’ ]{1,34}?)\s*:\s*(.*)$/.exec(line);
   const key = match && squash(match[1]).toLowerCase(), found = match && LABELS.find(([, pattern]) => pattern.test(key));
-  return found ? [found[0], match[2]] : null;
+  // "Clue planted: T1 a wet boot" is a change, "Clues planted:" the notebook's own heading.
+  return found && !(found[0] === 'skip' && ID_AT_START.test(match[2])) ? [found[0], match[2]] : null;
 }
 const isLine = text => !!(labelled(text) || CHANGE.test(text) || CHANGE_AFTER_ID.test(text));
 // Lines as { text, bullet }. Labels written on one line with | between them are read as lines of their own.
@@ -258,9 +282,14 @@ function resolveOp(id, rest) {
   note = note.replace(/^[\s|:,.\-–—]+/, '').replace(/^\((.*)\)\.?$/, '$1');
   return { op: 'resolve', id, how, note: clip(plain(note), LIMIT.note) };
 }
-// Someone who only suspects, or did not find out, has not learned it.
-const UNSURE = /\b(?:not|never|suspects?|suspected|suspicious|guess(?:es|ed)?|wonders?|almost|nearly|might|may|unaware|doubts?)\b|n['’]t\b/i;
-const learners = text => hiddenNames(text.split(/\s*(?:,|;)\s*|\s+(?:and|&)\s+/i).filter(part => !UNSURE.test(part)).join(', '));
+// Someone who only suspects, or did not find out, has not learned it, whether the line says so or a note in brackets.
+const UNSURE = /\b(?:not|never|suspects?|suspected|suspicious|guess(?:es|ed)?|wonders?|almost|nearly|might|may|maybe|perhaps|possibly|un(?:aware|known|confirmed|certain|clear)|doubts?)\b|n['’]t\b/i;
+const learners = text => hiddenNames(withoutMissed(text).split(/\s*[,;、，；]\s*|\s+(?:and|&)\s+/i).filter(part => !UNSURE.test(part)).map(part => part.replace(/^(?:(?:only|just|both|then|also|to|by)\s+)+/i, '').replace(/:\s.*$/, '')).join(', '));
+// A part of the line behind a | is one more name, not a reason.
+const NAMES_ONLY = /^(?:the )?\p{Lu}[\p{L}'’-]*(?:(?: ?[,&] ?| (?:(?:and|of|the|von|van|de) ){0,2})\p{Lu}[\p{L}'’-]*)*$/u;
+// "Learned T1: everyone present": who that was, the World State knows.
+const THERE = 'everyone present';
+const NO_WHO = /^(?:no[ -]?one|nobody|none|names?|nothing)\b/i, WHO = /^(?:the\s+\p{L}|\p{Lu}|\p{Lo}|\{\{user)/u;
 const EXCEPT = /\b(?:except(?: for)?|but(?: not)?|save(?: for)?|apart from|other than|besides)\b/i;
 // The changes of one block, oldest first, and how many of its lines could not be read.
 function readOps(body, setup) {
@@ -283,11 +312,11 @@ function readOps(body, setup) {
     if (kind === '-') { if (!NOT_OUT.test(rest)) for (const id of ids) ops.push(resolveOp(id, rest)); return; }
     if (!rest) return;
     for (const id of ids) {
-      if (kind === 'clue') ops.push({ op: 'clue', id, text: clip(plain(rest), LIMIT.clue) });
+      if (kind === 'clue') ops.push({ op: 'clue', id, text: clip(plain(rest).replace(/^planted\s*:\s*/i, ''), LIMIT.clue) });
       else {
-        const said = rest.split('|')[0], all = /^(?:every(?:one|body)|all(?: of them)?)\b/i.test(said), left = all && EXCEPT.exec(said);
-        const names = all ? ['everyone'] : learners(said);
-        if (names.length) ops.push({ op: 'learned', id, names, ...(left ? { except: hiddenNames(said.slice(left.index + left[0].length)) } : {}) });
+        const said = rest.split('|').filter((part, index) => !index || NAMES_ONLY.test(squash(part))).join(', '), all = /^(?:every(?:one|body)|all(?: of them)?)\b/i.test(said), left = all && EXCEPT.exec(said);
+        const names = all ? [ALL_THERE.test(squash(said.slice(0, left?.index))) ? THERE : 'everyone'] : learners(said).map(name => ALL_THERE.test(name) ? THERE : name);
+        if (names.length) ops.push({ op: 'learned', id, names, ...(names.includes(THERE) ? { there: true } : {}), ...(left ? { except: hiddenNames(said.slice(left.index + left[0].length)) } : {}) });
       }
     }
   };
@@ -306,15 +335,16 @@ function readOps(body, setup) {
     }
     const swapped = CHANGE_AFTER_ID.exec(text), match = swapped ? [text, swapped[2], `${swapped[1]} ${swapped[3]}`] : CHANGE.exec(text);
     if (match) {
-      const word = match[1].toLowerCase().replace(/\s+/g, ''), named = readId(match[2]);
-      const kind = /^clue/.test(word) ? 'clue' : /^learn/.test(word) ? 'learned' : word === 'newtruth' || word === 'truth' || /[+＋]$/.test(word) ? '+' : '-';
+      const word = match[1].toLowerCase().replace(/\s+/g, '');
+      const kind = /clue|^hint/.test(word) ? 'clue' : /^(?:learn|found|discovered|revealed|known)/.test(word) ? 'learned' : word === 'newtruth' || word === 'truth' || /[+＋]$/.test(word) ? '+' : '-';
+      const named = readId(match[2]) ?? (kind === '+' ? null : idAtEnd(match[2]));
       // "Clue: …" with no truth named is one of the ideas a new truth lists.
       if (kind === 'clue' && !named && entry?.truth && open !== 'skip') { if (!isEmpty(match[2])) entry.clueIdeas = [entry.clueIdeas, match[2]].filter(Boolean).join('; '); open = 'clueIdeas'; continue; }
       flush();
       if (kind === '+') { entry = { id: named?.id || null, truth: named ? named.rest : match[2] }; open = 'truth'; continue; }
       const ids = named?.ids ?? (owner ? [owner] : []), rest = named ? named.rest : match[2];
       // The words of a clue may stand on the lines below it.
-      open = ids.length && kind !== '-' ? { kind, ids, rest: !!rest } : null;
+      open = ids.length && kind !== '-' ? { kind, ids, rest: !!rest, list: !rest || /[,;]$/.test(rest) } : null;
       if (rest || kind === '-') change(kind, ids, rest);
       continue;
     }
@@ -324,7 +354,8 @@ function readOps(body, setup) {
       const last = ops.at(-1);
       // A wrapped clue goes on, a listed one is the next.
       if (open.kind === 'clue' && open.rest && !bullet && last?.op === 'clue') last.text = clip(`${last.text} ${plain(text)}`, LIMIT.clue);
-      else if (open.kind === 'clue' || !open.rest) { change(open.kind, open.ids, text); open.rest = true; }
+      // Below "Learned T1:" stands one name on each line.
+      else if (open.kind === 'clue' || open.list || bullet) { change(open.kind, open.ids, text); open.rest = true; }
       else dropped++;
       continue;
     }
@@ -371,7 +402,8 @@ const APPLY_ORDER = { clue: 0, learned: 1, resolve: 2, add: 3 };
 // An own edit takes in every reply so far. A version of the last one that comes
 // after it counts again: nothing here adds up, and a truth, clue or reveal that
 // is there already is left as it is.
-export function projectNotebook(stored, replies, { cap, absorbed = [], nextId = 0, playerNames = [] } = {}) {
+// presentAt: who was in the scene at a reply, for one that says everyone there found out.
+export function projectNotebook(stored, replies, { cap, absorbed = [], nextId = 0, playerNames = [], presentAt = null } = {}) {
   const limit = notebookCap(cap), players = playerNames.filter(name => typeof name === 'string' && name.trim());
   const truths = sanitizeTruths(stored).map(item => ({ ...item, clues: item.clues.map(clue => ({ ...clue })), ...(item.resolved ? { resolved: { ...item.resolved } } : {}) }));
   const all = Array.isArray(replies) ? replies.filter(reply => reply && Array.isArray(reply.ops) && Number.isSafeInteger(reply.index) && reply.index >= 0) : [];
@@ -389,15 +421,26 @@ export function projectNotebook(stored, replies, { cap, absorbed = [], nextId = 
     return true;
   };
   const learn = (truth, op, at) => {
-    const names = hiddenNames(truth.hiddenFrom);
+    const names = hiddenNames(truth.hiddenFrom), there = op.names.includes(THERE), but = op.except ?? [];
     if (truth.past || !names.length) return false;
-    const spared = new Set((op.except ?? []).map(name => matchName(names, name, players)));
+    const spared = new Set(but.map(name => matchName(names, name, players)));
     // "Everyone except" somebody who is not on the list says too little.
-    if (op.except && (!op.except.length || spared.has(null))) return false;
-    const gone = new Set(op.names.includes('everyone') ? names.filter(name => !spared.has(name)) : op.names.map(name => matchName(names, book.of(name), players)).filter(Boolean));
+    if (op.except && !there && (!but.length || spared.has(null))) return false;
+    const found = there && typeof presentAt === 'function' ? presentAt(at - 1) : null, you = players[0] || '{{user}}';
+    const told = op.names.flatMap(name => name === THERE ? [...(Array.isArray(found) ? found : []), you] : name === 'everyone' ? [] : isPlayerName(name, players) ? [you] : [book.of(name)])
+      .filter(name => !there || !but.some(who => matchName([name], who, players)));
+    const gone = new Set(op.names.includes('everyone') ? names.filter(name => !spared.has(name)) : told.map(name => matchName(names, name, players)).filter(Boolean));
     // What your character finds out in a reply, whoever reads that reply has found out too.
-    if ([...gone].some(name => isPlayer(name, players))) for (const name of names) if (isReader(name) && !spared.has(name)) gone.add(name);
-    if (!gone.size) return false;
+    if ([...gone, ...told].some(name => isPlayer(name, players))) { told.push('the reader'); for (const name of names) if (isReader(name) && !spared.has(name)) gone.add(name); }
+    const group = names.find(isGroup);
+    let known = false;
+    // Hidden from "everyone": whoever found it out is now an exception.
+    if (group && !gone.has(group)) {
+      const { who, names: knows } = exceptions(group);
+      for (const name of told) if (WHO.test(name) && !NO_WHO.test(name) && name.split(/\s+/).length <= 4 && !matchName(knows, name, players) && !(isReader(name) && [...gone].some(isReader)) && allBut(who, [...knows, name]).length <= 300) { knows.push(name); known = true; }
+      if (known) names[names.indexOf(group)] = allBut(who, knows.sort((a, b) => Number(isReader(a)) - Number(isReader(b))));
+    }
+    if (!gone.size && !known) return false;
     const left = names.filter(name => !gone.has(name));
     truth.hiddenFrom = left.join(', ');
     if (!left.length) { truth.past = true; truth.resolved = { how: 'learned', note: '', at }; }
@@ -409,9 +452,10 @@ export function projectNotebook(stored, replies, { cap, absorbed = [], nextId = 
     book.add(name, to);
     let changed = false;
     for (const truth of truths) {
-      const names = truth.past ? [] : hiddenNames(truth.hiddenFrom), at = names.findIndex(item => fold(item) === fold(name));
+      const names = truth.past ? [] : hiddenNames(truth.hiddenFrom), called = item => { const { who, names: but } = exceptions(item); return but.some(one => fold(one) === fold(name)) ? allBut(who, but.map(one => fold(one) === fold(name) ? to : one)) : fold(item) === fold(name) ? to : item; };
+      const at = names.findIndex(item => called(item) !== item);
       if (at < 0) continue;
-      names[at] = to; truth.hiddenFrom = hiddenNames(names.join(', ')).join(', '); changed = true;
+      names[at] = called(names[at]); truth.hiddenFrom = hiddenNames(names.join(', ')).join(', '); changed = true;
     }
     return changed;
   };
@@ -480,16 +524,16 @@ export function projectNotebook(stored, replies, { cap, absorbed = [], nextId = 
 // Whether this chat's story keeps a notebook, and the notebook as its replies left it.
 export const notebookOn = values => !!values && typeof values === 'object' && values['notebook.tracking'] !== false;
 // told: the replies as the chat was read, or null when it was not.
-export function notebookOf(values, replies, { user = '', told = replies } = {}) {
+export function notebookOf(values, replies, { user = '', told = replies, presentAt = null } = {}) {
   const on = notebookOn(values), v = sinceLast(values && typeof values === 'object' ? values : {}, 'notebook', on ? told : null);
   return projectNotebook(v['demo.notebook'], on ? replies : [], { cap: v['notebook.maxTruths'], absorbed: v['notebook.absorbed'], nextId: v['notebook.nextId'],
-    playerNames: [user] });
+    playerNames: [user], presentAt });
 }
 
 // The values to save when the author changes something: the notebook as it stands, the replies in
 // it, and what the newest of them changed.
-export function notebookTakeIn(values, replies, view, { user = '' } = {}) {
-  const patch = takeReplies(values, 'notebook', replies, list => ({ 'demo.notebook': notebookOf(values, list, { user }).truths }), NOTEBOOK_ABSORBED_MAX);
+export function notebookTakeIn(values, replies, view, { user = '', presentAt = null } = {}) {
+  const patch = takeReplies(values, 'notebook', replies, list => ({ 'demo.notebook': notebookOf(values, list, { user, presentAt }).truths }), NOTEBOOK_ABSORBED_MAX);
   return replies?.length ? { ...patch, 'demo.notebook': view.truths, 'notebook.nextId': view.nextId } : patch;
 }
 
@@ -511,10 +555,10 @@ export function notebookPrompt(truths, { cap, nextId = 0, user = '', latest = nu
     item.when.trim() && 'Comes out when: ' + clip(item.when, size.field),
     item.changes.trim() && 'What it changes: ' + clip(item.changes, size.field),
     item.clueIdeas.trim() && 'Clue ideas: ' + clip(item.clueIdeas, size.field),
-    ...(item.clues.length ? ['Clues planted:', ...item.clues.slice(-size.clues).map(clue => `- ${clue.turn < 0 ? 'earlier' : `reply ${clue.turn}`}: ${clip(clue.text, size.clue)}`)] : []),
+    ...(item.clues.length ? ['Clues planted:', ...item.clues.slice(-size.clues).map(clue => `- ${clue.turn < 1 ? 'earlier' : `reply ${clue.turn}`}: ${clip(clue.text, size.clue)}`)] : []),
   ].filter(Boolean).join('\n');
   const form = id => [`Truth+: ${id} what is actually true, in a few plain sentences, enough to write every later clue and the reveal from`,
-    'Hidden from: who does not know it, only the names, and the reader when the story has not shown it on the page',
+    'Hidden from: everyone in the story who does not know it, each by name, and the reader when the story has not shown it on the page',
     'Comes out when: what has to happen for it to come out',
     'What it changes: who acts differently once it is out, and how',
     'Clue ideas: two or three small things that point to it and could also mean something else'];
@@ -533,13 +577,13 @@ export function notebookPrompt(truths, { cap, nextId = 0, user = '', latest = nu
     `Write each one like this, from ${next.id} on, one below the other, ${BLOCK_PLACEMENT}:`, '<!--<Notebook_Update>', ...form(next.id), '</Notebook_Update>-->', '');
   out.push('Rules:',
     `- A truth is about the world and the other characters, and it is true now: a deed, a past, a tie, a hidden motive. ${seeds ? 'Something still to come belongs in Seeds_Update, not here.' : 'Something still to come is not one.'} ${who}'s own past, thoughts and secrets belong to the player, and nothing ${who} already knows is a hidden truth.`,
-    '- Keep the story consistent with every truth. Whoever knows one guards it, avoids it or acts on it; whoever it is hidden from does not know, suspect or hint at it without a cause in the story.',
+    '- Keep the story consistent with every truth. Whoever knows one guards it, avoids it or acts on it; whoever it is hidden from, or never had a way to hear of it, does not know, suspect or hint at it without a cause in the story.',
     '- Plant a clue now and then: small, really there in the scene, and able to mean something else. Most replies carry none, and nobody points it out.',
     `- When ${who} goes where a truth is kept, asks someone who would tell, or puts the clues together, ${who} finds it. A truth is safe through where it is and who guards it, never by refusing an answer the scene gives. When one comes out, play out what it changes.`,
     '- The player can read the Character thoughts, the World State lines, the quests and the reasons in the other update blocks. While a truth is hidden from the reader, none of them gives it away; a thought may circle around it at most.');
   if (live.length) out.push(
-    `- Every reply, check: did the story show a clue, did someone on a Hidden from list find a truth out, or did one come out? If so, report it ${BLOCK_PLACEMENT}, with only the lines that apply. Otherwise leave the block out; most replies need none.`,
-    '<!--<Notebook_Update>', `Clue ${sample}: the small thing this reply showed`, `Learned ${sample}: who on its Hidden from list found it out, only the names`, `Truth-: ${sample} player, offscreen or out (how it came out)`, ...(room > 0 ? form(next.id) : []), '</Notebook_Update>-->',
+    `- Every reply, check: did the story show a clue, who on a Hidden from list saw, was told or worked out a truth, or did one come out? Report it ${BLOCK_PLACEMENT}, with only the lines that apply. Otherwise leave the block out; most replies need none.`,
+    '<!--<Notebook_Update>', `Clue ${sample}: the small thing this reply showed`, `Learned ${sample}: everyone on its Hidden from list who found it out, each by name`, `Truth-: ${sample} player, offscreen or out (how it came out)`, ...(room > 0 ? form(next.id) : []), '</Notebook_Update>-->',
     `- Learned is for someone who found it out while others still do not know. Truth- closes it for good: player when ${who} worked it out, offscreen when it was settled out of sight, out when it came out in the story. A guess, a suspicion or a rumour is not a reveal.`,
     `- A truth never changes once written; it gains clues and comes out. ${room > 0 ? `Write a new one only when the story has grown a new secret, at most one per reply, and only while fewer than ${limit} are live.` : `No Truth+ now: ${live.length} ${live.length === 1 ? 'is' : 'are'} live and the limit is ${limit}.`}`);
   out.push('- An OOC reply has no block.', '</Author_Notebook>');

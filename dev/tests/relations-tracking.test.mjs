@@ -293,6 +293,27 @@ test('What happens in plain sight does not tell what else is between them', () =
   assert.deepEqual([views(both)[1].actors[0].role, both.data.actors[0].role], ['Traveller', 'Hired blade']);
 });
 
+test('A pair is read however a model writes the line, and only the names become names', () => {
+  const one = line => { const view = story([line]); return [tell(view), view.data.connections[0]?.baseline.state.summary, view.data.actors.map(actor => actor.name), view.dropped]; };
+  const want = [['Mira & Tomas: Couple, warm'], 'She likes his hands.', ['Mira', 'Tomas'], 0];
+  for (const line of ['New: Mira → Tomas | Couple, warm | She likes his hands.', 'New: Mira ❤️ Tomas | Couple, warm | She likes his hands.', 'New: Mira; Tomas | Couple, warm | She likes his hands.', 'New: Mira & Tomas — couple, warm — She likes his hands.', 'New: Mira & Tomas - couple, warm. She likes his hands.', 'New: Mira & Tomas (couple, warm): She likes his hands.', 'New: Mira & Tomas: couple, warm; She likes his hands.', 'New: Mira & Tomas\nCouple, warm\nShe likes his hands.', 'New:\n- Mira & Tomas | Couple, warm | She likes his hands.', '| New | Mira & Tomas | Couple, warm | She likes his hands. |', 'New couple: Mira & Tomas | warm | She likes his hands.', 'Couple: Mira & Tomas | Couple, warm | She likes his hands.', 'New: [Mira] & [Tomas] | [Couple], [warm] | [She likes his hands.]', 'New: Mira & Tomas | Step 3: couple, warm | She likes his hands.', 'New: Mira & Tomas | Couple (from dating), warm | She likes his hands. | Subaru knows: no'])
+    assert.deepEqual([...one(line).slice(0, 1), ...one(line).slice(1).map(item => typeof item === 'string' ? `${item.replace(/\.$/, '')}.` : item)], want, line);
+  assert.deepEqual(story(['New: Mira, innkeeper & Tomas, smith | Interest, warm | x y']).data.actors.map(actor => [actor.name, actor.role]), [['Mira', 'Innkeeper'], ['Tomas', 'Smith']]);
+  assert.deepEqual(tell(story(['New: Mira & Tomas | Love interest (Mira → Tomas), warm | She likes him.'])), ['Mira & Tomas: Love interest, warm']);
+  // What stands beside the names is not part of them.
+  for (const line of ['Changed: Rem and Ram’s relationship | Engaged | He asked.', 'Changed: Rem & Ram (now engaged) | He asked.', 'Engaged: Rem & Ram | He asked.', 'Learned: Subaru learned that Rem & Ram are engaged | Ram told him.', 'Subaru learned: Rem & Ram | Engaged | Ram told him.']) {
+    const view = story([MAIDS], [line]);
+    assert.deepEqual([view.data.actors.map(actor => actor.name), view.data.connections[0].events.at(-1).state.bond], [['Rem', 'Ram'], 'engaged'], line);
+  }
+  // Nobody yet, no romance yet, and nothing new write nothing down.
+  for (const line of ['New: Mira & unknown | Love interest, warm | x', 'New: Mira & someone new | Love interest, warm | x', 'New: Mira & Tomas | Not dating yet, warm | They talk.', 'New: Mira & Tomas | No romance yet, friends | They talk.', 'New: None this reply']) assert.deepEqual(tell(story([line])), [], line);
+  for (const line of ['Changed: Rem & Ram | Childhood sweethearts, warm | No change.', 'Changed: Rem & Ram | unchanged | nothing new']) { const view = story([MAIDS], [line]); assert.deepEqual([view.data.connections[0].events.length, view.dropped], [0, 0], line); }
+  // Who knows of it, wherever the line says so.
+  for (const [end, sees] of [['She likes him. (Subaru knows)', 'known'], ['She likes him. Subaru does not know.', 'offscreen'], ['She likes him. | Subaru: yes', 'known']]) { const { baseline } = story([`New: Mira & Tomas | Dating, warm | ${end}`]).data.connections[0]; assert.deepEqual([baseline.visibility, baseline.state.summary], [sees, 'She likes him.'], end); }
+  // A Person line without its word.
+  assert.equal(story([MAIDS], ['Persons:\n- Rem | Likes: rain | Dislikes: noise\n- Ram | Wants: sleep']).data.actors.map(actor => actor.note).join(' / '), 'Likes: rain. Dislikes: noise. / Wants: sleep.');
+});
+
 test('Who knows: only words about the player’s character count, and a sentence stays a sentence', () => {
   const knows = said => story([`New: Rem & Ram | Love interest, warm | They serve together. | ${said}`]).data.connections[0].baseline.visibility;
   for (const said of ['Only Subaru knows', 'Nobody but Subaru knows', 'Subaru and Emilia know', 'Who knows: Subaru, Emilia', 'Everyone knows', 'Subaru was told', 'Natsuki Subaru knows: yes', 'You know: yes', 'Player knows: yes', 'Known by: Rem, Natsuki Subaru', 'Subaru was present', 'Common knowledge', 'Subaru knows: he was told by Ram', 'Off-screen: no', 'subaru knows: yes', 'Lord Subaru knows']) assert.equal(knows(said), 'known', said);

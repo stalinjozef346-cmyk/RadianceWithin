@@ -516,3 +516,77 @@ test('Only a comment that is still open and holds nothing but blocks is kept off
   endsHidden('<!--' + '<A></A>'.repeat(20000) + '<B>'.repeat(20000));
   assert.ok(performance.now() - begin < 300, 'slow');
 });
+
+// ------------------------------------------- everyone who found out, as replies really say it --
+const kept = (line, { from = 'Ari, Mira, Old Tomas, the reader', present = ['Mira'], cap = 5 } = {}) => {
+  const parsed = parseNotebookReply(update(line));
+  return projectNotebook([truth('T01', 'The ferryman killed the clerk.', { hiddenFrom: from })], parsed ? [{ key: 'n' + 'e'.repeat(16), index: 8, ops: parsed.ops, dropped: parsed.dropped }] : [], { cap, playerNames: ['Ari'], presentAt: index => index === 8 ? present : [] });
+};
+test('Everyone a reply says found a truth out is taken off its list, however it writes them', () => {
+  for (const line of ['Learned T01:\n- Mira\n- Old Tomas', 'Learned T01:\nMira (saw the ledger)\nOld Tomas: Mira told him', 'Learned T01: Mira | Old Tomas', 'Learned: T01 -> Mira; Tomas', 'T01 learned by: Mira and Tomas', 'Found out T01: Mira / Tomas', 'Known to T01: Mira, Tomas', 'Revealed T01 to Mira and Tomas', 'Learned: Mira, Old Tomas (T01)'])
+    assert.equal(kept(line).truths[0].hiddenFrom, 'Ari, the reader', line);
+  // Whoever slept through it, or only suspects, has not found out.
+  for (const line of ['Learned T01: Mira, Old Tomas (asleep)', 'Learned T01: Mira and Old Tomas (did not notice)', 'Learned T01: Mira, Old Tomas (only suspects)', 'Learned T01: Mira, unconfirmed'])
+    assert.equal(kept(line).truths[0].hiddenFrom, 'Ari, Old Tomas, the reader', line);
+  for (const line of ['Learned T01: unknown', 'Learned T01: names', 'Learned T01: nobody yet', 'Learned T01: unchanged']) assert.equal(kept(line).truths[0].hiddenFrom, 'Ari, Mira, Old Tomas, the reader', line);
+});
+test('"Everyone present" is who was in the scene, and a truth is not filed for it', () => {
+  for (const line of ['Learned T01: everyone present', 'Learned T01: everyone in the room', 'Learned T01: all who were there', 'Learned T01: the whole room']) {
+    const [item] = kept(line).truths;
+    assert.deepEqual([item.hiddenFrom, item.past], ['Old Tomas', false], line);
+  }
+  assert.equal(kept('Learned T01: everyone present except Mira').truths[0].hiddenFrom, 'Mira, Old Tomas');
+  // Nobody knows who was there: only your character surely was.
+  assert.equal(kept('Learned T01: everyone present', { present: [] }).truths[0].hiddenFrom, 'Mira, Old Tomas');
+  assert.equal(kept('Learned T01: everyone').truths[0].past, true);
+});
+test('A truth hidden from everyone but some keeps who knows, and who finds out joins them', () => {
+  assert.deepEqual(hiddenNames('everyone except Tomas and Mira'), ['everyone except Tomas and Mira']);
+  assert.deepEqual(hiddenNames('Ari, everyone (except Mira), the reader'), ['Ari', 'the reader', 'everyone except Mira']);
+  assert.deepEqual(hiddenNames('Everyone but the mayor, the reader'), ['the reader', 'Everyone except the mayor']);
+  for (const text of ['everyone except Tomas, Lena and the reader', 'the reader, everyone except Mira', 'all but Mira']) assert.deepEqual(hiddenNames(hiddenNames(text).join(', ')), hiddenNames(text), text);
+  const find = (from, line) => kept(line, { from }).truths[0].hiddenFrom;
+  assert.equal(find('everyone', 'Learned T01: Mira'), 'everyone except Mira');
+  assert.equal(find('everyone except Tomas', 'Learned T01: Mira and Lena (asleep)'), 'everyone except Tomas and Mira');
+  assert.equal(find('everyone', 'Learned T01: Ari'), 'everyone except Ari and the reader');
+  assert.equal(find('everyone except Mira', 'Learned T01: Mira'), 'everyone except Mira');
+  assert.equal(find('everyone', 'Learned T01: Unconfirmed'), 'everyone');
+  assert.match(notebookPrompt([truth('T01', 'The well is dry.', { hiddenFrom: 'everyone except Tomas and Mira' })], { cap: 3 }), /Hidden from: everyone except Tomas and Mira\n/);
+  // Named later, the one who knows is still the one who knows.
+  const parsed = parseNotebookReply(update('Clue T01: a dry bucket')).ops;
+  assert.equal(projectNotebook([truth('T01', 'The well is dry.', { hiddenFrom: 'everyone except the scarred merchant' })], [{ key: 'n' + 'f'.repeat(16), index: 1, ops: [{ op: 'named', name: 'The scarred merchant', to: 'Kadomon' }, ...parsed] }]).truths[0].hiddenFrom, 'everyone except Kadomon');
+});
+test('A truth that came out in part stays hidden, and other words for its lines are read', () => {
+  for (const line of ['Truth-: T01 partially revealed', 'Truth-: T01 partly (Mira knows)', 'Truth-: T01 only hinted at']) assert.equal(kept(line).truths[0].past, false, line);
+  for (const line of ['Resolved T01: out (Mira shouted it)', 'T01 resolved: out (Mira shouted it)', 'Truth-: T01 -> out (Mira shouted it)']) assert.deepEqual(kept(line).truths[0].resolved, { how: 'out', note: 'Mira shouted it', at: 9 }, line);
+  for (const line of ['Clue T01 planted: a wet boot', 'Clue planted: T01 - a wet boot', 'New clue T01: a wet boot', 'Clue T01 -> a wet boot', 'Clue: a wet boot (T01)']) assert.deepEqual(kept(line).truths[0].clues, [{ turn: 9, text: 'a wet boot' }], line);
+  const added = kept('Truth+: T02 The mayor is a ghost.\nHidden: Ari\nReveal when: dusk\nConsequences: panic\nPossible clues: cold hands\nKnown to: Tomas').truths[1];
+  assert.deepEqual([added.truth, added.hiddenFrom, added.when, added.changes, added.clueIdeas], ['The mayor is a ghost.', 'Ari', 'dusk', 'panic', 'cold hands']);
+  const started = Date.now();
+  parseNotebookReply(update(`Learned T01: ${'Aa'.repeat(1900)}\nLearned T01: Mira | ${'Ab '.repeat(1200)}a\nLearned T01: ${'a('.repeat(1900)}\nLearned: ${'('.repeat(3900)}`));
+  assert.ok(Date.now() - started < 200);
+});
+test('The AI is asked for everyone who found out and everyone who does not know, each by name', () => {
+  const prompt = notebookPrompt([truth('T01', 'The ferryman killed the clerk.')], { cap: 3, user: 'Ari' });
+  assert.match(prompt, /Learned T01: everyone on its Hidden from list who found it out, each by name/);
+  assert.match(prompt, /Hidden from: everyone in the story who does not know it, each by name/);
+  assert.equal(parseNotebookReply(update('Learned T01: everyone on its Hidden from list who found it out, each by name')), null, 'the copied example says nothing');
+});
+test('Planted clues can be put right by hand, and stay so through a swipe and the next reply', () => {
+  const reply = (key, index, line) => ({ key: 'n' + key.repeat(16), index, ops: parseNotebookReply(update(line)).ops });
+  const old = reply('a', 4, 'Clue T01: a wet boot'), newest = reply('b', 6, 'Clue T01: a missing oar\nLearned T01: Ari');
+  const { state, api, modals } = ui({ 'notebook.tracking': true }, [old, newest]), button = { dataset: { id: 'T01' } };
+  handleStoryAction('story:truth-edit', button, api);
+  assert.match(modals.at(-1).body, /name="clues"[^>]*>a wet boot\na missing oar</);
+  const typed = { truth: 'The ferryman killed the clerk.', hiddenFrom: 'Ari, the reader', when: '', changes: '', clueIdeas: '', clues: 'a wet boot by the ledger\na missing oar\n' };
+  const form = { querySelector: selector => selector === '[data-truth-id]' ? { dataset: { truthId: 'T01', hidden: '', clues: '2' } } : (name => name && Object.hasOwn(typed, name) ? { value: typed[name] } : null)(/\[name="([^"]+)"\]/.exec(selector)?.[1]) };
+  // The story plants one more while the window is open.
+  state.host.notebook.replies = [old, newest, reply('c', 8, 'Clue T01: rope burns')];
+  handleStoryAction('story:truth-save', { closest: () => form, dataset: {} }, api);
+  const now = () => { const html = renderStory('notebook', state); return ['a wet boot by the ledger', 'a wet boot<', 'a missing oar', 'rope burns', 'soot', 'Ari, the reader'].filter(text => html.includes(text)); };
+  assert.deepEqual(state.values['demo.notebook'][0].clues, [{ turn: 5, text: 'a wet boot by the ledger' }, { turn: 7, text: 'a missing oar' }, { turn: 9, text: 'rope burns' }]);
+  state.host.notebook.replies = [old, newest, reply('d', 8, 'Clue T01: soot')];
+  assert.deepEqual(now(), ['a wet boot by the ledger', 'a missing oar', 'soot', 'Ari, the reader']);
+  state.host.notebook.replies = [...state.host.notebook.replies, reply('e', 10, 'Clue T02: a torn page')];
+  assert.deepEqual(now(), ['a wet boot by the ledger', 'a missing oar', 'soot', 'Ari, the reader']);
+});

@@ -268,3 +268,38 @@ test('In a chat, the first reply is asked, a swipe of it is asked again, and the
   assert.deepEqual([read.replies.length, read.people, read.user, Object.keys(read.times)], [1, ['Emilia'], 'Natsuki Subaru', ['1']]);
   assert.equal(await host({ ...values, 'reputation.enabled': false }, f.ctx.chat).start(), '');
 });
+
+test('A line counts however a model writes it, for every group it names, and only groups become groups', () => {
+  const BRIDGE = ['deed', 'Mended the bridge', 'positive', 'minor', ['Arlam villagers', 'City guard']];
+  const told = (lines, options = OPTIONS) => { const view = projectFame({}, entries(lines), options); return view.records.map(item => [item.kind, item.title, item.impact, item.significance, reach(view, item)]); };
+  for (const lines of ['Deed | Mended the bridge | Among: Arlam villagers, City guard | Seen as: admired', 'Deed - Mended the bridge | Among: Arlam villagers + City guard', 'New deed: Mended the bridge | Heard by: Arlam villagers and City guard | Reputation: admired', 'Deed (admired, minor): Mended the bridge | Among: Arlam villagers / City guard',
+    'Deed: Mended the bridge, Among: Arlam villagers and the City guard, Seen as: admired, Weight: minor', 'Deed: Mended the bridge | Among: Arlam villagers → City guard | Seen as: admired', 'Among: Arlam villagers, City guard | Deed: Mended the bridge | Seen as: admired',
+    ['### Deed', 'Mended the bridge', '- Among: Arlam villagers', '- Among: City guard'], ['| Type | Headline | Among | Seen as |', '|---|---|---|---|', '| Deed | Mended the bridge | Among: Arlam villagers, City guard | admired |'], 'Deed: Mended the bridge | Among: Arlam villagers (they cheered), who saw it, City guard and soon the nobles']) assert.deepEqual(told(lines), [BRIDGE], String(lines));
+  assert.deepEqual(told('1. Deed: Mended the bridge | Among: Arlam villagers, City guard 2. Rumor: He sleeps in the mill | Among: Arlam villagers')[1], ['rumor', 'He sleeps in the mill', 'neutral', 'minor', ['Arlam villagers']]);
+  // No group, whoever was there, and one group whose name holds an "and".
+  for (const name of ['no one yet', 'nobody else', 'same as before', 'not yet known', 'every group that heard']) assert.deepEqual(told(`Deed: Mended the bridge | Among: ${name}`), [], name);
+  const crowd = placeAt => told('Deed: Mended the bridge | Among: everyone present', { ...OPTIONS, placeAt })[0][4];
+  assert.deepEqual([crowd(() => 'the docks'), crowd(null)], [['People at the docks'], ['People who were there']]);
+  assert.deepEqual(story([RIVER], ['Deed: Mended the bridge | Among: all who were there']).audiences.length, 2);
+  assert.deepEqual(projectFame({}, [...entries([RIVER]), ...entries(['Deed: Mended the bridge | Among: everyone present'], 3)], { ...OPTIONS, placeAt: () => 'Arlam Village, the bridge' }).audiences.map(item => item.name), ['Arlam villagers']);
+  assert.deepEqual(told('Deed: Mended the bridge | Among: House of Ash and Ember')[0][4], ['House of Ash and Ember']);
+  // What it is now, not what it was; both is both; and what nobody could tell is not admired.
+  for (const [said, impact] of [['condemned → admired', 'positive'], ['admired → condemned', 'negative'], ['from condemned to admired', 'positive'], ['respected but feared', 'mixed'], ['unknown', 'neutral'], ['condemned (was admired)', 'negative']]) assert.equal(told(`Deed: Mended the bridge | Among: Arlam villagers | Seen as: ${said}`)[0][2], impact, said);
+  assert.equal(told('Fame: -3 | Among: Arlam villagers | Why: he hit a guard')[0][2], 'negative');
+  assert.equal(story(['Deed: Mended the bridge | Among: Arlam villagers | Source: Subaru himself']).records[0].kind, 'rumor');
+});
+
+test('A listed bounty or rumor is found without its group, and a sum in words, a range or a step is read', () => {
+  const POSTED = 'Bounty: Wanted for the granary fire | Among: City guard | Amount: 100 silver | Issuer: Captain Dorn', RUMOR = 'Rumor: He is a runaway noble | Among: City guard';
+  const after = line => { const view = story([POSTED, RUMOR], [line]), { bounty } = view.records[0]; return [bounty.amount, bounty.currency, bounty.status, view.records[1].certainty, view.records.length]; };
+  for (const [line, amount] of [['Bounty: Wanted for the granary fire | Amount: 100 → 250 silver', 250], ['Changed: Wanted for the granary fire | Amount: +50 silver', 150], ['Changed: Wanted for the granary fire | Amount: raised by fifty silver', 150], ['Changed: the bounty | Amount: raised to 250 silver', 250]]) assert.deepEqual(after(line), [amount, 'silver', 'active', 'unverified', 2], line);
+  assert.deepEqual(after('Closed: the granary bounty | Status: paid'), [100, 'silver', 'paid', 'unverified', 2]);
+  assert.deepEqual(after('Bounty: Wanted for the granary fire | Status: withdrawn'), [100, 'silver', 'withdrawn', 'unverified', 2]);
+  assert.deepEqual(after('Debunked: He is a runaway noble - Ram laughed it off'), [100, 'silver', 'active', 'debunked', 2]);
+  assert.deepEqual(after('Rumor: He is a runaway noble (debunked)'), [100, 'silver', 'active', 'debunked', 2]);
+  const sum = amount => { const { bounty } = story([`Bounty: Wanted for arson | Among: City guard | Amount: ${amount} | Issuer: Dorn`]).records[0]; return [bounty.amount, bounty.currency]; };
+  assert.deepEqual([sum('five hundred gold'), sum('500–600 gold'), sum('two thousand five hundred silver')], [[500, 'gold'], [500, 'gold'], [2500, 'silver']]);
+  // Words that are no sum are told as they are.
+  const ransom = story(['Bounty: Wanted for arson | Among: City guard | Amount: a king’s ransom | Issuer: Dorn']);
+  assert.match(famePrompt(ransom, { user: 'Subaru' }), /no sum named from Dorn\. Wanted for arson\. Reward: a king’s ransom/);
+});

@@ -473,3 +473,27 @@ test('Off, nothing replies say counts; a renamed or doubly suggested person stay
   assert.match(renderRivals(w.state), /No suitable rival right now/);
   assert.doesNotMatch(JSON.stringify(w.state.values), /julius|joshua/i);
 });
+
+test('A report counts however a model writes the line, for everyone it names, and only names become rivals', () => {
+  const two = () => { let { data } = story([JULIUS, 'Rolf.New: hostile | Cause: grudge | Said: He spat at your feet.']); while (data.proposals.length) data = acceptRivalProposal(data, data.proposals[0].id); return data; };
+  const told = lines => after([[].concat(lines)], two()).data.established.map(rival => rival.events.map(({ kind, title, summary, delta: { lastSeen, ...delta } }) => [kind, title, summary, delta])), beat = ['contest', 'Beat you in the yard', 'You lost every bout.', {}];
+  for (const lines of ['Julius | Event | Beat you in the yard | contest | You lost every bout.', 'Julius.Event | Beat you in the yard | Kind: contest | You lost every bout.', 'Julius - Event: Beat you in the yard | Kind: contest | About: You lost every bout.', 'Julius.Event (contest): Beat you in the yard | About: You lost every bout.',
+    'Julius.Event: Beat you in the yard, Kind: contest, About: You lost every bout.', 'Rival: Julius | Event: Beat you in the yard | Kind: contest | About: You lost every bout.', 'Event | Julius | Beat you in the yard | contest | You lost every bout.', 'Event: Julius - Beat you in the yard | Kind: contest | About: You lost every bout.',
+    ['**Julius Juukulius**', 'Event: Beat you in the yard', 'Kind: contest', 'About: You lost every bout.'], ['Julius.Event: Beat you in the yard | Kind: contest', 'You lost every bout.']]) assert.deepEqual(told(lines), [[beat], []], String(lines));
+  const friendly = ['relationship', 'Now a friendly rival', 'He respects you', { approach: 'friendly' }];
+  for (const line of ['Julius.Approach: friendly – he respects you', 'Julius | Approach | envious → friendly (he respects you)', 'Julius Approach: friendly, he respects you', 'Julius’s approach = friendly because he respects you', 'Approach (Julius): friendly (he respects you)', 'Approach: Julius | friendly (he respects you)']) assert.deepEqual(told(line), [[friendly], []], line);
+  // Everyone a line names, not only the one whose name is easiest to match.
+  const hurt = ['relationship', 'Injured', 'The wall fell', { condition: 'injured' }];
+  for (const line of ['Julius and Rolf.Condition: injured (the wall fell)', 'Julius, Rolf.Condition: injured (the wall fell)', 'Both.Condition: injured (the wall fell)']) assert.deepEqual(told(line), [[hurt], [hurt]], line);
+  assert.deepEqual(told('Julius.Approach: friendly (he respects you), Rolf.Condition: injured (the wall fell)'), [[friendly], [hurt]]);
+  // Nothing new is nothing, and a rumour is no death.
+  for (const line of ['Julius.Approach: same as before', 'Julius.Learned: none seen', 'Julius.Approach: hostile (unchanged)', 'Julius: still watches from the stands', 'Julius.Motive: to win the cup']) assert.deepEqual(told(line), [[], []], line);
+  assert.equal(told('Julius.Condition: dead (rumoured)')[0][0][3].condition, 'missing');
+  const waiting = lines => story([].concat(lines)).data.proposals.map(item => [item.profile.name, item.approach, item.existing.basis, item.existing.moment, item.grounding.motive]);
+  const sera = ['Sera Vale', 'envious', 'competition', '"You will hear my name."', 'to win the cup'], said = 'Said: "You will hear my name."';
+  for (const lines of [['Name: Sera Vale', 'New: envious', 'Cause: competition', said, 'Wants: to win the cup'], `Sera Vale.New: envious, Cause: competition, Tie: stranger, ${said}, Wants: to win the cup`, 'Sera Vale | New | envious | competition | stranger | "You will hear my name." | to win the cup',
+    `Sera Vale, a merchant.New: envious | Cause: competition | ${said} | Wants: to win the cup`]) assert.deepEqual(waiting(lines), [sera], String(lines));
+  assert.deepEqual(waiting('Sera Vale & Oren.New: hostile | Said: They swore to win.').map(item => item[0]), ['Sera Vale', 'Oren']);
+  assert.deepEqual(waiting('Kai, Lord of Ash.New: hostile | Said: He swore to win.').map(item => item[0]), ['Kai']);
+  for (const line of [`Unknown.New: hostile | ${said}`, 'Sera.New: envious | Cause: envy | Said: none | Wants: unknown', `New: envious | ${said}`]) assert.deepEqual(waiting(line), [], line);
+});

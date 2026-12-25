@@ -66,6 +66,32 @@ export function clockLine(text) {
     .replace(/(?<=^\s*|[,;·(]\s*|(?<!\p{L})(?:um|gegen|at|à|às|kl\.?|ca\.?|about|around)\s+)([01]?\d|2[0-3])\s*(?:uhr|h|hrs|ч|час|часа|часов)\.?(?:\s*([0-5]\d))?(?=\s*(?:$|[,;·()–—]))/giu, (_, hour, minute) => `${hour}:${minute ?? '00'}`);
   return said.replace(/(?<![\d:])\d{1,2}:\d{2}\s*(?:[ap]\.?m\.?)?\s*(?:-|–|—|~|〜|to|until|till|bis)\s*(?=\d{1,2}:\d{2})/i, '');
 }
+// A time told in words: "quarter to ten", "half past nine", "9 in the evening", "nine o'clock".
+// either: nothing said which half of the day it is.
+const HOURS = ['twelve', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven'], HOUR = `(\\d{1,2}|${HOURS.join('|')})`;
+const TOLD = new RegExp(`^(?:it is |it's |now |about |around |almost |nearly |roughly |just |~ ?)*(?:(?:(a )?quarter|(half)|(\\d{1,2}|five|ten|twenty|twenty[ -]five)(?: minutes?)?) (past|after|to|before|til+) )?(?:${HOUR}|(noon|midday|midnight))(?: ?o['’]?clock)?(?:,? (?:in the |at )?(early morning|morning|afternoon|evening|night))?\\.?$`, 'i');
+const SPOKEN = { five: 5, ten: 10, twenty: 20, 'twenty five': 25, 'twenty-five': 25 };
+export function toldClock(text) {
+  const match = TOLD.exec(String(text ?? '').replace(/\s+/g, ' ').replace(/[()]/g, '').trim());
+  if (!match || !match[4] && !match[7] && !/o['’]?clock/i.test(match[0])) return null;
+  if (match[4] && match[6] === undefined && match[5] === undefined) return null;
+  const named = match[6]?.toLowerCase(), said = match[5]?.toLowerCase(), hour = named ? named === 'midnight' ? 0 : 12 : HOURS.includes(said) ? HOURS.indexOf(said) : Number(said) === 12 ? 0 : Number(said);
+  if (!(hour >= 0 && hour <= 23)) return null;
+  const off = !match[4] ? 0 : /quarter/i.test(match[0]) ? 15 : match[2] ? 30 : SPOKEN[match[3].toLowerCase()] ?? Number(match[3]);
+  const part = match[7]?.toLowerCase() ?? '', late = part === 'afternoon' || part === 'evening' || part === 'night' && hour >= 5;
+  const minutes = (named || hour > 12 ? hour : late ? hour + 12 : hour) * 60 + (/^(?:to|before|til)/i.test(match[4] ?? '') ? -off : off);
+  return { clock: formatClock(minutes), either: !named && !part && hour <= 12 };
+}
+// "+20 minutes", "an hour later", "two and a half hours have passed": how many minutes went by.
+const SPANS = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, fifteen: 15, twenty: 20, thirty: 30, forty: 40, 'forty-five': 45, half: 0.5, 'half an': 0.5, 'a half': 0.5 };
+const SPAN = new RegExp(`^(\\+ ?)?(?:about |around |roughly |some )?(\\d{1,3}(?:\\.\\d)?|${Object.keys(SPANS).sort((a, b) => b.length - a.length).join('|')}) ?(and a half )?(minutes?|mins?|m|hours?|hrs?|h)(?: and (?:(a half)|(\\d{1,2}|${Object.keys(SPANS).join('|')}) (?:minutes?|mins?)))?( (?:later|on|after|passed?|has passed|have passed|went by|go(?:es)? by))?\\.?$`, 'i');
+export function minutesLater(text) {
+  const match = SPAN.exec(String(text ?? '').replace(/\s+/g, ' ').trim());
+  if (!match || !match[1] && !match[7]) return 0;
+  const count = word => word === undefined ? 0 : SPANS[word.toLowerCase()] ?? Number(word), hours = /^h/i.test(match[4]);
+  const minutes = (count(match[2]) + (match[3] ? 0.5 : 0)) * (hours ? 60 : 1) + (match[5] ? 30 : count(match[6]));
+  return minutes > 0 && minutes <= 2880 ? Math.round(minutes) : 0;
+}
 export function clockMinutes(text) { const found = clockMatch(text); return found ? found.minutes : null; }
 export function clockValue(text) { const found = clockMatch(text); return found ? formatClock(found.minutes) : ''; }
 // Whether a time of day already lies in a part of the day ([from, to) in minutes, wrapping at midnight).
@@ -267,6 +293,25 @@ export function keepWeek(before, date) {
   if (start === null || end === null || weekAt(start) === from.weekday.at) return date;
   const word = WEEK[((from.weekday.at + end - start) % 7 + 7) % 7];
   return `${word[0].toUpperCase()}${word.slice(1)}, ${now}`;
+}
+
+// "Tuesday" or "15 Emberfall" after "Monday, 14 Emberfall 812" is that day in full. Anything the line
+// before cannot answer stays as it was said.
+export function carryDate(before, date) {
+  const was = tidy(before), now = tidy(date);
+  if (!was || !now) return date;
+  const from = readDate(was), to = readDate(now);
+  if (!from.day || !from.month) return date;
+  if (to.weekday && !to.day && !to.month && !to.year && !to.count) {
+    if (now.replace(/[.,]$/, '').length !== to.weekday.text.length || from.weekday?.list !== to.weekday.list) return date;
+    const days = ((to.weekday.at - from.weekday.at) % 7 + 7) % 7;
+    return days ? rollDate(was, days) : was;
+  }
+  if (!to.day || !to.month || to.year || !from.year || to.month.text.toLowerCase() !== from.month.text.toLowerCase()) return date;
+  const days = Number(to.day.text) - Number(from.day.text);
+  if (!(days >= 0)) return date;
+  const full = days ? rollDate(was, days) : was;
+  return !to.weekday || !from.weekday || dateParts(full).weekday.toLowerCase() === dateParts(now).weekday.toLowerCase() ? full : date;
 }
 
 // Moves a calendar line on by whole days, where it says which day it is:

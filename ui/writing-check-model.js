@@ -53,88 +53,99 @@ export const WRITING_KINDS = Object.freeze({
 });
 
 // ------------------------------------------------------------ the lists --
+// The same habit comes in many words ("arches a brow", "one eyebrow rises"). OWN is whose it is,
+// a name's too; ANY and LIST are a describing word or two; SEEN is what does hang in the air.
+const says = (source, flags = 'iu') => new RegExp(source.replace(/OWN/g, "(?:his|her|their|its|your|my|[\\p{L}-]+[’']s)").replace(/ANY/g, "(?:[\\p{L}’'-]+ ){0,2}").replace(/LIST/g, "(?:[\\p{L}’'-]+,? ){0,2}").replace(/SEEN/g, '(?:smoke|steam|dust|fog|mist|snow|ash|pollen|incense|sand|smog|fumes|haze|rain|damp|moisture|humidity|spores|embers|sparks|flies|birds?)'), flags);
 // Canned imagery and emotional glosses, read in narration only. The Writing
 // Style names the first four itself; a real physical effect may still be
 // described, so each is a habit to notice, never a banned word.
 const CLICHES = [
-  ['shivers down the spine', /\b(?:shiver|chill)s?\b[^.!?]{0,30}\bdown (?:[\w’']+ )?spine\b/i],
-  ['breath hitches', /\bbreath(?:ing)? (?:hitch(?:es|ed|ing)?|catch(?:es)?|caught)\b/i],
+  ['shivers down the spine', says(String.raw`\b(?:shiver|chill|tingle|jolt)s?\b[^.!?]{0,40}\b(?:down|up|along|through) (?:[\p{L}’'-]+ ){0,2}spine\b`)],
+  ['breath hitches', says(String.raw`\bbreath(?:ing)? (?:hitch(?:es|ed|ing)?|catch(?:es|ing)?|caught)\b|\b(?:hitch|catch) in OWN (?:breath|breathing|throat)\b`)],
   ['smirks', /\bsmirk(?:s|ed|ing)?\b/i],
-  ['eyes sparkling', /\beyes? (?:sparkl|twinkl|glitter|glint)\w*/i],
+  ['eyes sparkling', says(String.raw`\beyes? (?:(?:are|were|is|was) )?(?:sparkl|twinkl|glitter|glint|gleam)\w*|\b(?:glint|gleam|twinkle|sparkle)s? (?:of [\p{L}’'-]+ )?(?:in|behind) OWN ANYeyes?\b`)],
   ['a mix of emotions', /\ba (?:mix|mixture|blend|cocktail) of (?:[\w’'-]+,? ){0,6}?(?:emotions?|feelings?|fear|relief|anger|curiosity|amusement|surprise|concern|worry|sadness|sorrow|joy|pride|shame|guilt|hope|awe|confusion|frustration|excitement|exhaustion|affection|annoyance|irritation|disbelief|determination|longing|nervousness|anxiety|dread|grief|envy|admiration|respect|suspicion|embarrassment|disgust|fury|tenderness|exasperation|fondness|shock|wonder|resignation|apprehension|desire|pain|warmth|defiance|terror|panic)\b/i],
-  ['hangs in the air', /\b(?:hang|hangs|hung|hanging|lingers?|lingered|lingering) (?:heavy |thick )?in the air\b/i],
-  ['the air thick with', /\bthe air (?:is |was |grows |grew )?(?:thick|heavy|charged|electric|heavy) with\b/i],
-  ['barely above a whisper', /\bbarely (?:above|more than) a whisper\b/i],
-  ['voice laced with', /\b(?:voice|words?|tone) (?:laced|dripping|thick|heavy) with\b/i],
+  ['hangs in the air', says(String.raw`(?<!\bSEEN )\b(?:hang|hangs|hung|hanging|lingers?|lingered|lingering) (?:heavy |heavily |thick |thickly |there )?in the air\b|\b(?:words?|question|tension|truth|promise|accusation|implication|offer) (?:hang|hangs|hung|hanging|lingers?|lingered) (?:heavy |heavily )?between\b`)],
+  ['the air thick with', says(String.raw`\bthe air (?:(?:between|around) (?:the )?[\p{L}’'-]+ |in the [\p{L}’'-]+ )?(?:is |was |grows |grew |feels |felt |seems |seemed |hangs |hung )?(?:thick|heavy|charged|electric|alive|thickens?|thickened|crackles?|crackled|crackling|hums?|hummed) with\b(?! ANYSEEN\b)`)],
+  ['barely above a whisper', says(String.raw`\bbarely (?:(?:above|more than|louder than|over) )?a whisper\b`)],
+  ['voice laced with', says(String.raw`\b(?:voice|words?|tone) (?:is |was |are |were )?(?:laced|dripping|drips?|dripped|thick|heavy|tinged) with\b`)],
   ['a testament to', /\ba testament to\b/i],
   ['sends a shiver through', /\b(?:send|sends|sent|sending) (?:a )?(?:jolt|shiver|chill|thrill)s? (?:of \w+ )?(?:through|down|up)\b/i],
-  ['heart pounding', /\bheart (?:pound|hammer|race|thunder|thud)\w*/i],
-  ['a heavy silence', /\b(?:a |the )?(?:pregnant|heavy|deafening|thick|palpable) silence\b/i],
-  ['something flickers in their eyes', /\b(?:something|a flicker of \w+) (?:flicker|flash|pass|cross)\w* (?:in|across|through|behind) (?:his|her|their|its|your) (?:eyes|face|gaze)\b/i],
-  ['a smile that doesn’t reach the eyes', /\bdo(?:es)?n[’']t (?:quite )?reach (?:his|her|their|your) eyes\b|\bdid ?n[’']?o?t (?:quite )?reach (?:his|her|their|your) eyes\b/i],
-  ['the ghost of a smile', /\bghost of a (?:smile|grin|laugh)\b/i],
-  ['a breath they didn’t know they were holding', /\bbreath (?:\w+ )?(?:did ?n[’']?o?t|had ?n[’']?o?t) (?:even )?(?:know|realize|realise) (?:\w+ )?(?:was|were|had been) holding\b/i],
+  ['heart pounding', says(String.raw`\bheart(?:beat)? (?:(?:is|was|starts?|started|begins?|began)(?: to)? )?(?:pound|hammer|thunder|thud|drum|rac(?:e|ing))\w*|\bheart skip(?:s|ped|ping)? a beat\b|\bpulse (?:rac(?:e|ing)|quicken|pound|hammer)\w*`)],
+  ['a heavy silence', says(String.raw`\b(?:pregnant|heavy|deafening|thick|palpable) silence\b|\bsilence (?:is |was |grows |grew |feels |felt |falls, |fell, |settles, )(?:[\p{L}’'-]+ )?(?:pregnant|heavy|deafening|thick|palpable)\b|\bsilence (?:stretch(?:es|ed)?|hangs|hung)\b`)],
+  ['something flickers in their eyes', says(String.raw`\b(?:something|(?:flicker|flash|shadow|hint) of [\p{L}’'-]+) (?:[\p{L}’'-]+ ){0,2}(?:(?:flicker|flash|pass|cross)\w* (?:in|across|through|behind|over)|cross(?:es|ed)?) OWN ANY(?:eyes|face|gaze|features|expression)\b`)],
+  ['a smile that doesn’t reach the eyes', says(String.raw`\b(?:(?:do|does|did)(?:n[’']?t| not)|never) (?:quite |fully |really )?reach(?:es|ed)? OWN ANYeyes\b`)],
+  ['the ghost of a smile', says(String.raw`\b(?:ghost|hint|shadow|whisper|trace) of a (?:smile|grin|smirk|laugh)\b`)],
+  ['a breath they didn’t know they were holding', says(String.raw`\bbreath (?:that )?(?:[\p{L}’'-]+ )?(?:did|had) ?n[’']?o?t (?:even )?(?:known?|reali[sz]ed?) (?:[\p{L}’'-]+ ){0,3}holding\b`)],
   ['a dance of', /\ba (?:dance|symphony|tapestry|kaleidoscope) of\b/i],
   ['ministrations', /\bministrations\b/i],
   ['scent of ozone', /\b(?:smell|scent|tang) of ozone\b/i],
   ['eyes darken', /\b(?:eyes|gaze) (?:darken|darkens|darkened|darkening)\b/i],
   ['unspoken promise', /\bunspoken (?:promise|question|words|tension|understanding)\b/i],
   ['in that moment', /\bin that (?:moment|instant)\b/i],
-  ['a beat passes', /(?:^|\b(?:a|another|one) )beat (?:of silence )?pass(?:es|ed)\b|\bafter a beat\b/i],
-  ['something shifts', /\bsomething (?:shift|change)(?:s|ed)\b(?: (?:in|between) )?/i],
+  ['a beat passes', says(String.raw`(?:^|\b(?:a|another|one) )(?:long |single |heavy )?beat (?:of silence )?pass(?:es|ed)\b|\b(?:after|for) a (?:long |single )?beat\b|\ba (?:long )?beat of silence\b`)],
+  ['something shifts', says(String.raw`\bsomething (?:(?:in|about|behind|between) (?:OWN [\p{L}’'-]+|them|you|the air) )?(?:shift|change)(?:s|ed)\b`)],
   ['padded over', /\bpad(?:s|ded) (?:over|across|toward|towards)\b/i],
 ];
 
 // Interchangeable tells: the Writing Style allows an established, motivated
 // tell to recur, so only one that keeps returning across replies is noted.
 const TELLS = [
-  ['bites a lip', /\bbit(?:es|ing|e)? (?:down on )?(?:his|her|their|your|my) (?:lower )?lip\b/i],
-  ['clenches fists', /\b(?:clench|ball)(?:es|ed|ing)? (?:his|her|their|your|my) (?:fists?|hands? into fists)\b|\bfists? (?:clench|tighten)\w*/i],
-  ['jaw tightens', /\bjaw (?:clench|tighten|set|work)\w*|\b(?:clench|tighten|set)(?:s|ed|ing)? (?:his|her|their|your|my) jaw\b/i],
-  ['eyes narrow', /\beyes (?:narrow|narrows|narrowed|narrowing)\b|\bnarrow(?:s|ed|ing)? (?:his|her|their|your|my) eyes\b/i],
-  ['raises an eyebrow', /\b(?:raise|arch|quirk|lift)(?:s|ed|ing)? (?:an|one|a single|his|her|their|your|my) (?:eye)?brow\b|\b(?:eye)?brows? (?:raise|arch|quirk|lift)\w*/i],
-  ['crosses arms', /\bcross(?:es|ed|ing)? (?:his|her|their|your|my) arms\b|\barms (?:folded|crossed)\b/i],
-  ['runs a hand through hair', /\b(?:run|runs|ran|running|rake|rakes|raked) (?:a|his|her|their|your|my) (?:hand|fingers) through (?:his|her|their|your|my) hair\b/i],
-  ['sighs', /\b(?:[Hh]e|[Ss]he|[Tt]hey|I|[Yy]ou|\p{Lu}\p{Ll}+) sigh(?:s|ed)\b|\b(?:I|[Yy]ou|[Tt]hey) sigh\b|\blet(?:s|ting)? out an? (?:\p{L}+ )?sigh\b/u],
-  ['swallows hard', /\bswallow(?:s|ed|ing)? (?:hard|thickly|audibly)\b/i],
-  ['tilts the head', /\btilt(?:s|ed|ing)? (?:his|her|their|your|my) head\b|\bhead tilt(?:s|ed|ing)?\b/i],
-  ['rolls the eyes', /\broll(?:s|ed|ing)? (?:his|her|their|your|my) eyes\b/i],
-  ['the corner of the mouth lifts', /\bcorners? of (?:his|her|their|your|my) (?:mouth|lips?) (?:lift|quirk|twitch|curl|tug)\w*|\blips? (?:quirk|curl|twitch)\w*/i],
-  ['knuckles whiten', /\bknuckles (?:whiten|whitening|whitened|white)\b/i],
-  ['tucks hair behind an ear', /\btuck(?:s|ed|ing)? (?:a |her |his |their )?(?:loose |stray )?(?:strand|lock|wisp|piece) of (?:hair|\w+ hair) behind\b/i],
+  ['bites a lip', says(String.raw`\b(?:bit(?:es|ing|e)?|chew(?:s|ed|ing)?|nibbl(?:es?|ed|ing)|gnaw(?:s|ed|ing)?|worr(?:y|ies|ied|ying)|catch(?:es|ing)?|caught) (?:down )?(?:on |at )?OWN (?:(?:lower|bottom|inner) )?lip\b|\bteeth (?:catch|sink|dig|graze|worry)\w* (?:into |on |at )?OWN (?:lower |bottom )?lip\b`)],
+  ['clenches fists', says(String.raw`\b(?:clench|ball|curl|tighten)(?:es|s|ed|ing)? OWN (?:(?:hands?|fingers) into (?:[\p{L}-]+ )?fists?|fists?)\b|\bfists? (?:clench|tighten|ball)\w*|\b(?:hands?|fingers) (?:clench|curl|ball|tighten)\w* (?:into (?:[\p{L}-]+ )?fists?|at OWN sides?)\b`)],
+  ['jaw tightens', says(String.raw`\bjaw (?:clench|tighten|set|work)\w*|\b(?:clench|tighten|set)(?:es|s|ed|ing|ting)? OWN jaw\b|\bmuscle (?:tick|jump|twitch|feather|work)\w* (?:in|along) OWN jaw\b`)],
+  ['eyes narrow', says(String.raw`\b(?:eyes|gaze) (?:narrow|narrows|narrowed|narrowing)\b|\bnarrow(?:s|ed|ing)? OWN ANY(?:eyes|gaze)\b`)],
+  ['raises an eyebrow', says(String.raw`\b(?:rais(?:es?|ed|ing)|(?:arch|quirk|lift|cock)(?:es|s|ed|ing)?) (?:an?|one|OWN)(?: [\p{L}-]+){0,2} (?:eye)?brows?\b|\b(?:eye)?brows? (?:(?:is|are|was|were) )?(?:rais|ris(?:e|ing)|rose|arch|quirk|lift|shoots?|shot|climb)\w*`)],
+  ['crosses arms', says(String.raw`\b(?:cross|fold)(?:es|s|ed|ing)? OWN arms\b|\barms (?:are |were )?(?:folded|crossed|cross|fold)\b`)],
+  ['runs a hand through hair', says(String.raw`\b(?:run|runs|ran|running|rak(?:es?|ed|ing)|drag(?:s|ged|ging)?|comb(?:s|ed|ing)?|push(?:es|ed|ing)?) (?:a|one|OWN) (?:hands?|fingers) (?:back )?through OWN LISThair\b`)],
+  ['sighs', says(String.raw`\b(?:[Hh]e|[Ss]he|[Tt]hey|I|[Yy]ou|\p{Lu}\p{Ll}+) sigh(?:s|ed)\b|\b(?:I|[Yy]ou|[Tt]hey) sigh\b|\b(?:let(?:s|ting)? out|heav(?:es|ed|ing)|releas(?:es|ed|ing)|[Ww]ith) an? LISTsigh\b|\b[Aa] LISTsigh escapes\b|(?:^|, )[Ss]ighing\b`, 'u')],
+  ['swallows hard', says(String.raw`\bswallow(?:s|ed|ing)? (?:hard|thickly|audibly|dryly)\b|\b(?:he|she|they|you|i) swallow(?:s|ed)?(?=[.,;!…—–]|$)|\bthroat (?:bobs?|bobbed)\b`)],
+  ['tilts the head', says(String.raw`\b(?:tilt|cock|cant)(?:s|ed|ing)? OWN head\b|\bhead (?:tilt|cock|cant)(?:s|ed|ing)\b`)],
+  ['rolls the eyes', says(String.raw`\broll(?:s|ed|ing|ing of| of)? (?:OWN|the) eyes\b|\beyes roll(?:s|ed|ing)?\b`)],
+  ['the corner of the mouth lifts', says(String.raw`\bcorners? of OWN (?:mouth|lips?) (?:[\p{L}’'-]+ )?(?:lift|quirk|twitch|curl|tug|tick)\w*|\blips? (?:quirk|curl|twitch|curve)\w*`)],
+  ['knuckles whiten', says(String.raw`\bknuckles (?:(?:are|were|turn(?:s|ed|ing)?|go|going|gone|went|bone) ){0,2}(?:whiten(?:s|ed|ing)?|white|bloodless|blanch\w*)\b|\bwhite-knuckled\b`)],
+  ['tucks hair behind an ear', says(String.raw`\b(?:tuck|brush|push|sweep|hook)(?:es|s|ed|ing)? (?:[\p{L}’'-]+ ){0,4}(?:hair|strands?|locks?|wisps?|curls?|bangs|fringe) (?:of (?:[\p{L}-]+ ){0,2}hair )?(?:back )?behind\b`)],
+  ['eyes widen', says(String.raw`\beyes (?:widen(?:s|ed|ing)?|go(?:es)? wide|went wide)\b|\bwiden(?:s|ed|ing)? OWN eyes\b`)],
+  ['clears the throat', says(String.raw`\bclear(?:s|ed|ing)? OWN throat\b`)],
+  ['rubs the back of the neck', says(String.raw`\b(?:rub|scratch)(?:es|s|bed|ed|bing|ing)? (?:at )?(?:the back|the nape) of OWN neck\b`)],
+  ['pinches the bridge of the nose', says(String.raw`\bpinch(?:es|ed|ing)? the bridge of OWN nose\b`)],
+  ['shifts weight from foot to foot', says(String.raw`\bshift(?:s|ed|ing)? OWN weight\b|\bshift(?:s|ed|ing)? from (?:one )?foot to\b`)],
 ];
 
 // Everyday words on -ly, which say nothing about style.
 const PLAIN_LY = new Set('only early really finally family families fly reply belly jelly bully rally ally holy ugly silly chilly hilly daily weekly monthly yearly hourly supply apply rely multiply comply imply assembly butterfly dragonfly july italy sicily lily emily holly molly polly sally kelly billy likely unlikely friendly unfriendly lovely lonely elderly costly deadly homely worldly orderly exactly probably certainly directly entirely mostly mainly usually especially recently currently formerly previously originally eventually lately shortly nearly anomaly firefly underbelly potbelly tally folly gully valley melancholy monopoly homily trolley lolly dolly doily duly wholly curly burly surly wily oily wobbly bubbly crumbly cuddly wrinkly prickly tingly wooly woolly motherly fatherly brotherly sisterly cowardly scholarly heavenly deathly ghostly ghastly princely stately sprightly unruly leisurely masterly grizzly scaly squiggly gangly gnarly'.split(' '));
 // Dialogue that opens on a hesitation marker only to sound spontaneous.
-const DIALOGUE_OPENING = /^(?:wait|hold on|hang on|hold up|wait a (?:second|sec|minute|moment)|whoa,? whoa)\b(?:,|\s?[—–]|-{1,2}|\.{3}|…)/i;
+const DIALOGUE_OPENING = /^(?:(?:oh|but|okay|ok|well|uh|um|hey|and)[,.…—–]*\s+)?(?:w-)?(?:(?:wait|hold on|hang on|hold up)(?: a (?:second|sec|minute|moment))?|whoa,? whoa)\b(?:,|\s?[—–]|-{1,2}|\.{3}|…|\.(?=\s+what\b))/i;
 
 // Endings that hand the turn back with no in-world purpose. Only the last
 // line or two of a reply are read.
 const HANDOFF_DIALOGUE = [
-  /^(?:so|well|now|then|okay|alright)?,? ?what (?:do|will|would) you (?:do|choose|want to do|like to do|prefer)(?: (?:now|next|then))?\??$/i,
+  /^(?:so|well|now|then|okay|alright)?,? ?what (?:do|does|will|would) you (?:do|choose|want to do|like to do|prefer)(?: (?:now|next|then))?\??$/i,
   /^(?:so,? |well,? )?what(?:[’']s| is| will) (?:it (?:going to|gonna) be|your (?:answer|call|choice|decision|move|plan))\??$/i,
   /^(?:it[’']s |so,? |well,? )?your (?:move|call|choice)\.?$/i,
-  /^(?:the )?(?:choice|decision) is yours\.?$/i,
+  /^(?:the )?(?:choice|decision) is yours?\.?$/i,
+  /^(?:it[’']s |it is |that[’']s |the rest is )(?:all |entirely )?up to you(?: now)?\.?$/i,
 ];
+// "Your move, hero" is the same line with a name behind it; "what will it be, ale or wine" is not.
+const CALLED = /,\s+(?!(?:then|though|exactly|please|not|and|or|but|if|because|when)\b)[\p{L}’'-]+(?: [\p{L}’'-]+)?(?=[.!?…]*$)/u;
 // Said about something in the scene, this is a fair question; alone it hands the turn back.
 const HANDOFF_ALONE = /^(?:so,? |well,? )?what (?:now|next)\??$/i;
-const HANDOFF_NARRATION = /\b(?:wait(?:s|ing)?|await(?:s|ing)?) (?:for )?(?:your|the player[’']s) (?:decision|move|choice|next move)\b|\b(?:looks?|stares?|glances?|watch(?:es)?|gaze[sd]?) (?:at|toward|towards) [\p{L}'’{}]+(?: [\p{L}'’]+)? expectantly\b|\bexpectant(?:ly)? (?:look|gaze|silence|pause)\b|\bthe (?:choice|decision|ball|next move) is (?:yours|in your court)\b/iu;
+const HANDOFF_NARRATION = /\b(?:wait(?:s|ing)?|await(?:s|ing)?) (?:for )?(?:your|the player[’']s) (?:decision|move|choice|next move)\b|\b(?:(?:looks?|stares?|glances?|gaze[sd]?) (?:at|toward|towards)|watch(?:es)?|eyes) [\p{L}'’{}]+(?: [\p{L}'’]+)?(?:,? expectantly|, (?:clearly |silently |patiently )?waiting)\b|\bexpectant(?:ly)? (?:look|gaze|silence|pause)\b|\bexpectant(?:ly)?, [^.!?]{1,40}\bwait|\bthe (?:choice|decision|ball|next move) is (?:yours?|in your court)\b|\b(?:happens next|the rest|the next move|the choice) is (?:now |entirely )?up to you\b|\ball eyes (?:turn|are|fall|shift|land|settle)\w* (?:back )?(?:to|on|toward|towards|upon) you\b/iu;
 
 // Comfort and reassurance lines that sound like an assistant, not a person,
 // when they keep coming back. One use is often right; a pattern is noted.
 const STOCK_DIALOGUE = [
-  ['I’m here for you', /\bi[’']?m (?:right )?here (?:for you|with you)\b/i],
-  ['You’re not alone', /\byou[’']?re not alone\b/i],
+  ['I’m here for you', /\bi(?:[’']?m| am) (?:right )?here (?:for you|with you)\b/i],
+  ['You’re not alone', /\byou(?:[’']?re| are) not alone\b/i],
   ['We’ll figure this out', /\bwe[’']?(?:ll| will) (?:figure (?:this|it) out|get through this|work (?:this|it) out)(?: together)?\b/i],
   ['Take all the time you need', /\btake (?:all )?the time you need\b/i],
   ['Whatever you need', /\bwhatever you need\b/i],
-  ['I’m not going anywhere', /\bi[’']?m not going anywhere\b/i],
-  ['It’s okay to feel that', /\bit[’']?s (?:okay|ok|alright|all right) to (?:feel|be|not be)\b/i],
+  ['I’m not going anywhere', /\bi(?:[’']?m| am) not going anywhere\b/i],
+  ['It’s okay to feel that', /\bit(?:[’']?s| is) (?:okay|ok|alright|all right) to (?:feel|be|not be)\b/i],
   ['Your feelings are valid', /\b(?:your feelings are|that[’']?s|that is) (?:completely |totally )?valid\b/i],
   ['I hear you', /^i hear you\b/i],
-  ['You don’t have to explain', /\byou don[’']?t have to (?:explain|say anything|talk about it|apologi[sz]e)\b/i],
-  ['I’ve got you', /\bi[’']?ve got you\b/i],
+  ['You don’t have to explain', /\byou (?:don[’']?t|do not) have to (?:explain|say anything|talk about it|apologi[sz]e)\b/i],
+  ['I’ve got you', /\bi(?:[’']?ve| have) got you\b/i],
 ];
 
 const PRONOUNS = new Set(['i', 'you', 'he', 'she', 'it', 'we', 'they', 'his', 'her', 'its', 'their', 'my', 'your', 'our', 'the', 'a', 'an', 'this', 'that', 'there', 'then', 'and', 'but']);
@@ -211,7 +222,7 @@ const replyList = set => [...set].sort((a, b) => a - b);
 // replies: [{ index, text, user }] oldest first, where text is the story
 // text of one reply (HUD and hidden blocks already removed) and user is the
 // player's message it answered. Returns the findings, newest evidence last.
-export function scanWriting(replies, { names = [], ignore = [] } = {}) {
+export function scanWriting(replies, { names = [], ignore = [], player = '' } = {}) {
   const read = (Array.isArray(replies) ? replies : []).filter(reply => reply && typeof reply.text === 'string' && reply.text.length <= WRITING_LIMITS.reply && isStoryText(reply.text))
     .map(reply => ({ index: reply.index, user: typeof reply.user === 'string' ? reply.user : '', prose: readProse(reply.text) }));
   if (!read.length) return [];
@@ -291,6 +302,17 @@ export function scanWriting(replies, { names = [], ignore = [] } = {}) {
     new RegExp(`\\bit(?:[’']s| is| was)(?: not|n[’']t) (?:a |an |the |just )?${W}(?: ${W}){0,2}(?: ?[.;,—–] ?(?:it|that)(?:[’']s| is| was) | ?[—–] ?(?:but )?)(?:a |an |the )?${W}`, 'iu'),
     new RegExp(`^not ${W}(?: ${W}){0,2}, but ${W}`, 'iu'),
     /\bnot (?:because|from|out of|with) [^.,;]{1,50}, but (?:because|from|out of|with)\b/i,
+    // "It wasn't the cold that made him shake; it was the silence."
+    /\bit (?:is|was)(?:n[’']t| not) (?:the|his|her|their|your|an?) [^.;!?,]{1,40} (?:that|who) [^.;!?,]{1,40}[.;,—–] ?(?:it|that)(?:[’']s| is| was) (?:the|his|her|their|your|my|an?|how|what)\b/i,
+    // "She doesn't just walk; she glides."
+    /\b(he|she|they|it|you) (?:do|does|did)(?:n[’']t| not) (?:just|simply|merely|only) [^.;!?,]{1,40}[.;,—–] ?\1\b/i,
+    // "Not fear, exactly." and "More warning than welcome."
+    new RegExp(`^not ${W}(?: ${W}){0,2},? (?:exactly|precisely)\\b`, 'iu'), new RegExp(`^more ${W} than ${W}[.!…]*$`, 'iu'),
+  ];
+  // Read across two sentences: "He does not shout. He does not need to." and "Not anger. Grief."
+  const CONTRAST_PAIR = [
+    /\b([\p{L}'’-]+) (?:do|does|did)(?:n[’']t| not) [^.;!?]{1,40}\. \1 (?:do|does|did)(?:n[’']t| not) (?:have|need) to\b/iu,
+    /^not (?!(?:yet|now|here|today|tonight|far|long|again|really|everyone|everything|always|a (?:word|sound|soul|single|chance)|one|once|that|this|much|many|bad)\b)[\p{L}'’-]+(?: [\p{L}'’-]+){0,2}\. (?!not\b|no\b|nothing\b|he\b|she\b|they\b|i\b|you\b|we\b|the\b)[\p{L}'’-]+(?: [\p{L}'’-]+){0,2}\.$/iu,
   ];
   const contrast = new Map();
   if (english) for (const reply of read) {
@@ -299,7 +321,8 @@ export function scanWriting(replies, { names = [], ignore = [] } = {}) {
     const list = reply.prose.narration, found = [];
     for (let i = 0; i < list.length; i++) {
       const pair = i + 1 < list.length && !reply.prose.breaks.has(i + 1) && /^(?:(?:and|but|no),? )?(?:it|this|that)\b/i.test(list[i]) ? `${list[i]} ${list[i + 1]}` : list[i];
-      const match = CONTRAST.map((pattern, n) => pattern.exec(n === 1 || n === 4 ? pair : list[i])).find(Boolean);
+      const both = i + 1 < list.length && !reply.prose.breaks.has(i + 1) ? `${list[i]} ${list[i + 1]}` : '';
+      const match = CONTRAST.map((pattern, n) => pattern.exec([1, 4, 7, 8].includes(n) && (n !== 8 || !both) ? pair : n === 8 ? both : list[i])).find(Boolean) || both && CONTRAST_PAIR.map(pattern => pattern.exec(both)).find(Boolean);
       if (match) found.push(match[0]);
     }
     if (found.length) contrast.set(reply.index, found);
@@ -375,12 +398,16 @@ export function scanWriting(replies, { names = [], ignore = [] } = {}) {
   if (waits.size >= 3) add('dialogue-opening', 'all', { text: `Spoken lines open on a hesitation marker in ${waits.size} recent replies.`, examples: pick([...waits.values()].flat().map(line => line.match(DIALOGUE_OPENING)[0].replace(/[\s,.!—–…-]+$/, '')).map(word => word[0].toUpperCase() + word.slice(1)).reverse()), replies: replyList(waits.keys()), note: waits.size >= 4 });
 
   // Stock closing handoffs, read from each reply's ending only.
-  const handoffs = new Map();
+  // A story told of the player by name hands the turn back by name: "What will Kai do?"
+  const handoffs = new Map(), called = words(player).length ? words(player).map(word => word.replace(/[^\p{L}\p{N}\p{M}']/gu, '')) : [];
+  const theirs = called.length ? [...new Set([called.join('\\s+'), ...(called[0].length > 1 && !STOP.has(called[0]) ? [called[0]] : [])])].join('|') : '';
+  const asYou = text => theirs ? text.replace(new RegExp(`(?<![\\p{L}\\p{N}])(?:${theirs})(['’]s)?(?![\\p{L}\\p{N}])`, 'giu'), (_, own) => own ? 'your' : 'you') : text;
   for (const reply of read) {
     const end = reply.prose.ending;
     if (!end || !english) continue;
     const text = end.type === 'dialogue' ? squash(end.text.split(/(?<=[.!?…])\s+/).at(-1)) : end.text;
-    if (end.type === 'dialogue' ? HANDOFF_DIALOGUE.some(pattern => pattern.test(text)) || HANDOFF_ALONE.test(squash(end.text)) : HANDOFF_NARRATION.test(text) || HANDOFF_DIALOGUE.some(pattern => pattern.test(text))) handoffs.set(reply.index, text);
+    const told = asYou(text), handed = line => HANDOFF_DIALOGUE.some(pattern => pattern.test(line)) || HANDOFF_DIALOGUE.some(pattern => pattern.test(line.replace(CALLED, '')));
+    if (end.type === 'dialogue' ? handed(text) || HANDOFF_ALONE.test(squash(end.text)) : HANDOFF_NARRATION.test(told) || handed(told)) handoffs.set(reply.index, text);
   }
   if (handoffs.size) add('handoff', 'all', { text: `${handoffs.size} recent ${handoffs.size === 1 ? 'reply ends' : 'replies end'} by handing the turn back.`, examples: pick([...handoffs.values()].reverse()), replies: replyList(handoffs.keys()), note: handoffs.size >= 2 });
 

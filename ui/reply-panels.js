@@ -113,13 +113,15 @@ function split(line, marks) {
   let value = line.slice(at + 1).trim();
   // "**Rem:** Dear." closes its mark after the colon.
   if (open && value.startsWith(open) && !raw.trimEnd().endsWith(open)) value = value.slice(open.length).trim();
+  // "*Rem: He is late.*" is marked as a whole.
+  else if (open && value.endsWith(open) && !raw.trimEnd().endsWith(open) && value.split(open).length === 2) value = value.slice(0, -open.length).trim();
   return label && label.length <= LIMITS.label ? { label, value } : null;
 }
 const FENCE = /^(?:```|~~~)/;
 const lines = body => String(body ?? '').replace(/\r\n?/g, '\n').split('\n').map(line => line.trim()).filter(line => line && !line.startsWith('<!--') && !line.endsWith('-->') && !FENCE.test(line));
 // A short remark without the marks around it.
 const remark = text => text.length > 80 ? null : text.replace(/[\s"'“”()[\]{}（）「」*_.…—–。-]+/g, ' ').trim().toLowerCase();
-const NOTHING = /^(?:none|nothing|no ?(?:one|body)(?: else)?(?: (?:is )?(?:here|present|around|nearby|in the (?:scene|room)))?|n\/a|empty|no thoughts?|brak|nikt|nic|なし|無し|无|無|没有|沒有)?$/;
+const NOTHING = /^(?:none|nothing|no ?(?:one|body)(?: else)?(?: (?:is )?(?:here|present|around|nearby|in the (?:scene|room)))?|n\/a|empty|no thoughts?|no (?:other )?(?:npcs?|characters?|others|people)(?: (?:is|are))?(?: (?:here|present|around|nearby|in (?:the|this) (?:scene|room)))?|brak|nikt|nic|なし|無し|无|無|没有|沒有)?$/;
 const SAME = /^(?:=|same(?: as (?:before|above|last(?: time)?))?|unchanged|no changes?|as before|bez zmian|変化なし|変わらず|不变|不變|没有变化)$/, REST = /^(?:the )?(?:rest|others?|everything else|all others?)(?: (?:is|are|stays?|remains?))?(?: the)? (?:same|unchanged|as before)$/;
 const saysNothing = text => { const said = remark(text); return said !== null && NOTHING.test(said); };
 const saysSame = text => { const said = remark(text); return said !== null && SAME.test(said); };
@@ -179,33 +181,71 @@ function titled(text, known) {
 const nameLike = (text, known = []) => titled(text.replace(/\s*[(（][^()（）]*[)）]$/, ''), known) || /\p{L}/u.test(text) && !/[!?;…]|\.\s+\p{Ll}/u.test(text) && text.split(' ').length <= 8 && !SENTENCE.test(text.replace(/\s*\([^()]*\)$/, '')) && !JOINS.test(`${text} `) && !(/^\p{Ll}/u.test(text) && !/^(?:the|an?)\s/.test(text) && text.split(' ').length > 3);
 // "Subaru", "Subaru (to himself)" and "Natsuki Subaru" are all the player's character.
 const isPlayer = (name, players) => { const said = name.replace(/\s*[(（][^()（）]*[)）]$/, ''); return isPlayerName(said, players) || players.some(own => { const { how, weak, marked } = compareNames(said, own); return !!how && !weak && !marked; }); };
+// "- Rem → He is late." and, where nobody is named with a colon, "- Rem — He is late." name somebody
+// as "Rem:" does; "Fine — whatever" does not.
+function byDash(line, dashes) {
+  const match = /^\s*(?:([-*•])\s+)?([*_]{0,3}\p{Lu}[^:：|→>=–—!?]{0,60}?[*_]{0,3})\s*(?:(->|→|=>|⇒)|\s[-–—=]\s|\s?\|)\s*(\S.*)$/u.exec(line);
+  return match && (match[3] || match[1] && (dashes || /^[^-–—=]*\|/.test(line))) && titled(undressed(match[2]).replace(/\s*[(（][^()（）]*[)）]$/, ''), []) ? { label: undressed(match[2]), value: match[4] } : null;
+}
+// A line with nothing but a name on it: "### Rem", "**Rem**", "[Rem]".
+const HEADING = /^\s*(?:[-*•]\s+)?(?:#{1,6}\s+([^#:：]{1,60}?)|\*\*([^*:：]{1,60})\*\*|\[([^\]:：]{1,60})\])\s*$/u;
+const headed = line => { const match = HEADING.exec(line), name = match && undressed(match[1] ?? match[2] ?? match[3]); return name && !/[.!?…,]$/.test(name) && titled(name, []) ? name : ''; };
+// "- Name: Rem | Thought: He is late." and "Rem thinks: He is late."
+const NAMED = /^(\s*(?:[-*•]\s+)?)(?:name|character|npc|who)\s*[:：]\s*([^|:：]{1,60}?)\s*(?:[|,;]\s*(?:(?:inner |private )?thoughts?\s*[:：])|$)\s*/iu, THOUGHT = /^\s*(?:[-*•]\s+)?(?:inner |private )?thoughts?\s*[:：]\s*/iu;
+const thinker = label => label.replace(/(?:\s+(?:thinks?|thinking|muses)|['’]s?\s+(?:inner\s+|private\s+)?thoughts?)$/iu, '');
+const EXAMPLE = /^\[?what they really think\b/i;
 // Who thinks what in a reply. A line without a name goes on with the thought above it.
 // players: what your character is called, whose thoughts are yours.
 // speaker: who sends the reply, when that is somebody of the story. SillyTavern takes their own "Name:" off the
 // start of every line, so while no line names them, one without a name is theirs.
 export function parseChatter(body, players = [], speaker = '') {
-  const result = [], all = lines(body), said = speaker ? all.map(line => split(line)?.label).filter(label => label && nameLike(label)) : [];
+  // Two on one line: "Rem: He is late; Ram: Hopeless."
+  const all = lines(body).map(line => line.replace(NAMED, '$1$2: ')).flatMap(line => line.split(/\s*[;|]\s*(?=\p{Lu}[\p{L}'’-]{0,30}(?: \p{Lu}[\p{L}'’-]{0,30}){0,2}\s*[:：]\s+["“*]?\p{Lu})/u));
+  const result = [], dashes = !speaker && !all.some(line => { const cut = split(line); return cut && nameLike(cut.label); }), cutOf = line => split(line) ?? byDash(line, dashes), said = speaker ? all.map(line => cutOf(line)?.label).filter(label => label && nameLike(label)) : [];
   if (said.some(label => compareNames(label, speaker).how)) speaker = '';
   let waiting = '';
-  for (const line of all) {
-    const cut = split(line), name = cut && nameLike(cut.label, result.map(item => item.name)) ? cut.label : waiting || BULLET.test(line) ? '' : speaker, text = squash(name && name === cut?.label ? cut.value : line.replace(BULLET, ''));
+  for (let line of all) {
+    const heading = headed(line);
+    if (heading) { waiting = heading; continue; }
+    if (THOUGHT.test(line) && (waiting || result.length)) line = line.replace(THOUGHT, '');
+    const cut = cutOf(line), name = cut && nameLike(cut.label, result.map(item => item.name)) ? cut.label : waiting || BULLET.test(line) ? '' : speaker, text = squash(name && name === cut?.label ? cut.value : line.replace(BULLET, ''));
+    if (EXAMPLE.test(text) || (name && saysSame(text))) { waiting = ''; continue; }
     if (name && !text) { waiting = saysNothing(name) ? '' : name; continue; }
     if (saysNothing(text) || (name && saysNothing(name))) { waiting = ''; continue; }
     if (!name && !waiting && result.length) { result.at(-1).text = clip(`${result.at(-1).text} ${text}`); continue; }
-    result.push({ name: name || waiting, text: clip(text) });
+    result.push({ name: thinker(name || waiting), text: clip(text) });
     waiting = '';
   }
   // The marks around a whole thought say nothing.
-  const bare = text => text.replace(/^(\*{1,3}|_{1,3})([^\s*_](?:[^*_]*[^\s*_])?)\1$/, '$2').replace(/^["“「]([^"“”「」]*)["”」]?$/, '$1').trim();
+  const bare = text => text.replace(/^(\*{1,3}|_{1,3})([^\s*_](?:[^*_]*[^\s*_])?)\1$/, '$2').replace(/^["“「]([^"“”「」]*)["”」]?$/, '$1').replace(/^\[([^[\]]*)\]$/, '$1').trim();
   return result.filter(item => !(item.name && players.length && isPlayer(item.name, players))).slice(0, LIMITS.chatter).map(item => ({ ...item, text: bare(item.text) }));
 }
-// "Fuel: 30", with a value that goes on below it, and lines without a label.
-export function parseRows(body) {
+// A block written as JSON: { "Fuel": "30/100" }.
+function jsonLines(body) {
+  const text = String(body ?? '').replace(/```(?:json)?/gi, '').trim();
+  if (!/^\{[^]*\}$/.test(text)) return null;
+  try { return Object.entries(JSON.parse(text)).map(([label, value]) => `${label}: ${isRecord(value) || Array.isArray(value) ? Object.values(value).join(', ') : value}`); } catch { return null; }
+}
+// The lines of a block, cut where a field of its own begins: "Fuel: 30 | Weather: fog", "Fuel - 30",
+// "| Fuel | 30 |" and "Fuel 30" are what they look like.
+function rowLines(body, labels) {
+  const all = jsonLines(body) ?? lines(body).filter(line => !(line.includes('-') && /^[\s|:+-]+$/.test(line))).map(line => line.startsWith('|') ? line.replace(/^\|\s*|\s*\|$/g, '') : line);
+  const names = labels.map(escape).sort((a, b) => b.length - a.length).join('|');
+  const ahead = names && new RegExp(`\\s*[|;,]\\s*(?=[*"]{0,2}(?:${names})[*"]{0,2}\\s*[:：])`, 'iu'), start = names && new RegExp(`^(?:[-*•]\\s+)?[*"]{0,2}(${names})[*"]{0,2}\\s*(?:[|=＝]|->|→|=>|[-–—](?=\\s)|\\s(?=[\\d+−-]))\\s*(\\S.*)$`, 'iu');
+  return all.flatMap(line => ahead ? line.split(ahead) : [line]).map(line => {
+    const found = start ? start.exec(line) : null;
+    if (found) return `${found[1]}: ${found[2]}`;
+    const pair = cutAt(line) < 0 && /^((?:[-*•]\s+)?[^|]{1,60}?)\s*\|\s*([^|]+)$/.exec(line);
+    return !pair ? line : /^(?:name|field|item|label|what)$/i.test(undressed(pair[1])) ? '' : `${pair[1]}: ${pair[2]}`;
+  }).filter(Boolean);
+}
+// "Fuel: 30", with a value that goes on below it, and lines without a label. labels: the fields the block has.
+export function parseRows(body, labels = []) {
   const rows = [];
   let listed = false;
-  for (const line of lines(body)) {
+  for (const line of rowLines(body, labels)) {
     const cut = split(line), last = rows.at(-1);
-    if (cut) { rows.push({ label: cut.label, value: clip(cut.value) }); listed = !cut.value; continue; }
+    if (cut) { rows.push({ label: cut.label, value: clip(cut.value.replace(/^"([^"]*)"\s*,?$/, '$1')) }); listed = !cut.value; continue; }
     const text = clip(undressed(line));
     if (!text) continue;
     if (last?.label && listed) last.value = clip(last.value ? `${last.value}${BULLET.test(line) ? ',' : ''} ${text}` : text);
@@ -222,7 +262,18 @@ const templated = value => bracketed(value) && /value|text/i.test(value);
 // left out or called unchanged as an earlier reply had it. Before the first reply, a
 // field stands at what you started it at.
 function readCustom(chat, block, latest, skip, names) {
-  const text = block.kind === 'text', fields = text ? [] : fieldsOf(block.content, block.tag, names), named = fields.filter(item => !item.open), open = !text && isOpen(fields), ours = new Set(named.map(item => fold(item.label))), found = new Map();
+  const text = block.kind === 'text', fields = text ? [] : fieldsOf(block.content, block.tag, names), named = fields.filter(item => !item.open), open = !text && isOpen(fields), found = new Map(), labels = named.map(item => item.label);
+  // "Crew-mood", "Fuel (liters)" and, where the story adds no lines of its own, "Fuel level" are a field in other words.
+  const alone = label => fold(label).replace(/\([^()]*\)/g, ' ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const fieldFor = label => {
+    const exact = named.find(item => fold(item.label) === fold(label)) ?? named.find(item => alone(item.label) === alone(label));
+    if (exact || open || !alone(label)) return exact ?? null;
+    const said = alone(label).split(' '), close = named.filter(item => { const own = alone(item.label).split(' '); return own.every(word => said.includes(word)) || said.every(word => own.includes(word)); });
+    return close.length === 1 ? close[0] : null;
+  };
+  // "40/100 → 30/100" and "30/100 (was 40)" are 30/100, and a hint written back says nothing.
+  const newest = value => value.replace(/\s*\((?:was|from|previously|before|formerly)\b[^()]*\)$/i, '').replace(/^[+\-−]?\d[^→>]*(?:->|→|=>)\s*(?=[+\-−]?\d)/, '');
+  const hinted = (item, value) => !!item?.hint && fold(value) === fold(item.hint);
   let at = -1, own = null, rest = false;
   const pending = () => text || named.some(item => !found.has(fold(item.label))) || (open && (!own || rest || own.some(row => row.same)));
   for (let index = latest; index >= 0 && pending(); index--) {
@@ -230,11 +281,14 @@ function readCustom(chat, block, latest, skip, names) {
     const body = tagIn(chat[index], block.tag);
     if (body === null) continue;
     if (text) { const said = clipLines(body.replace(COMMENT, ' '), LIMITS.free); if (!said || saysSame(said) || templated(said)) continue; return { at: index, rows: null, text: said }; }
-    const said = parseRows(body).filter(row => !templated(row.value)), told = said.filter(row => row.value && !saysSame(row.value));
+    const said = parseRows(body, labels).filter(row => !templated(row.value) && !hinted(fieldFor(row.label), row.value)), told = said.filter(row => row.value && !saysSame(row.value));
     if (at < 0 && told.length) at = index;
-    for (const row of told) if (ours.has(fold(row.label)) && !found.has(fold(row.label))) found.set(fold(row.label), row.value);
+    // Written twice, the later line holds; under its very name, a field is not taken from a line like it.
+    const here = new Map();
+    for (const exact of [false, true]) for (const row of told) { const item = row.label && fieldFor(row.label); if (item && (fold(item.label) === fold(row.label)) === exact) here.set(fold(item.label), newest(row.value)); }
+    for (const [label, value] of here) if (!found.has(label)) found.set(label, value);
     if (!open) continue;
-    const loose = said.filter(row => row.value && !ours.has(fold(row.label)));
+    const loose = said.filter(row => row.value && !(row.label && fieldFor(row.label)));
     if (!own) {
       // "(unchanged)" alone says to look further back; "None" that there are none.
       if (!loose.length || loose.every(row => !row.label && saysSame(row.value))) continue;
@@ -280,7 +334,7 @@ export function panelPrompt(blocks, { user = '', char = '', previous = null, not
       const own = clipLines(plainWords(filled(chatter, names), PANEL_TAGS.chatter), LIMITS.template);
       skeleton.push('<NPC_Inner_Chatter>', own || `- [Name]: [what they really think, or say behind ${who}'s back]`, '</NPC_Inner_Chatter>');
       if (own) rules.push(`Character thoughts (<NPC_Inner_Chatter>): fill it in as it says, one line for each, and start every line with "- ". Never ${who}'s own thoughts, and nobody acts on these thoughts as if ${who} had heard them. Call everyone what the lists call them, never by a name ${who} has not learned${notebook ? ', and never let one tell a truth the Author\'s Notebook still hides' : ''}.`);
-      else rules.push(`Character thoughts (<NPC_Inner_Chatter>): what the characters in the scene really think with their public face dropped: what they feel, want, regret, remember, side with or hold against someone. One line each that starts with "- ", 30 words at most, different from what they show. A thought is private: nobody hears it, so none answers another. With nobody there, None. Never ${who}'s own thoughts. Nobody acts on these thoughts as if ${who} had heard them. Call everyone what the lists call them, never by a name ${who} has not learned${notebook ? ', and never let one tell a truth the Author\'s Notebook still hides' : ''}.`);
+      else rules.push(`Character thoughts (<NPC_Inner_Chatter>): what the characters in the scene really think with their public face dropped: what they feel, want, regret, remember, side with or hold against someone. One line for every one of them, up to ${LIMITS.chatter}, that starts with "- ", 30 words at most, different from what they show. A thought is private: nobody hears it, so none answers another. With nobody there, None. Never ${who}'s own thoughts. Nobody acts on these thoughts as if ${who} had heard them. Call everyone what the lists call them, never by a name ${who} has not learned${notebook ? ', and never let one tell a truth the Author\'s Notebook still hides' : ''}.`);
       const last = previous?.chatter;
       if (Array.isArray(last) && last.length) rules.push(`The thoughts from the last reply, for continuity only; write new ones, never copy or repeat them: ${last.map(item => item.name ? `${item.name}: ${item.text}` : item.text).join(' | ')}`);
     } else if (block.custom) {

@@ -80,3 +80,16 @@ test('The Dialogue Colors page lists the story\'s own picks, which you can chang
   assert.match(html, /data-action="colors:adopt" data-name="Left Gate Guard" data-color="#5FA8FF"/);
   assert.doesNotMatch(html, /#111111/);
 });
+
+test('The color of every speaker a reply reports is read, however the line is written', () => {
+  const read = lines => parseColorsReply(`"Hello."\n<!--\n<Colors_Update>\n${lines}\n</Colors_Update>\n-->`).map(row => `${row.name} ${row.color}`);
+  const both = ['Emilia #C8B5F1', 'Rem #8FB6FF'];
+  for (const lines of ['Emilia -> #C8B5F1\nRem => #8FB6FF', 'Emilia - #C8B5F1\nRem – #8FB6FF', '| Emilia | #C8B5F1 |\n| Rem | #8FB6FF |', 'Emilia #C8B5F1\nRem: sky blue (#8FB6FF)', 'Emilia = lavender #C8B5F1\nRem = #8FB6FF (sky blue)', 'Emilia = #C8B5F1, Rem = #8FB6FF', 'Emilia = #C8B5F1 (lavender); Rem = #8FB6FF (blue)', 'Name: Emilia | Color: #C8B5F1\nName: Rem = #8FB6FF', '<font color="#C8B5F1">Emilia</font>\n<font color="#8FB6FF">"Rem"</font>', '{"Emilia": "#C8B5F1", "Rem": "#8FB6FF"}', '#C8B5F1 = Emilia\nNew speaker: Rem = #8FB6FF', 'Emilia (new) = #C8B5F1\n1. Rem = <font color="#8FB6FF">'])
+    assert.deepEqual(read(lines), both, lines);
+  // A colon in a name stays, and what names nobody is nobody.
+  assert.deepEqual(read('The Teacher: Mr. Hale = #C8B5F1\nGuard #2 = #8FB6FF'), ['The Teacher: Mr. Hale #C8B5F1', 'Guard #2 #8FB6FF']);
+  assert.deepEqual(read('Unknown = #C8B5F1\nName = #C8B5F1\nI chose a soft color for her #C8B5F1\nEmilia = unchanged\nNone'), []);
+  const started = Date.now();
+  read(`${'Emilia = '.repeat(9000)}#C8B5F1\n${'#C8B5F1 '.repeat(9000)}`);
+  assert.ok(Date.now() - started < 200);
+});

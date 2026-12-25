@@ -51,7 +51,7 @@ function freshEventId(records) {
 }
 const labelFor = (options, id) => options.find(option => option.id === id)?.label || id;
 const attrs = (audience, record = null) => `data-audience-id="${esc(audience?.id || '')}"${record ? ` data-id="${esc(record.id)}"` : ''}`;
-const money = (amount, currency) => `${Number(amount).toLocaleString('en-US', { maximumFractionDigits: 2 })} ${currency}`;
+const money = (amount, currency) => !(Number(amount) > 0) ? 'No sum named' : `${Number(amount).toLocaleString('en-US', { maximumFractionDigits: 2 })} ${currency}`;
 const tabFor = audience => tabs.get(audience?.id || '') || 'overview';
 const certaintyLabel = record => record.certainty === 'confirmed' && record.kind === 'bounty' ? 'Notice confirmed' : labelFor(CERTAINTIES, record.certainty);
 const certaintyBadge = record => `<span class="rp-certainty is-${esc(record.certainty)}">${icon(record.certainty === 'confirmed' ? 'check' : record.certainty === 'debunked' ? 'close' : 'help')}${esc(certaintyLabel(record))}</span>`;
@@ -68,12 +68,13 @@ const told = (state, replies) => state.nativeMode && enabled(state) && tracking(
 // The records as shown: stored ones plus this chat's story reports.
 export function fameView(state, replies = fameReplies(state)) {
   state = { ...state, values: sinceLast(state.values, 'reputation', told(state, replies)) };
-  const times = state.host?.reputation?.times;
+  const times = state.host?.reputation?.times, places = state.host?.reputation?.places;
   const people = [...list(get(state, 'world.cast', [])), ...list(get(state, 'bonds.people', []))].map(person => person?.name).concat(rivalNames(state.values), list(state.host?.reputation?.people)).filter(name => typeof name === 'string');
   return projectFame({ audiences: get(state, 'reputation.audiences', []), records: get(state, 'reputation.records', []) }, replies, {
     absorbed: get(state, 'reputation.absorbed', []), tail: { index: get(state, 'reputation.tailIndex', -1), keys: get(state, 'reputation.tailKeys', []) },
     playerNames: [userName(state), alias(state)], people, currencies: getCurrencies(state), filled: get(state, 'reputation.filled', null),
-    timeAt: index => times && typeof times === 'object' && typeof times[index] === 'string' ? times[index] : '' });
+    timeAt: index => times && typeof times === 'object' && typeof times[index] === 'string' ? times[index] : '',
+    placeAt: index => typeof places?.[index] === 'string' ? places[index] : '' });
 }
 // The same state with those reports counted in, for everything that only reads.
 function withStory(state, view = fameView(state)) {

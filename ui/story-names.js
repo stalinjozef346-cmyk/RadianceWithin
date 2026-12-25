@@ -73,6 +73,7 @@ export const isDescribed = name => { const said = String(name ?? '').trim(); ret
 export const JOINED = /&|\s(?:[Aa]nd|und|et|y|e|и|і|i|й|та|och|og|oraz|en|és|ve|și|şi|dan|và|και|κι|और|และ)\s/u;
 const KIN_WORDS = new Set('of to von vom van de del di da do du af av'.split(' ')), LATER = new Set('jr sr junior senior ii iii iv'.split(' '));
 const nameWords = name => { const list = String(name ?? '').normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean); return list.length > 1 && /^(?:the|an?)$/i.test(list[0]) ? list.slice(1) : list; };
+const NICKNAME = /(?<=[\p{L}\p{N}.]) *["“„«][^"“”„«»]{1,40}["”“»] *(?=[\p{L}\p{N}])/gu;
 export function sameOne(a, b) {
   const [short, long] = [nameWords(a), nameWords(b)].sort((x, y) => x.length - y.length), low = long.map(word => word.toLowerCase());
   if (!short.length) return false;
@@ -83,7 +84,9 @@ export function sameOne(a, b) {
     if (next === 's' || LATER.has(next) || KIN_WORDS.has(low[at - 1]) || JOINED.test(String(a)) || JOINED.test(String(b))) continue;
     if (!before.length || !/^\p{Lu}/u.test(before.at(-1)) || isDescribed(before.join(' ')) || compareNames(a, b).how === 'same') return true;
   }
-  return false;
+  // "Mira “Red” Holt" is Mira Holt.
+  const [one, two] = [a, b].map(name => String(name ?? '').replace(NICKNAME, ' '));
+  return (one !== String(a ?? '') || two !== String(b ?? '')) && sameOne(one, two);
 }
 // The single one on record by a shorter name ("Eris") when a line gives the longer one ("Eris Boreas
 // Greyrat"). "The guard" is not "The guard captain", and a name with more words around it is a sentence.
@@ -97,3 +100,15 @@ export function namingRule(names, user) {
   const who = [...new Set(names.filter(isDescribed))].slice(0, 6);
   return who.length ? `Listed by a description so far: ${who.join(', ')}. As soon as the story has told ${user} what one of them is called, write it here once, such as ${who[0]}.Name: their name, and use that name in every block of this reply and from then on.` : '';
 }
+// "Everyone present", "all who were in the room", "the whole room": whoever was in the scene, not
+// the whole world. A tracker asks who that was then (see castAt in native-story-time.js).
+export const ALL_THERE = /^(?:(?:every(?:one|body)|all)(?: else)? (?:of those\b|(?:who|that|present|there|here|around|nearby|close|within|watching|gathered|aboard)\b|(?:in|inside|at|on) (?:the|this|that) ).*|those (?:present|there|nearby|around)\b.*|(?:the )?(?:people|characters|others) (?:present|there)\b.*|the (?:whole |entire )?(?:room|party|table|group))$/iu;
+// What a note says of somebody who does not know: "(asleep)", "(only suspects)", "(did not notice)".
+export const MISSED_NOTE = /\b(?:unaware|oblivious|clueless|asleep|unconscious|absent|unconvinced|unsure|uncertain|unconfirmed|suspects?|suspected|suspicious|guess(?:es|ed)?|wonders?|almost|nearly|might|may|maybe|perhaps|possibly|partly|partially|doubts?|not (?:yet|aware|sure|certain|present|there|told|fully|in on)|still (?:not|in the dark|hidden)|(?:saw|noticed|knows?|heard) nothing)\b|(?:\bnot|n['’]t|\bnever|\bcannot)(?: \p{L}+)? (?:see|saw|notic|feel|felt|hear|know|knew|learn|find|found|understand|realis|realiz|work|catch|caught)/iu;
+// The people a line names, without the notes behind them and without whoever a note says does not
+// know: "Mira (saw it) and Old Tomas (asleep), Lena" is "Mira, Lena".
+export const withoutMissed = text => String(text ?? '').replace(/([^,，、;；|()]{0,120})\(([^()]{0,300})\)/g, (whole, before, note) => {
+  if (!MISSED_NOTE.test(note)) return `${before} `;
+  const at = Math.max(before.lastIndexOf(' and '), before.lastIndexOf(' & '));
+  return at < 0 ? ' ' : `${before.slice(0, at)}, `;
+});

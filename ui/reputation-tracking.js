@@ -10,11 +10,12 @@
 // so the same code runs in the workspace and in the host.
 import { BLOCK_PLACEMENT, locateHiddenBlocks, plainWidth, replyKey, takenIn } from './reply-blocks.js';
 import { REPUTATION_LIMITS, normalizeReputationAudiences, normalizeReputationRecords, reputationView } from './reputation-model.js';
+import { isNobody, plainRow, saysNoNews, spelledSum } from './loose-lines.js';
 import { isPlayerName, wealthEntries } from './world-model.js';
 
 export const FAME_KEY = /^f[0-9a-f]{16}$/;
 export const FAME_ABSORBED_MAX = 20000;
-export const FAME_LIMITS = Object.freeze({ ops: 24, perLine: 6, prompt: 6000, perGroup: 6, about: 180, log: 8, reason: 200 });
+export const FAME_LIMITS = Object.freeze({ ops: 24, perLine: 6, prompt: 6000, perGroup: 6, about: 180, log: 8, reason: 200, line: 12000 });
 export const fameDefaults = Object.freeze({
   'reputation.enabled': true, 'reputation.tracking': true, 'reputation.filled': true,
   'reputation.absorbed': Object.freeze([]), 'reputation.tailIndex': -1, 'reputation.tailKeys': Object.freeze([]),
@@ -86,8 +87,8 @@ function findRecord(records, title, { least = .34, kinds = null } = {}) {
 
 // ------------------------------------------------------------------ parse --
 const LABELS = [
-  ['audience', /^(?:among|audiences?|groups?|known to|heard by|who knows|who heard|reached|spread to)$/],
-  ['impact', /^(?:seen as|seen|impact|reactions?|reception|tone|view)$/], ['weight', /^(?:weight|significance|size|scale|importance)$/],
+  ['audience', /^(?:(?:known |heard |now )?among|audiences?|groups?|(?:the )?groups? that heard|known (?:to|by)|heard by|who knows|who heard|reached|reaches|spread to)$/],
+  ['impact', /^(?:(?:now )?seen as|seen|(?:viewed|regarded|perceived) as|impact|reactions?|reception|reputation|opinion|tone|view)$/], ['weight', /^(?:weight|significance|size|scale|importance)$/],
   ['source', /^(?:sources?|told by|witness(?:es)?|reported by|from)$/], ['channel', /^(?:spread|channel|through|via|how it spread|by way of)$/],
   ['about', /^(?:about|summary|details?|what happened|description)$/], ['why', /^(?:why|reason|because|how)$/],
   ['doer', /^(?:doer|identity|recogni[sz]ed|attribution)$/], ['certainty', /^(?:certainty|truth|belief|believed)$/],
@@ -105,16 +106,39 @@ const VERBS = {
 };
 const VERB_ALT = Object.keys(VERBS).sort((a, b) => b.length - a.length).join('|');
 const VERB = new RegExp(`^\\s*(?:[-•]\\s*)?(?:(.{1,80}?)\\.)?(${VERB_ALT})\\s*:\\s*(.+)$`, 'i');
+// The same line in other shapes: "Deed | …", "Deed - …", "New deed: …", "Deed (admired, minor): …", "Arlam villagers | Deed | …".
+const REPORT = 'deed|feat|rumou?r|news|bounty|known as|spread|confirmed|disputed|debunked|closed|changed';
+const LEAD = new RegExp(`^(?:(?:new|another|latest|also)\\s+)?(${REPORT})s?\\s*(?:\\(([^()|:]{1,60})\\)\\s*[:|]|[:|=→]|-+>|[-–—]\\s)\\s*(.*)$`, 'i'), OF_GROUP = new RegExp(`^([^:|]{1,80}?)\\s*\\|\\s*(${REPORT})s?\\s*[|:]\\s*(.*)$`, 'i'),
+  GROUP_FIRST = new RegExp(`^((?:among|groups?|audience|heard by)\\s*:[^|]*)\\|\\s*((?:${REPORT})s?\\s*:.*)$`, 'i'), ALONE = new RegExp(`^(?:new\\s+)?(${REPORT})s?\\s*:?\\s*$`, 'i'), TABLE_HEAD = /^(?:type|kind|report|group)\s*\|[^:]*$/i;
+// Fields set apart by a comma, a slash or a full stop instead of a bar, and a second report on the same line.
+const FIELD_AHEAD = /(?:\s*[,;/]\s*|(?<=[.!?"”)])\s+)(?=(?:Among|Seen as|Weight|Source|About|Type|Amount|Issuer|Terms|Status|Why|Certainty|Doer)\s*:)/g;
+const REPORT_AHEAD = /(?:(?:\s*\|\s*|;\s*)(?:\d{1,2}[.)]\s+)?|\s+\d{1,2}[.)]\s+|(?<=[.!?)])\s+)(?=(?:Deed|Rumou?r|News|Bounty|Known as|Confirmed|Disputed|Debunked|Closed|Changed)\s*:)|(?:\s*\|\s*|;\s*|(?<=[.!?)])\s+)(?:\d{1,2}[.)]\s+)?(?=Spread\s*:(?!\s*to\b)[^|]*(?:→|->|\bto\b))/g;
+function canon(row) {
+  const text = row.replace(FIELD_AHEAD, ' | '), first = GROUP_FIRST.exec(text), own = first ? null : OF_GROUP.exec(text), lead = LEAD.exec(first ? first[2] : text);
+  if (own && !new RegExp(`^(?:${REPORT})$`, 'i').test(own[1])) return `${own[1]}.${own[2]}: ${own[3]}`;
+  if (!lead || (/^spread$/i.test(lead[1]) && !first && /^spread\s*:/i.test(text))) return text;
+  return `${lead[1]}: ${lead[3]}${lead[2] ? lead[2].split(',').map(part => impactOf(part) ? ` | Seen as: ${part.trim()}` : weightOf(part) ? ` | Weight: ${part.trim()}` : '').join('') : ''}${first ? ` | ${first[1].trim()}` : ''}`;
+}
 const NONE = /^(?:none|nothing|no|no one|nobody|not applicable|n\/a|unknown|-+|—|\.+)\.?$/i;
 const HAS_NONE = /^[^\p{L}]*(?:unknown|none|nothing(?! changed)|nobody|no (?:reputation|fame|one|group))/iu;
 const EMPTY_LINE = /^["'“”‘’]*(?:unknown|none|nothing(?: (?:yet|changed|new))?|no changes?|unchanged|no (?:reputation|fame|infamy)(?: yet)?|no (?:one|group) (?:knows|has heard)\b.{0,60}|nobody (?:knows|has heard)\b.{0,60}|n\/a|-+|\.+)\.?["'“”‘’]*\.?$/i;
 // What the instructions themselves write as an example.
-const PLACEHOLDER = /^(?:\[[^\]]*\]|(?:a )?short headline|headline|title|the headline(?: as listed)?|what (?:is said|people say)|the group that heard|another group|role or tie|who|name)$/i;
+const PLACEHOLDER = /^(?:\[[^\]]*\]|(?:a )?short headline|headline|title|the headline(?: as listed)?|what (?:is said|people say)|(?:the|every) group that heard|another group|role or tie|who|name)$/i;
 const TEMPLATE = /^(?:admired, condemned, divisive or neutral|minor, notable or major|who (?:saw or )?told it|one sentence|\d+ currency|who posted it|what it asks for|occupation, family or connection|how)$/i;
-const IMPACT = [['mixed', /\b(?:divisive|divided|mixed|split|both)\b/i], ['negative', /\b(?:condemn\w*|negative|bad|badly|fear\w*|hate[ds]?|hatred|shame\w*|infam\w*|notorious|disliked?|distrust\w*|scorn\w*|disgrace\w*|criminal)\b/i],
-  ['positive', /\b(?:admir\w*|positive|good|prais\w*|respect\w*|heroi[cs]\w*|hero|liked|approv\w*|celebrat\w*|gratitude|grateful|fame|famous|honou?r\w*)\b/i], ['neutral', /\b(?:neutral|curious|curiosity|none|indifferent|amus\w*)\b/i]];
-const impactOf = value => IMPACT.find(([, pattern]) => pattern.test(value))?.[0] || '';
-const weightOf = value => /\b(?:major|big|huge|great|legendary|high)\b/i.test(value) ? 'major' : /\b(?:notable|medium|moderate|significant)\b/i.test(value) ? 'notable' : /\b(?:minor|small|little|low|slight)\b/i.test(value) ? 'minor' : '';
+const IMPACT = [['mixed', /\b(?:divisive|divided|mixed|split|both)\b/i], ['negative', /\b(?:condemn\w*|negative|bad|badly|fear\w*|hate[ds]?|hatred|shame\w*|infam\w*|notorious|disliked?|distrust\w*|scorn\w*|disgrace\w*|criminal|shock\w*|danger\w*|despis\w*|threat\w*|terrif\w*|horrif\w*|outrag\w*|mock\w*|ridicul\w*|suspicious|suspect\w*)\b/i],
+  ['positive', /\b(?:admir\w*|positive|good|prais\w*|respect\w*|heroi[cs]\w*|hero|liked|approv\w*|celebrat\w*|gratitude|grateful|fame|famous|honou?r\w*|impress\w*|awe\w*|amaz\w*|proud\w*|trust\w*|belov\w*|welcom\w*)\b/i], ['neutral', /\b(?:neutral|curious|curiosity|none|indifferent|amus\w*)\b/i]];
+// "Admired → condemned" and "from admired to condemned" are what they are now, "not admired" is nothing it can say,
+// and "respected but feared" is both.
+const later = (value, read) => {
+  const text = squash(value).replace(/\((?:was|were|from|before|previously|formerly|up|down)\b[^()]*\)/gi, ' '), change = /^from\s+(.+?)\s+to\s+(.+)$/i.exec(text) ?? (read(text.split(/\sto\s/i)[0]) ? /^(\S+)\s+to\s+(.+)$/i.exec(text) : null);
+  return (change && read(change[2])) || text.split(/→|⇒|-+>|=+>|\b(?:now|became|turned)\b/i).map(read).filter(Boolean).at(-1) || '';
+};
+const impactOf = value => later(value, part => {
+  const text = part.replace(/\b(?:not|no longer|never|hardly|barely|isn['’]t|without)\s+(?:(?:very|really|so|yet|exactly|a|an|the)\s+)*[\p{L}-]+/giu, ' '), found = IMPACT.filter(([, pattern]) => pattern.test(text)).map(([id]) => id);
+  return found.includes('negative') && found.includes('positive') ? 'mixed' : found[0] ?? '';
+});
+const weightOf = value => later(value, weightIn);
+const weightIn = value => /\b(?:major|big|huge|great|legendary|high)\b/i.test(value) ? 'major' : /\b(?:notable|medium|moderate|significant)\b/i.test(value) ? 'notable' : /\b(?:minor|small|little|low|slight)\b/i.test(value) ? 'minor' : '';
 const certaintyOf = value => /\b(?:debunk\w*|disprov\w*|false|untrue)\b/i.test(value) ? 'debunked' : /\b(?:disput\w*|contested|denied|doubt\w*)\b/i.test(value) ? 'disputed' : /\b(?:unverified|unconfirmed|uncertain|rumou?r)\b/i.test(value) ? 'unverified' : /\b(?:confirmed|verified|true|proven|certain)\b/i.test(value) ? 'confirmed' : '';
 const sourceKind = value => /\b(?:rumou?r\w*|gossip\w*|hearsay|whisper\w*|unknown|unnamed|anonymous|second[- ]hand)\b/i.test(value) ? 'hearsay' : /\b(?:evidence|proof|documents?|photo\w*|footage|recording)\b/i.test(value) ? 'evidence'
   : /\b(?:official\w*|notice|decree|proclamation|regist\w+|records?|magistrate|announce\w*|herald|court|bulletin)\b/i.test(value) ? 'official' : 'witness';
@@ -125,11 +149,27 @@ const typeOf = value => /\b(?:family|partner|wife|husband|child|son|daughter|sib
 const trailingReason = value => { const match = /^(.*?)\s*\(([^()]*)\)\s*\.?$/.exec(value); return match && match[1] ? [squash(match[1]), squash(match[2])] : [squash(value), '']; };
 const quotes = value => value.replace(/^["“”'‘’]+(.*?)["“”'‘’]+$/, '$1').replace(/\.$/, '');
 // "Arlam villagers, the mansion staff and Kadomon’s customers": the groups a line names.
-const groupsOf = value => squash(value).replace(/^(?:only|just)\s+/i, '').split(/\s*(?:[,;，、]|\band\b|&|\+)\s*/i).map(part => squash(part.replace(/\s*\([^()]*\)\s*$/, '')).replace(/^(?:the|also)\s+(?=\S+\s)/i, '').replace(/\.$/, '')).filter(part => part && !NONE.test(part) && !PLACEHOLDER.test(part)).slice(0, FAME_LIMITS.perLine);
+// Not a group: "who saw it", "soon the guild", "no one else", "same as before".
+const NO_GROUP = /^(?:who|whom|that|which|as|they|he|she|it|his|her|because|since|after|when|while|but|not|soon|maybe|perhaps|possibly|probably|later|via|through|by|via|same|unchanged|(?:the )?group (?:that|who) heard|(?:the )?others?|etc)\b/i;
+const groupsOf = value => joinedNames(squash(value).replace(/^(?:only|just)\s+/i, '').replace(/\s+(?:but not|except|though not|not yet)\b.*$/i, '')).map(part => squash(part.replace(/\s*\([^()]*\)\s*$/, '').replace(/\s+[-–—]\s+(?!\p{Lu}).*$/u, '')).replace(/^(?:including|especially|mostly|mainly|now)\s+/i, '').replace(/^(?:some|most|many|several|half|a few|all)\s+of\s+(?:the\s+)?|^(?:some|most|many|several|a few)\s+/i, '').replace(/^(?:the|also)\s+(?=\S+\s)/i, '').replace(/\.$/, ''))
+  .filter(part => part && !NONE.test(part) && !isNobody(part) && !NO_GROUP.test(part) && !PLACEHOLDER.test(part)).slice(0, FAME_LIMITS.perLine);
+// "The guard and the sailors" are two groups, "House of Ash and Ember" is one.
+function joinedNames(value) {
+  const parts = value.split(/(\s*(?:[,;，、]|->|→|\s\/\s|\band\b|&|\+)\s*)/i), names = [parts[0]];
+  for (let i = 1; i < parts.length; i += 2) {
+    const next = parts[i + 1];
+    if (/^\s*(?:and|&)\s*$/i.test(parts[i]) && /\bof(?: the)? \p{Lu}[\p{L}'’-]*$/u.test(names.at(-1)) && FACTION.test(names.at(-1)) && /^\p{Lu}[\p{L}'’-]*$/u.test(next) && !FACTION.test(next) && !PLACE.test(next)) names[names.length - 1] += parts[i] + next;
+    else names.push(next);
+  }
+  return names;
+}
+// Whoever was there, which is no lasting group: they are the people of the place it happened at.
+const CROWD = /^(?:(?:every(?:one|body)|all|those|people|onlookers?|bystanders?|witness(?:es)?|passers-?by|(?:the )?(?:crowd|audience|spectators|onlookers|bystanders|witnesses))(?:\s+(?:(?:who|that)\s+)?(?:(?:was|were|is|are|had been)\s+)?(?:present|there|here|nearby|around|watching|in the (?:scene|room)|at the scene|who (?:saw|heard) it|(?:saw|heard) it)))$/i;
 // Read as Wealth reads money: "1.250 Silber", "12,5 srebra", "銀貨200枚". What it does not
 // know as a sum ("500 gold for his head", "250") is the first number and the words after it.
 function amountOf(value, currencies = []) {
-  const said = squash(value).replace(/[٠-٩۰-۹]/g, digit => String(digit.charCodeAt(0) & 15)), match = /(\d[\d,.'’ ]*\d|\d)\s*(.*)$/.exec(said);
+  // "Five hundred gold", and the first sum of "500–600 gold".
+  const said = spelledSum(squash(value).replace(/^(?:[+\-−–]\s*|(?:now |raised |increased |up |lowered |reduced |cut |down )?(?:by|to) |now )/i, '').replace(/[٠-٩۰-۹]/g, digit => String(digit.charCodeAt(0) & 15))).replace(/(\d)\s*(?:-|–|—|\bto\b|\bor\b)\s*\d[\d,.]*/g, '$1'), match = /(\d[\d,.'’ ]*\d|\d)\s*(.*)$/.exec(said);
   if (!match) return null;
   const sum = wealthEntries(said)[0] ?? { amount: wealthEntries(`${match[1]} coins`)[0]?.amount, currency: match[2].replace(/\s*\([^()]*\)\s*$/, '').replace(/[.,;].*$/, '') };
   const amount = Math.abs(sum.amount);
@@ -142,13 +182,19 @@ function chatCurrency(name, currencies) {
   const longer = own.filter(entry => said.every(word => entry.parts.includes(word)));
   return (own.find(entry => entry.parts.join(' ') === said.join(' ')) ?? own.find(entry => entry.parts.every(word => said.includes(word))) ?? (longer.length === 1 ? longer[0] : null))?.item ?? name;
 }
+const GROUP_ONLY = /^\s*(?:among|groups?|audience|heard by)\s*:[^|:]*$/i;
 const unmark = text => String(text ?? '').replace(/\*+|`+|__+/g, '');
 // Several reports on one line are read one by one, and one written over several
 // lines ("Deed: …", then "Among: …") as one.
 function reportRows(body) {
   const rows = [];
-  for (const raw of plainWidth(body).replace(/\r\n?/g, '\n').split('\n').flatMap(text => unmark(text.replace(/<[^<>]*>/g, '').replace(/^\s*(?:(?:[-*•+–—]|\d{1,2}[.)])\s+)+/, '')).split(new RegExp(`;\\s*(?=(?:${VERB_ALT})\\s*:)`, 'i')))) {
-    const row = raw.trim(), pair = /^(?:[-•]\s*)?([A-Za-z][A-Za-z ]{1,24}?)\s*:\s*(.+)$/.exec(row);
+  let alone = '';
+  for (const raw of plainWidth(body).replace(/\r\n?/g, '\n').split('\n').flatMap(text => unmark(text.slice(0, FAME_LIMITS.line).replace(/<[^<>]*>/g, '').replace(/\s+/g, ' ').replace(/^\s*(?:(?:[-*•+–—]|\d{1,2}[.)])\s+)+/, '')).replace(REPORT_AHEAD, (gap, at, whole) => at && !GROUP_ONLY.test(whole.slice(0, at)) ? '\n' : gap).split('\n')).flatMap(text => text.split(new RegExp(`;\\s*(?=(?:${VERB_ALT})\\s*:)`, 'i')))) {
+    let row = canon(plainRow(raw));
+    // "Deed" as a heading, over its headline.
+    if (ALONE.test(row)) { alone = ALONE.exec(row)[1]; continue; }
+    if (alone && row) { if (!VERB.test(row)) row = `${alone}: ${row}`; alone = ''; }
+    const pair = /^(?:[-•]\s*)?([A-Za-z][A-Za-z ]{1,24}?)\s*:\s*(.+)$/.exec(row);
     const goesOn = pair && rows.length && VERB.test(rows.at(-1)) && labelOf(pair[1]) && (!VERB.test(row) || (/^spread$/i.test(pair[1]) && !/→|[-=]>|\bto\b/.test(pair[2])));
     if (goesOn) rows[rows.length - 1] += ` | ${row.replace(/^[-•]\s*/, '')}`;
     else if (row) rows.push(row);
@@ -161,14 +207,28 @@ function fameOps(body, dropped) {
     // "Unknown" answers the first fill; anywhere else it changes nothing.
     if (EMPTY_LINE.test(row)) { if (HAS_NONE.test(row)) ops.push({ op: 'checked', title: '' }); continue; }
     const match = VERB.exec(row);
-    if (!match) { dropped.count++; continue; }
+    if (!match && (saysNoNews(row) || /^(?:nothing|none|no|nobody|no one)\b[^:|]*$/i.test(row))) { ops.push({ op: 'checked', title: '' }); continue; }
+    if (!match) { if (!TABLE_HEAD.test(row)) dropped.count++; continue; }
     const verb = match[2].toLowerCase(), op = VERBS[verb], fields = {}, groups = [];
     const parts = match[3].split('|').map(squash);
     let head = parts.shift() || '';
     for (const part of parts) {
       const pair = /^([^:]{1,30}):\s*(.*)$/.exec(part), key = pair ? labelOf(pair[1]) : '', value = pair ? squash(pair[2]) : '';
-      if (!pair && part && !fields.about) { fields.about = part; continue; }
-      if (!key || !value || TEMPLATE.test(value)) continue;
+      if (!pair && part) {
+        // Cells without their labels: how it is seen and how big it is are words of their own, a group is told by its name.
+        const short = part.split(' ').length <= 3;
+        if (op === 'bounty' && !fields.amount && /^\D{0,3}\d/.test(part)) { fields.amount = part; fields.placed = true; }
+        else if (op === 'bounty' && fields.placed && !fields.issuer) fields.issuer = part;
+        else if (op === 'bounty' && fields.placed && !fields.terms) fields.terms = part;
+        else if (op === 'profile' && !fields.type && /^(?:occupation|family|connection)$/i.test(part)) { fields.type = part; fields.placed = true; }
+        else if (short && !fields.impact && impactOf(part)) { fields.impact = part; fields.placed = true; }
+        else if (short && !fields.weight && weightOf(part)) { fields.weight = part; fields.placed = true; }
+        else if (!fields.about) fields.about = part;
+        else (fields.cells ??= []).push(part);
+        continue;
+      }
+      if (key === 'impact' && op === 'deed' && isNobody(value)) { fields.impact = 'neutral'; continue; }
+      if (!key || !value || TEMPLATE.test(value) || saysNoNews(value) || (isNobody(value) && !(key === 'source' || key === 'doer') || /^(?:n\/?a|none|-+)$/i.test(value))) continue;
       if (key === 'audience') groups.push(...groupsOf(value));
       else if (key === 'about' && fields.about) fields.about += ` ${value}`;
       else fields[key] = value;
@@ -177,22 +237,27 @@ function fameOps(body, dropped) {
     if (match[1]) groups.push(...groupsOf(match[1]));
     if (NONE.test(head) || EMPTY_LINE.test(head)) { if (['deed', 'rumor', 'news', 'profile'].includes(op)) ops.push({ op: 'checked', title: '' }); continue; }
     if (/^(?:fame|infamy)$/.test(verb)) {
-      const change = /^[+-]?\s*(\d+)\s*(?:points?)?\s*(?:\((.+)\)|[-–—:]\s*(.+))?\.?$/.exec(head);
+      // "+3 among the Arlam villagers (he mended the bridge)".
+      const where = /^([+-]?\s*\d+(?:\s*points?)?)\s+(?:among|with|in|to|for|from)\s+([^()]+?)\s*(\(.+)$/i.exec(head);
+      if (where) { groups.push(...groupsOf(where[2])); head = `${where[1]} ${where[3]}`; }
+      const less = /^[-−]/.test(head), change = /^[+-]?\s*(\d+)\s*(?:points?)?\s*(?:\((.+)\)|[-–—:]\s*(.+))?\.?$/.exec(head);
       if (change) {
         head = change[2] || change[3] || fields.about || fields.why || '';
         fields.weight ??= Number(change[1]) >= 20 ? 'major' : Number(change[1]) >= 8 ? 'notable' : 'minor';
       }
-      fields.impact ??= verb === 'fame' ? 'admired' : 'condemned';
+      fields.impact ??= (verb === 'fame') !== less ? 'admired' : 'condemned';
     }
     let [title, why] = trailingReason(head);
     if (op === 'spread') {
       const arrow = /^(.+?)\s*(?:->|→|=>|⇒)\s*(.+)$/.exec(title), to = arrow ?? /^(.+)\s+to\s+(.+?)$/i.exec(title);
       if (to) { title = squash(to[1]); groups.push(...groupsOf(to[2])); }
+      // "The river rescue (Arlam villagers -> sailors)".
+      else if (/->|→/.test(why)) { groups.push(...groupsOf(why.split(/->|→/).at(-1))); why = ''; }
     } else if (['deed', 'rumor', 'news', 'bounty', 'profile'].includes(op)) {
       const arrow = /^(.+?)\s*(?:->|→|=>|⇒)\s*(.+)$/.exec(title);
       if (arrow) { title = squash(arrow[1]); groups.push(...groupsOf(arrow[2])); }
       // A reason in brackets says what it was about when nothing else does.
-      if (why && !fields.about) { fields.about = why; why = ''; }
+      if (why && !fields.about) { fields.about = why; (fields.cells ??= []).unshift(why); why = ''; }
     }
     title = clip(quotes(title), REPUTATION_LIMITS.title);
     if (!title || PLACEHOLDER.test(title) || !/\p{L}/u.test(title)) { dropped.count++; continue; }
@@ -236,11 +301,11 @@ function freeId(prefix, seed, taken) {
 }
 const SEEN_AS = { positive: 'admired', negative: 'condemned', mixed: 'divisive', neutral: 'neutral' };
 export const seenAs = impact => SEEN_AS[impact] || 'neutral';
-const money = bounty => `${Number(bounty.amount).toLocaleString('en-US', { maximumFractionDigits: 2 })} ${bounty.currency}`;
+const money = bounty => !(bounty.amount > 0) ? 'no sum named' : `${Number(bounty.amount).toLocaleString('en-US', { maximumFractionDigits: 2 })} ${bounty.currency}`;
 export const bountyText = money;
 
 // people: characters by name. timeAt: the story time at a message.
-export function projectFame(stored, replies, { absorbed = [], tail = null, playerNames = [], people = [], currencies = [], filled = null, timeAt = null } = {}) {
+export function projectFame(stored, replies, { absorbed = [], tail = null, playerNames = [], people = [], currencies = [], filled = null, timeAt = null, placeAt = null } = {}) {
   const audiences = normalizeReputationAudiences(stored?.audiences ?? []);
   const records = normalizeReputationRecords(stored?.records ?? [], audiences).map(record => ({ ...record, audienceIds: [...record.audienceIds], source: { ...record.source }, ...(record.bounty ? { bounty: { ...record.bounty } } : {}), ...(record.log ? { log: [...record.log] } : {}) }));
   const view = { audiences, records, events: [], lastUpdate: null, dropped: 0 };
@@ -260,8 +325,15 @@ export function projectFame(stored, replies, { absorbed = [], tail = null, playe
   // The groups a line names; one that is new to this chat is added.
   function reach(groups, at) {
     const ids = [];
-    for (const raw of groups) {
+    const heard = audiences.filter(item => records.some(record => record.audienceIds.includes(item.id)));
+    for (let raw of groups) {
+      // "Both groups" and "all listed groups" are the ones on record.
+      if (heard.length && /^(?:both|all|every|each)(?: (?:of )?(?:(?:the|these|those) )?(?:(?:listed|known) )?(?:groups?|of them))?$/i.test(raw) && (heard.length === 2 || !/^both/i.test(raw))) { ids.push(...heard.map(item => item.id).filter(id => !ids.includes(id))); continue; }
       if (isPerson(raw)) continue;
+      if (CROWD.test(raw)) {
+        const place = typeof placeAt === 'function' ? clip(placeAt(at - 1) || '', 60) : '', here = place && audiences.find(item => { const own = core(item.name), there = core(place); return own.length && own.every(word => there.includes(word)); });
+        raw = here ? here.name : place ? `People at ${place}` : 'People who were there';
+      } else raw = raw.replace(/^(?:every(?:one|body)|all|those)(?: (?:who|that) (?:was|were|is|are))? (?=(?:in|at|on|aboard) )/i, 'People ');
       const name = PUBLIC.test(raw) ? 'The public' : clip(raw.charAt(0).toUpperCase() + raw.slice(1), REPUTATION_LIMITS.name);
       let audience = findGroup(audiences, name);
       if (!audience) {
@@ -284,10 +356,10 @@ export function projectFame(stored, replies, { absorbed = [], tail = null, playe
     const said = op.fields.source || (kind === 'bounty' ? op.fields.issuer : '') || '';
     const told = said && playerSaid(said) ? 'self' : said ? sourceKind(`${said} ${op.fields.channel || ''}`) : kind === 'rumor' ? 'hearsay' : 'witness';
     // Who it was, without what they did: "Two old women gossiping by the well" are two old women.
-    const first = said.replace(/\s*[,(;].*$/, '').replace(/(\S)\s+(?:who|that|(?:over)?heard|saw|seeing|(?:over)?hearing|watched|watching|witness(?:ed|ing)|gossip(?:ed|ing)|whisper(?:ed|ing)|telling|told|were|was|are|is|posted|posting|reads?|reading|sa(?:id|ys)|saying|spread(?:ing)?|announc(?:ed|ing)|shar(?:ed|ing)|repeat(?:ed|ing)|claim(?:s|ed|ing)|call(?:ed|ing)|report(?:s|ed|ing)|confirm(?:s|ed|ing)|recogni[sz](?:ed|ing))\b.*$/i, '$1').replace(/[.\s]+$/, ''), name = clip(first ? first.charAt(0).toUpperCase() + first.slice(1) : kind === 'rumor' ? 'Talk going around' : kind === 'profile' ? 'Common knowledge' : 'People who were there', REPUTATION_LIMITS.name);
+    const first = said.replace(/\s*[,(;].*$/, '').replace(/(\S)\s+(?:who|that|(?:over)?heard|saw|seeing|(?:over)?hearing|watched|watching|witness(?:ed|ing)|gossip(?:ed|ing)|whisper(?:ed|ing)|telling|told|were|was|are|is|posted|posting|reads?|reading|sa(?:id|ys)|saying|spread(?:ing)?|announc(?:ed|ing)|shar(?:ed|ing)|repeat(?:ed|ing)|claim(?:s|ed|ing)|call(?:ed|ing)|report(?:s|ed|ing)|confirm(?:s|ed|ing)|recogni[sz](?:ed|ing))\b.*$/i, '$1').replace(/[.\s]+$/, ''), name = clip(first ? first.charAt(0).toUpperCase() + first.slice(1) : kind === 'rumor' ? 'Talk going around' : kind === 'profile' ? 'Common knowledge' : kind === 'bounty' ? 'Someone unnamed' : 'People who were there', REPUTATION_LIMITS.name);
     return { kind: told, name, detail: clip([said && fold(said) !== fold(name) ? said : '', op.fields.channel, op.reason].filter(Boolean).join('. ') || op.fields.about || op.title, REPUTATION_LIMITS.sourceDetail), channel: channelOf(op.fields.channel || said) };
   }
-  const saidByPlayer = said => { const first = squash(said).replace(/[,(;].*$/, ''); return isPlayerName(first, names) || isOneOf(first, names) || /^(?:himself|herself|themsel(?:f|ves)|\{\{user\}\}|own (?:words|claim))$/i.test(first); };
+  const saidByPlayer = said => { const first = squash(said).replace(/[,(;].*$/, '').replace(/(\S)\s+(?:himself|herself|themsel(?:f|ves)|itself)$/i, '$1'); return isPlayerName(first, names) || isOneOf(first, names) || /^(?:himself|herself|themsel(?:f|ves)|\{\{user\}\}|own (?:words|claim))$/i.test(first); };
   // "Wanted: Rudeus" is a price on Rudeus, and only one on the player belongs here.
   const onSomebodyElse = title => { const who = /^(?:wanted(?:,? dead or alive)?\s*[:–—-]|(?:a |the )?(?:bounty|price) on(?: the head of)?\s)\s*(.+)$/i.exec(title)?.[1]; return !!who && isOneOf(who, persons) && !isOneOf(who, names) && !isPlayerName(who, names); };
   function add(op, reply, at) {
@@ -295,6 +367,15 @@ export function projectFame(stored, replies, { absorbed = [], tail = null, playe
     if (kind === 'bounty' && onSomebodyElse(op.title)) { view.dropped++; return false; }
     const personal = op.groups.length > 0 && op.groups.every(isPerson);
     if (personal) return false;
+    if (!op.groups.length) {
+      // A listed headline without a group is that record, and the group may stand without its label.
+      const listed = findRecord(records, op.title, { least: .67, kinds: [kind] }) ?? (certaintyOf(op.fields.about || '') ? findRecord(records, op.title, { least: .67 }) : null), cells = [op.fields.about, ...(op.fields.cells ?? [])].filter(Boolean);
+      const group = cells.find(cell => audiences.some(item => sameGroup(item.name, cell))) ?? (op.fields.placed ? cells.find(cell => words(cell).length <= 6 && !/[.!?]$/.test(cell) && !/^(?:by|with|in|at|on|after|before|he|she|they|it|his|her|their|for|from|when|while|to|because|without)\b/i.test(cell)) : null);
+      const said = certaintyOf(op.fields.certainty || op.fields.about || '');
+      // After the group a line of bare cells goes on with who told it, and ends with what it was about.
+      if (group) { const rest = [...new Set(cells)].filter(cell => cell !== group); op = { ...op, groups: [group], fields: { ...op.fields, about: rest.at(-1) ?? '', ...(rest.length > 1 && !op.fields.source ? { source: rest[0] } : {}) } }; }
+      else if (listed) return ['confirmed', 'disputed', 'debunked'].includes(said) ? settle(listed, { ...op, op: said }, at) : change(listed, op, at);
+    }
     const ids = reach(op.groups, at);
     if (!ids.length) { view.dropped++; return false; }
     const source = sourceFor(op, kind, saidByPlayer);
@@ -306,7 +387,7 @@ export function projectFame(stored, replies, { absorbed = [], tail = null, playe
     if (['deed', 'profile'].includes(kind) && certainty !== 'confirmed') kind = 'rumor';
     if (kind === 'news' && certainty === 'confirmed' && (hidden || !['witness', 'evidence', 'official'].includes(source.kind))) certainty = 'unverified';
     if (kind === 'bounty') { if (hidden) certainty = 'unverified'; else source.kind = 'official'; }
-    const impact = impactOf(op.fields.impact || '') || (kind === 'deed' ? 'positive' : 'neutral');
+    const impact = impactOf(op.fields.impact || '') || (kind === 'deed' && !op.fields.impact ? 'positive' : 'neutral');
     const same = findRecord(records, op.title, { least: .67, kinds: [kind] });
     // Reported before: only the groups that had not heard it are news.
     if (same) {
@@ -328,6 +409,8 @@ export function projectFame(stored, replies, { absorbed = [], tail = null, playe
       attribution: hidden ? 'alleged' : 'identified', certainty, impact, significance: weightOf(op.fields.weight || '') || (kind === 'bounty' ? 'notable' : 'minor'), source, by: 'story', at };
     if (kind === 'bounty') {
       const sum = amountOf(op.fields.amount || '', currencies) ?? { amount: 0, currency: '' };
+      // "A king's ransom" is no sum, but it is part of what is offered.
+      if (!sum.amount && op.fields.amount) op.fields.terms = `${op.fields.terms || op.fields.about || op.title}. Reward: ${op.fields.amount}`;
       record.bounty = { amount: sum.amount, currency: sum.currency || currencies[0] || 'coins', issuer: clip(op.fields.issuer || source.name, REPUTATION_LIMITS.issuer), jurisdiction: clip(op.fields.jurisdiction || nameOf(audienceIds[0]), REPUTATION_LIMITS.jurisdiction),
         terms: clip(op.fields.terms || op.fields.about || op.title, REPUTATION_LIMITS.terms), status: statusOf(op.fields.status || '') || 'active' };
     }
@@ -351,7 +434,11 @@ export function projectFame(stored, replies, { absorbed = [], tail = null, playe
     if (weight && weight !== record.significance) { next.significance = weight; said.push(`Now ${weight} (was ${record.significance})`); }
     if (op.op === 'changed' && op.fields.about && squash(op.fields.about) !== squash(record.summary)) { next.summary = clip(op.fields.about, REPUTATION_LIMITS.summary); said.push('The account changed'); }
     if (record.kind === 'bounty') {
-      const sum = op.fields.amount ? amountOf(op.fields.amount, currencies) : null, status = op.fields.status ? statusOf(op.fields.status) : '';
+      let sum = op.fields.amount ? amountOf(op.fields.amount, currencies) : null;
+      // "+50 silver" and "raised by 50 silver" change what stands.
+      const step = sum && /^(?:([+\-−–])|(?:raised|increased|up|lowered|reduced|cut|down)\s+by\b)/i.exec(op.fields.amount);
+      if (step && (!sum.currency || fold(sum.currency) === fold(record.bounty.currency))) sum = { ...sum, amount: Math.max(0, record.bounty.amount + (/^(?:[-−–]|lowered|reduced|cut|down)/i.test(step[0]) ? -sum.amount : sum.amount)) };
+      const status = op.fields.status ? statusOf(op.fields.status) : '';
       if (sum && (sum.amount !== record.bounty.amount || (sum.currency && fold(sum.currency) !== fold(record.bounty.currency)))) { next.bounty.amount = sum.amount; if (sum.currency) next.bounty.currency = sum.currency; said.push(`${money(next.bounty)} (was ${money(record.bounty)})`); }
       if (status && status !== record.bounty.status) { next.bounty.status = status; said.push(status === 'active' ? 'Active again' : status === 'paid' ? 'Paid out' : status === 'expired' ? 'Expired' : 'Withdrawn'); }
       if (op.op === 'changed' && op.fields.terms && squash(op.fields.terms) !== squash(record.bounty.terms)) { next.bounty.terms = clip(op.fields.terms, REPUTATION_LIMITS.terms); said.push('New terms'); }
@@ -390,9 +477,15 @@ export function projectFame(stored, replies, { absorbed = [], tail = null, playe
       if (!op || typeof op.title !== 'string' || op.op === 'checked') continue;
       const input = { ...op, groups: Array.isArray(op.groups) ? op.groups : [], fields: op.fields && typeof op.fields === 'object' ? op.fields : {} };
       if (['deed', 'rumor', 'news', 'bounty', 'profile'].includes(op.op)) { if (add(input, reply, at)) changed = true; continue; }
-      const record = findRecord(records, op.title, op.op === 'closed' ? { kinds: ['bounty'] } : {});
+      let record = findRecord(records, op.title, op.op === 'closed' ? { kinds: ['bounty'] } : {});
+      // "The headline - why" and "the granary bounty", when only one can be meant.
+      if (!record) { const cut = /^(.+?)(?:\s[-–—]\s|:\s)(.+)$/.exec(op.title); record = cut && findRecord(records, cut[1], op.op === 'closed' ? { kinds: ['bounty'] } : {}); if (record && !input.reason) input.reason = cut[2]; }
+      if (!record && /\bbount(?:y|ies)\b/i.test(op.title)) {
+        const open = records.filter(item => item.kind === 'bounty' && item.bounty.status === 'active'), rest = [...marks(op.title)].filter(word => word !== 'bounty'), about = open.filter(item => rest.every(word => marks(`${item.title} ${item.bounty.terms} ${item.bounty.issuer}`).has(word)));
+        record = about.length === 1 ? about[0] : null;
+      }
       if (!record) { view.dropped++; event('unknown', at, op.title); continue; }
-      if (op.op === 'spread') { if (!input.groups.every(isPerson) && spread(record, reach(input.groups, at), at, op.reason)) changed = true; }
+      if (op.op === 'spread') { if (!input.groups.every(isPerson) && spread(record, reach(input.groups, at), at, input.reason)) changed = true; }
       else if (op.op === 'confirmed' || op.op === 'disputed' || op.op === 'debunked') { if (settle(record, input, at)) changed = true; }
       else if (change(record, input, at)) changed = true;
       if (op.op === 'changed' && input.groups.length) { const now = records.find(item => item.id === record.id); if (now && spread(now, reach(input.groups, at), at, op.reason)) changed = true; }
@@ -436,10 +529,10 @@ export function famePrompt(view, { user = '', tracking = true, bonds = false, qu
   const who = squash(user) || '{{user}}', groups = view?.audiences ?? [];
   const known = groups.filter(audience => view.records.some(record => record.audienceIds.includes(audience.id)));
   const template = [
-    `Deed: Short headline | Among: the group that heard | Seen as: admired, condemned, divisive or neutral | Weight: minor, notable or major | Source: who saw or told it | About: one sentence`,
-    `Rumor: What is said | Among: the group that heard | Seen as: admired, condemned, divisive or neutral | Source: who told it | About: one sentence`,
-    `Known as: role or tie | Type: occupation, family or connection | Among: the group that heard | About: one sentence`,
-    `Bounty: Short headline | Among: the group that heard | Amount: 100 ${currencies[0] || 'coins'} | Issuer: who posted it | Terms: what it asks for`,
+    `Deed: Short headline | Among: every group that heard | Seen as: admired, condemned, divisive or neutral | Weight: minor, notable or major | Source: who saw or told it | About: one sentence`,
+    `Rumor: What is said | Among: every group that heard | Seen as: admired, condemned, divisive or neutral | Source: who told it | About: one sentence`,
+    `Known as: role or tie | Type: occupation, family or connection | Among: every group that heard | About: one sentence`,
+    `Bounty: Short headline | Among: every group that heard | Amount: 100 ${currencies[0] || 'coins'} | Issuer: who posted it | Terms: what it asks for`,
   ];
   const counts = `A group is a village, a household, a guild, an order, never one person${bonds ? ' (how one person feels belongs in Bonds)' : ''}. Name the lasting group, such as the villagers, not the crowd of the moment.`;
   const never = `A Bounty is a price on ${who}, never one on anybody else. Not for this: chores, small talk, everyday kindness, or anything nobody else saw or was told.`;

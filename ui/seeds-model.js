@@ -122,15 +122,18 @@ const VERBS = {
   planted: 'plant', plant: 'plant', 'new seed': 'plant', 'seed+': 'plant', seed: 'plant',
   aware: 'aware', 'learned of': 'aware', learned: 'aware', warned: 'aware', discovered: 'aware', known: 'aware', revealed: 'aware',
   attended: 'attended', happened: 'attended', occurred: 'attended', fired: 'attended', 'played out': 'attended', fulfilled: 'attended', kept: 'attended', came: 'attended', struck: 'attended',
-  dismissed: 'dismissed', cancelled: 'dismissed', canceled: 'dismissed', averted: 'dismissed', prevented: 'dismissed', expired: 'dismissed', lapsed: 'dismissed', broken: 'dismissed', abandoned: 'dismissed', missed: 'dismissed', 'seed-': 'dismissed',
+  ended: 'attended', resolved: 'attended', completed: 'attended', concluded: 'attended', triggered: 'attended', arrived: 'attended', occured: 'attended', started: 'attended',
+  dismissed: 'dismissed', cancelled: 'dismissed', canceled: 'dismissed', averted: 'dismissed', prevented: 'dismissed', expired: 'dismissed', lapsed: 'dismissed', broken: 'dismissed', abandoned: 'dismissed', missed: 'dismissed', thwarted: 'dismissed', foiled: 'dismissed', 'seed-': 'dismissed',
 };
 const VERB_ALT = Object.keys(VERBS).sort((a, b) => b.length - a.length).map(word => word.replace(/\+/g, '\\$&').replace(/ /g, '\\s+')).join('|');
 // "Planted: S4 | …", "Planted S4: …", and "S4.Attended: …" as the other blocks write a name first.
-const ID_TEXT = '\\[?#?\\s*S\\s*0*[1-9]\\d{0,5}\\]?';
+const ID_TEXT = '(?:seed\\s+)?[[(]?#?\\s*S\\s*0*[1-9]\\d{0,5}[\\])]?', ARROW = '(?:->|=>|[→⇒])';
 // "Attended S3 | how" and "S3 | Attended | how" leave the colon out.
-const VERB_BARE = new RegExp(`^\\s*(?:(?:[-*•>#]+|\\d{1,2}[.)])\\s*)*(${VERB_ALT})\\s+(${ID_TEXT})(?![\\p{L}\\p{N}])\\s*(?:[|(–—-]\\s*(.*))?$`, 'iu');
+const VERB_BARE = new RegExp(`^\\s*(?:(?:[-*•>#]+|\\d{1,2}[.)])\\s*)*(${VERB_ALT})\\s+(${ID_TEXT})(?![\\p{L}\\p{N}])\\s*(?:(?:${ARROW}|[|(–—-])\\s*(.*))?$`, 'iu');
 const VERB = new RegExp(`^\\s*(?:(?:[-*•>#]+|\\d{1,2}[.)])\\s*)*(${VERB_ALT})(?:\\s+(${ID_TEXT}))?\\s*:\\s*(.*)$`, 'i');
-const ID_FIRST = new RegExp(`^\\s*(?:(?:[-*•>#]+|\\d{1,2}[.)])\\s*)*(${ID_TEXT})\\s*[.:|–—-]?\\s*(${VERB_ALT})\\s*[:|–—]\\s*(.*)$`, 'i');
+const ID_FIRST = new RegExp(`^\\s*(?:(?:[-*•>#]+|\\d{1,2}[.)])\\s*)*(${ID_TEXT})\\s*(?:${ARROW}|[.:|–—-])?\\s*(?:(?:status|now)\\s*:?\\s+)?(${VERB_ALT})\\s*(?:$|(?:${ARROW}|[:|(–—-])\\s*(.*)$)`, 'i');
+// "Status: S1 | Attended" says it the other way round.
+const STATUS = new RegExp(`^(\\s*(?:[-*•>]+\\s*)*)(?:status|updated?)\\s*:\\s*(?=${ID_TEXT}\\s*(?:${ARROW}|[.:|–—-])\\s*(?:${VERB_ALT})\\b)`, 'i');
 const LABEL_LINE = /^\s*(?:[-*•>]+\s*)*([A-Za-z{][A-Za-z{}' ]{0,28}?)\s*:\s*(.+)$/;
 const KINDS = [
   ['threat', /^(?:threat|danger|attack|ambush|assassination|assassins?|plot|scheme|raid|hunt|revenge|vendetta|betrayal|coup|curse|siege|invasion|conspiracy|trap|kidnapping|theft|威胁|威脅|脅威|위협)s?$/i],
@@ -140,14 +143,15 @@ const KINDS = [
 ];
 const kindOf = value => KINDS.find(([, pattern]) => pattern.test(squash(value)))?.[0] || '';
 const LABELS = [
+  ['id', /^(?:id|seed id)$/i],
   ['kind', /^(?:kind|type|category)$/i],
   ['what', /^(?:what|event|seed|what happens|what will happen|description)$/i],
   ['when', /^(?:when|time|timing|deadline|due|window|by)$/i],
-  ['changes', /^(?:changes it|what changes it|what can change it|can change it|changed by|changes|unless|stopped by|stops it|stop it|prevented by|averted by|conditions?|counters?)$/i],
+  ['changes', /^(?:changes it|what changes it|what can change it|can change it|(?:can be )?changed by|changes|unless|stopped by|stops it|stop it|prevented by|averted by|conditions?|counters?)$/i],
   ['known', /^(?:known|aware|known to (?:\{\{user\}\}|you|the player)|(?:\{\{user\}\}|the player) knows)$/i],
 ];
 const labelOf = raw => LABELS.find(([, pattern]) => pattern.test(squash(raw)))?.[0] || '';
-const PLACEHOLDER = /^(?:what will happen|what happens|the event|an event|event|description|seed|what could stop or change it|what can change it|how it played out|how .{1,20} learned of it|why it will no longer happen|\[[^\]]*\]|…|\.\.\.|n\/a|none)$/i;
+const PLACEHOLDER = /^(?:what will happen|what happens|the event|an event|event|description|seed|what could stop or change it|what can change it|how it played out|how .{1,20} learned of it|why it will no longer happen|\[[^\]]*\]|…|\.\.\.|n\/a|none(?: known)?|unknown|undetermined|unspecified|unclear|tbd)\.?$/i;
 // "Raid" alone says nothing, but "山贼来袭" and "습격" say what will happen in a few characters.
 const tooShort = what => what.length < (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(what) ? 2 : 6);
 const realText = value => value && !PLACEHOLDER.test(value) && /\p{L}/u.test(value);
@@ -155,9 +159,10 @@ const EMPTY_LINE = /^["'“”‘’(]*(?:none|nothing|no (?:new )?(?:changes?|u
 // "Planted: none needed" plants nothing, and neither does a word on a seed that stays as it is.
 const NOTHING_PLANTED = /^(?:(?:none|nothing|no (?:new|other|further|more)(?: seeds?)?|no (?:seeds?|changes?|updates?)|n\/a|not needed|unchanged)(?:\s+(?:needed|necessary|required|new|now|here|yet|planted|to (?:plant|report|add)|changed?|(?:in |for )?this (?:turn|reply|scene|time)))*\s*(?:$|[^\p{L}\p{N}\s].*)|(?:still|remains?) (?:in (?:motion|play)|open|pending|active|coming|on its way|unchanged)\b.*)/iu;
 // "Attended: S1 | not yet" ends nothing, and neither does the example's own text.
-const NOT_NOW = /^(?:(?:no|none|pending|unchanged|n\/a|nobody|no one|ongoing|upcoming|scheduled)\s*(?:\(.*\))?[.\s]*$|(?:no|none)\W+(?:not yet|still)\b|no (?:changes?|updates?|news)\b|not (?:yet|now|this)\b|(?:it |this |that )?(?:is |are )?(?:still|remains?) (?:in (?:play|motion|progress)|open|pending|coming|active|unknown|waiting|ongoing|unresolved|to come|ahead|on (?:its|the) way)\b|(?:ongoing|pending|upcoming|scheduled|in progress|in motion)\b|(?:\S+\s+){1,6}(?:is|are) still (?:ahead|pending|to come|coming|on (?:its|the) way)\b)/iu;
+const NOT_NOW = /^(?:(?:no|none|pending|unchanged|n\/a|nobody|no one|ongoing|upcoming|scheduled)\s*(?:\(.*\))?[.\s]*$|(?:no|none)\W+(?:not yet|still)\b|no (?:changes?|updates?|news)\b|nothing (?:new|changed|yet)\b|same as (?:before|above)\b|(?:not (?:dismissed|attended|ended|over)|delayed|postponed|pushed back)\b|not (?:yet|now|this)\b|(?:it |this |that )?(?:is |are )?(?:still|remains?) (?:in (?:play|motion|progress)|open|pending|coming|active|unknown|waiting|ongoing|unresolved|to come|ahead|on (?:its|the) way)\b|(?:ongoing|pending|upcoming|scheduled|in progress|in motion)\b|(?:\S+\s+){1,6}(?:is|are) still (?:ahead|pending|to come|coming|on (?:its|the) way)\b)/iu;
 const NOT_COME = /^(?:(?:the|a|an|it|this|that|\p{Lu}[\p{L}'’-]*)\s+){0,4}(?:(?:has not|hasn['’]t|have not|haven['’]t|is not|isn['’]t)\s+(?:yet\s+)?(?:happened|come|occurred|arrived|started|begun|due|over|taken place)|(?:did not|didn['’]t)\s+(?:yet\s+)?(?:happen|take place|begin))\b|^(?:(?:it|this|that)\s+)?(?:will|shall|is about to|is going to)\b/iu;
-const NOT_KNOWN = /^(?:unaware|unknown|not aware|nobody|no one)\b|^(?:\S+\s+){1,3}(?:does not|doesn['’]t|did not|didn['’]t|is not|isn['’]t|is still|remains)\s+(?:yet\s+|still\s+)?(?:know|learn|learned|notice|suspect|reali[sz]e|aware|unaware)\b/iu;
+// Whoever only suspects something has not learned what is coming.
+const NOT_KNOWN = /^(?:unaware|unknown|unconfirmed|unsure|uncertain|not aware|nobody|no one|suspected|(?:only )?partial(?:ly)?|(?:only )?(?:a )?(?:hints?|hinted|suspicions?|suspects?))\b|^(?:\S+\s+){1,3}(?:(?:only|just|merely|now|already|still|vaguely)\s+)?(?:suspects|wonders|guesses|might|may|has a (?:bad )?feeling)\b|^(?:\S+\s+){1,3}(?:does not|doesn['’]t|did not|didn['’]t|is not|isn['’]t|is still|remains)\s+(?:yet\s+|still\s+)?(?:know|learn|learned|notice|suspect|reali[sz]e|aware|unaware)\b/iu;
 const saysNothing = (op, why) => {
   const text = why.replace(/^["'“”‘’(]+/, '');
   if (PLACEHOLDER.test(why) || NOT_NOW.test(text)) return true;
@@ -165,12 +170,24 @@ const saysNothing = (op, why) => {
   // "It has not come yet" is no end; "it will not come: the Duke is dead" is why a seed is dismissed.
   return op === 'attended' ? NOT_COME.test(text) : NOT_COME.test(text) && !/\b(?:will|shall) (?:not|no longer|never)\b/i.test(text) && (/\byet\b/i.test(text) || /^(?:(?:it|this|that)\s+)?(?:will|shall|is)\b/i.test(text));
 };
+const CAME_TO_NOTHING = /\b(?:never|no longer|cancel+ed|averted|prevented|stopped|thwarted|foiled|called off|gave (?:it )?up|given up|abandoned|died (?:first|before)|(?:did not|didn['’]t|will not|won['’]t) (?:come|happen|take place|strike))\b/i;
 // Only a plain yes counts: "nobody knows" or "only the Duke knows" is not the player knowing.
 const yes = value => /^(?:yes|y|true|known|aware)\b/i.test(squash(value)) && !/\b(?:no|not|nobody|never|false|unknown|unaware)\b/i.test(squash(value));
+const no = value => /^(?:no\b|not\b|none\b|nobody|never|false|un(?:known|aware|noticed)|only\b|n\/a|hidden|secret)/i.test(squash(value));
+const SEED_LEAD = new RegExp(`^(${ID_TEXT})(?![\\p{L}\\p{N}])\\s*(?:\\(([\\p{L} ]{1,24})\\)\\s*)?[;,:.]\\s*`, 'iu'), LABEL_AHEAD = /\s*[;,]\s*(?=(?:id|kind|type|what|event|when|due|deadline|changes it|what (?:can|could) change it|(?:can be )?changed by|known(?: to [\p{L}{} ]{1,30})?)\s*:)/giu;
+const FOREIGN_LABEL = /^[\p{L}' ]{1,28}:\s+/u;
+// "S3, threat, …", "S3; threat; …" and "S3 → threat → …" as the parts of a line with "|".
+function seedParts(text) {
+  let line = text.replace(SEED_LEAD, (_, id, kind) => `${id} | ${kind ? `${kind} | ` : ''}`).replace(LABEL_AHEAD, ' | ');
+  if (new RegExp(`^${ID_TEXT}\\s*${ARROW}`, 'i').test(text)) line = line.replace(new RegExp(`\\s*${ARROW}\\s*`, 'g'), ' | ');
+  const kind = /^((?:[^|]{1,12}\|\s*)?)([\p{L}][\p{L} ]{0,24}?)\s*[;,:]\s+(?=\S)/u.exec(line);
+  if (kind && kind[1] !== undefined && line !== text && kindOf(kind[2])) line = `${kind[1]}${kind[2]} | ${line.slice(kind[0].length)}`;
+  return line.includes('|') ? line.split('|') : line.split(/\s+[–—-]\s+/);
+}
 function seedOps(body, dropped) {
   const ops = [];
   // Several reports on one line ("Aware: S1; Attended: S2") are read one by one.
-  const lines = body.replace(/\r\n?/g, '\n').split('\n').flatMap(raw => unmark(plainWidth(raw.replace(/<[^<>]*>/g, ''))).split(new RegExp(`;\\s*(?=(?:${VERB_ALT})\\s*:)`, 'i')));
+  const lines = body.replace(/\r\n?/g, '\n').split('\n').flatMap(raw => unmark(plainWidth(raw.replace(/<[^<>]*>/g, ''))).replace(STATUS, '$1').split(new RegExp(`;\\s*(?=(?:${VERB_ALT})\\s*:)`, 'i')));
   // A seed written with one part on each line is one line again.
   const rows = [];
   let planting = false, carried = '';
@@ -178,11 +195,14 @@ function seedOps(body, dropped) {
     if (!line.trim()) continue;
     const label = LABEL_LINE.exec(line), verb = VERB.exec(line);
     // "Seed: …" under a Planted line is what happens, and "Known: yes" says whether it is known.
-    const part = label && !/^aware$/i.test(squash(label[1])) ? labelOf(label[1]) : '';
+    const part = label && !/^aware$/i.test(squash(label[1])) ? labelOf(label[1]) || (kindOf(label[1]) ? 'what' : '') : '';
+    // "Planted:" with the seed itself on the line below.
+    if (planting && !VERB.exec(rows.at(-1))?.[3].trim() && !verb && !part && line.trim()) { rows[rows.length - 1] += ` ${line.replace(/^\s*(?:[-*•>]+\s*)+/, '')}`; continue; }
     if (planting && part && (part === 'known' ? /^(?:yes|no|true|false)\b/i.test(squash(label[2])) : !(verb && new RegExp(`^${ID_TEXT}`, 'i').test(verb[3])))) { rows[rows.length - 1] += ` | ${label[1]}: ${label[2]}`; continue; }
     // "Attended:" with its seeds on the lines below.
     if (carried && new RegExp(`^\\s*(?:(?:[-*•>#]+|\\d{1,2}[.)])\\s*)*${ID_TEXT}(?![\\p{L}\\p{N}])`, 'iu').test(line) && !verb && !ID_FIRST.test(line)) { rows.push(`${carried}: ${line.replace(/^\s*(?:(?:[-*•>#]+|\d{1,2}[.)])\s*)+/, '')}`); continue; }
     carried = verb && !verb[2] && !verb[3].trim() ? verb[1] : '';
+    if (carried && VERBS[carried.toLowerCase().replace(/\s+/g, ' ')] === 'plant') { carried = ''; rows.push(line); planting = true; continue; }
     if (carried) { planting = false; continue; }
     rows.push(line);
     planting = !!verb && VERBS[verb[1].toLowerCase().replace(/\s+/g, ' ')] === 'plant';
@@ -194,14 +214,15 @@ function seedOps(body, dropped) {
     if (!found) { dropped.count++; continue; }
     const match = [found[0], found[1], [found[2], found[3]].filter(Boolean).join(' | ')];
     if (!match[2] || EMPTY_LINE.test(match[2])) continue;
-    const op = VERBS[match[1].toLowerCase().replace(/\s+/g, ' ')];
+    const verb = match[1].toLowerCase().replace(/\s+/g, ' ');
+    // "Ended: S1 | the Duke died first": it never came.
+    const op = /^(?:ended|resolved|concluded)$/.test(verb) && CAME_TO_NOTHING.test(match[2]) ? 'dismissed' : VERBS[verb];
     if (op === 'plant') {
       let kind = '', what = '', when = '', changes = '', known = null, id = '';
-      // Parts are split by "|", or by spaced dashes when a line has no "|".
-      const parts = match[2].includes('|') ? match[2].split('|') : match[2].split(/\s+[–—-]\s+/);
-      const loose = parts.map(squash).filter(Boolean);
+      // Parts are split by "|", or by arrows, signs or spaced dashes when a line has no "|".
+      const loose = seedParts(match[2].replace(/^\s*\|\s*/, '')).map(squash).filter(Boolean);
       for (let at = 0; at < loose.length; at++) {
-        const part = loose[at], wanted = /^\[?#?\s*S\s*0*([1-9]\d{0,5})\]?(?:\s*\(([\p{L} ]+)\))?$/iu.exec(part);
+        const part = loose[at], wanted = /^(?:(?:seed )?id\s*:\s*|seed\s+)?[[(]?#?\s*S\s*0*([1-9]\d{0,5})[\])]?(?:\s*\(([\p{L} ]+)\))?$/iu.exec(part);
         if (wanted) { if (!id) id = formatSeedId(Number(wanted[1])); kind = kind || kindOf(wanted[2]); continue; }
         const pair = /^([A-Za-z{][A-Za-z{}' ]{0,28}?)\s*:\s*(.*)$/.exec(part), label = pair ? labelOf(pair[1]) : '';
         // "Mira knows: yes" is about someone else, not a part of the seed.
@@ -210,12 +231,17 @@ function seedOps(body, dropped) {
         else if (label === 'what') what = what || squash(pair[2]);
         else if (label === 'when') when = squash(pair[2]);
         else if (label === 'changes') changes = squash(pair[2]);
-        else if (label === 'known') known = yes(pair[2]);
+        // "Known: Kai made it himself" says neither yes nor no: the kind of the seed does.
+        else if (label === 'known') known = yes(pair[2]) ? true : no(pair[2]) ? false : null;
         else if (!kind && !what && kindOf(part)) kind = kindOf(part);
+        // "Threat: the guild plans to burn the mill"
+        else if (!what && pair && kindOf(pair[1])) { kind = kind || kindOf(pair[1]); what = squash(pair[2]); }
         // A word or two before the event itself is a kind of its own ("betrayal").
         else if (!what && !kind && part.split(' ').length <= 2 && loose[at + 1]?.split(' ').length > 3 && !/^(?:[\p{L}' ]{1,28}:|within|in|by|on|at|before|after|when|once|until|tomorrow|tonight|today|next|day|the \d)/iu.test(loose[at + 1])) kind = 'event';
         else if (!what) what = part;
-        else if (!when) when = part;
+        else if (!when) when = part.replace(FOREIGN_LABEL, '');
+        else if (known === null && /^(?:yes|no)$/i.test(part)) known = yes(part);
+        else if (!changes && !pair) changes = part.replace(FOREIGN_LABEL, '');
       }
       if (NOTHING_PLANTED.test(what)) continue;
       if (!realText(what) || tooShort(what)) { dropped.count++; continue; }
@@ -231,7 +257,7 @@ function seedOps(body, dropped) {
     // and "S1 (how), S2 (how)" or "S1 | how; S2 | how" for each.
     const each = match[2].trim().split(/(?<=\))\s*[,;]\s*(?:and\s+)?(?=\[?#?\s*S\s*0*[1-9]\d{0,5}\]?\s*[(|:])|;\s*(?=\[?#?\s*S\s*0*[1-9]\d{0,5}\]?\s*[(|:])/i);
     for (const said of each) {
-      const ref = /^((?:\[?#?\s*S\s*0*[1-9]\d{0,5}\]?(?![\p{L}\p{N}])\s*(?:(?:,\s*and\b|,|;|&|and\b|\+)\s*(?=\[?#?\s*S\s*0*[1-9]))?)+)(.*)$/iu.exec(said);
+      const ref = /^((?:\[?#?\s*S\s*0*[1-9]\d{0,5}\]?(?![\p{L}\p{N}])\s*(?:(?:,\s*and\b|,|;|&|\/|and\b|\+)\s*(?=\[?#?\s*S\s*0*[1-9]))?)+)(.*)$/iu.exec(said.replace(/^\s*seeds?\s+(?=[[(#]?\s*S\s*\d)/i, '').replace(/^\s*\((#?\s*S\s*\d{1,6})\)/i, '$1'));
       // "Attended: The duke sends spies | they came" names it by what it is.
       if (!ref) {
         const [what, ...rest] = said.split('|').map(squash), why = rest.join(' | ').replace(/^(?:why|how)\s*:\s*/i, '');
@@ -239,7 +265,9 @@ function seedOps(body, dropped) {
         if (!realText(what) || tooShort(what)) dropped.count++; else ops.push({ op, what: clip(what, SEED_LIMITS.what), reason: realText(why) ? clip(why, SEED_LIMITS.reason) : '' });
         continue;
       }
-      let why = squash(ref[2]).replace(/^[|:,;–—-]\s*/, '');
+      let why = squash(ref[2]).replace(/^(?:->|=>|[→⇒|:,;–—-])\s*/, '').replace(/^(?:how|why|because|reason)\s*:\s*/i, '');
+      if (/^[^(]*\)$/.test(why)) why = why.slice(0, -1);
+      if (/^(?:known\s*:\s*)?(?:yes|true)\.?$/i.test(why)) why = '';
       const wrapped = /^\((.*)\)\.?$/.exec(why);
       if (wrapped) why = squash(wrapped[1]);
       if (why && saysNothing(op, why)) continue;
@@ -463,7 +491,7 @@ export function seedsPrompt(view, { user = '', now = '', latest = null, planting
     `- Keep seeds out of everything ${who} can see until ${who} knows of them: no seed in World State threads or agendas, quest logs or any other panel, and no seed written as an Author's Notebook truth. A promise ${who} knows of may be a quest as well: when it ends, both say so.`,
     `- A promise ${who} gave is ${who}'s own to remember: never remind ${who} of it, unless a character would naturally bring it up. When its time passes, the people waiting react. A promise somebody gave ${who} is theirs: they keep it, forget it or break it at its time.`,
     '- A canon event comes at its time in the canon, unless the story has clearly changed what causes it. A hidden fact that is already true is not a seed.',
-    `- In a reply in which a seed is ${planting && !full ? 'planted, ' : ''}learned of or ends, add one hidden block ${BLOCK_PLACEMENT}. Leave it out when nothing changed:`,
+    `- Every reply, go through them all. When a seed is ${planting && !full ? 'planted, ' : ''}learned of or ends in it, add one hidden block ${BLOCK_PLACEMENT}, a line for each. Leave it out when nothing changed:`,
     ...comment([...(planting && !full ? [plantLine(nextId)] : []), `Aware: S# | how ${who} learned of it`, 'Attended: S# | how it played out', 'Dismissed: S# | why it will no longer happen']),
     `- Aware: ${who} learned in the story that it is coming. Attended: its event came to pass, such as the attack or the visit. Dismissed: only when what could change it did, its cause is gone, or a promise's time passed without it being kept. A threat, canon event or other event is never dismissed because its time passed: it happens now, or it already happened off screen and its results reach ${who}; then it is Attended.`,
   );

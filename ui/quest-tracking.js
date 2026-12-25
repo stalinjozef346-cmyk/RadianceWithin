@@ -12,6 +12,7 @@ import { dayName, dueStands, pointOf, seedDue, spanText } from './story-due.js';
 import { formatClock } from './world-clock.js';
 import { isPlayerName } from './world-model.js';
 import { namedBlocks } from './story-names.js';
+import { plainRow } from './loose-lines.js';
 import { sinceLast, takeReplies } from './last-reply.js';
 
 export const QUESTS_KEY = /^q[0-9a-f]{16}$/;
@@ -48,23 +49,38 @@ const VERBS = {
   offered: 'offered', offer: 'offered', new: 'offered', posted: 'offered', requested: 'offered', request: 'offered',
   accepted: 'accepted', accept: 'accepted', started: 'accepted', taken: 'accepted', agreed: 'accepted', begun: 'accepted', resumed: 'accepted',
   progress: 'progress', 'in progress': 'progress', progressed: 'progress', advanced: 'progress', step: 'progress',
-  updated: 'updated', update: 'updated', changed: 'updated',
+  ongoing: 'progress', continued: 'progress', continuing: 'progress', active: 'progress',
+  ready: 'ready', 'ready to turn in': 'ready', 'ready to hand in': 'ready', 'ready to report': 'ready', 'goals met': 'ready', 'all goals met': 'ready',
+  updated: 'updated', update: 'updated', changed: 'updated', renamed: 'updated',
+  postponed: 'held', paused: 'held', 'on hold': 'held', delayed: 'held',
   completed: 'completed', complete: 'completed', done: 'completed', finished: 'completed', 'handed in': 'completed', 'turned in': 'completed', fulfilled: 'completed',
+  accomplished: 'completed', achieved: 'completed', solved: 'completed', resolved: 'completed',
   rewarded: 'rewarded', 'reward received': 'rewarded', paid: 'rewarded',
-  failed: 'failed', expired: 'failed',
+  failed: 'failed', expired: 'failed', withdrawn: 'failed',
   abandoned: 'abandoned', dropped: 'abandoned', cancelled: 'abandoned', canceled: 'abandoned', 'given up': 'abandoned',
-  declined: 'declined', refused: 'declined', rejected: 'declined',
+  declined: 'declined', 'turned down': 'declined', refused: 'declined', rejected: 'declined',
 };
-const VERB = new RegExp(`^(${Object.keys(VERBS).sort((a, b) => b.length - a.length).join('|')})(?:\\s+(quest|task|chore|errand|job|goal|promise))?\\s*:\\s*(.+)$`, 'i');
+const WORDS = Object.keys(VERBS).sort((a, b) => b.length - a.length).join('|'), KIND = '(?:(?:main|side|new|personal)\\s+)?(quest|task|chore|errand|job|goal|promise|favou?r|bounty|mission)';
+const VERB = new RegExp(`^\\[?(${WORDS})(?:\\s+(quest|task|chore|errand|job|goal|promise))?\\s*(?:\\]\\s*:?|:|\\||\\s[–—-]\\s|→|->)\\s*(.+)$`, 'i');
+// "Quest completed: Goblin hunt", "Task offered: ..."
+const KIND_VERB = new RegExp(`^${KIND}\\s+(${WORDS})\\s*:\\s*(.+)$`, 'i');
+// "Side quest: Deliver a letter | From: Otto": what it is without what became of it.
+const KIND_ONLY = new RegExp(`^${KIND}\\s*:\\s*(.+)$`, 'i');
+// "Goblin hunt [completed] from Captain Holt", as the list the story is given puts it.
+const LISTED = new RegExp(`^([^|[\\]]{2,140}?)\\s*(?:\\[\\s*(${WORDS})\\b[^\\]]*\\]|\\(\\s*(${WORDS})\\s*\\))(?:\\s+from\\s+([^|]{1,80}?))?\\s*(?:[|:]\\s*(.*))?$`, 'i');
 const LABELS = [
-  ['kind', /^(?:type|kind)$/], ['giver', /^(?:from|giver|given by|quest giver|client|asked by|for)$/],
+  ['kind', /^(?:type|kind)$/], ['giver', /^(?:from|giver|given by|quest giver|client|asked by|for)$/], ['to', /^(?:title|name|new (?:title|name)|now called|renamed(?: to)?)$/],
+  ['ungoal', /^(?:goals?|objectives?|steps?)\s+(?:removed|dropped|cancell?ed|struck|no longer needed)$/],
   ['goal', /^(?:goals?|objectives?|steps?|to do)(?:\s*\d{1,2})?$/], ['reward', /^(?:rewards?|payment|pay|promised)$/],
   ['location', /^(?:where|location|place|at)$/], ['deadline', /^(?:due|deadline|when|by when|until|before)$/],
   ['description', /^(?:about|description|details?|summary)$/], ['info', /^(?:notes?|info|information|additional information|hint)$/],
   ['why', /^(?:why|reason|because|how)$/], ['status', /^status$/],
 ];
 const labelOf = raw => { const key = squash(raw).toLowerCase(); return LABELS.find(([, pattern]) => pattern.test(key))?.[0] || ''; };
-const EMPTY_LINE = /^(?:none|nothing|no changes?|unchanged|same|n\/a|-+|\.+)\.?$/i;
+const EMPTY_LINE = /^(?:none|nothing(?: (?:new|changed|to (?:report|add|change)))?|no (?:new |open |active |quest |other )*(?:changes?|updates?|quests?|tasks?|chores?|requests?|entries)(?: (?:this|here|in this|to report|yet)\b.{0,20})?|unchanged|(?:the )?same(?: as before)?|as before|n\/a|-+|\.+)\.?$/i;
+// "30 silver → 50 silver" is 50 silver.
+const latest = value => { const last = value.split(/\s*(?:→|➔|➜|[-=]>)\s*/).filter(Boolean).at(-1); return last ?? value; };
+const LIFTED = /^(?:lifted|removed|cancell?ed|gone|no longer\b.*|no deadline(?: (?:any ?more|now))?|none (?:any ?more|now))\.?$/i;
 const UNSAID = /^(?:unknown|unspecified|not (?:said|stated|specified|given|mentioned|known|set)|unclear|n\/a|na|tbd|\?+|-+|none (?:given|stated|mentioned|specified))\.?$/i;
 const NO_REWARD = /^(?:none|no|nothing|no reward|none offered|no reward offered|free|unpaid)\.?$/i;
 // Thanks and trust are not a payment: how somebody feels about it is kept by Bonds.
@@ -72,15 +88,24 @@ const FEELING = "(?:gratitude|thanks|a thank you|trust|good ?will|respect|affect
 const GOODWILL = new RegExp(`^(?:(?:just|only|simply)\\s+)?(?:(?:his|her|their|my|the|[\\p{L}-]+['’]s?)\\s+)?(?:(?:sincere|heartfelt|deep|quiet|honest|warm|increased|more)\\s+)?${FEELING}(?:\\s*(?:,|and|&)\\s*(?:(?:his|her|their|some|more)\\s+)?${FEELING})*\\.?$`, 'iu');
 // What the instructions themselves write as an example: never a real entry.
 const PLACEHOLDER = /^(?:title|quest title|\[[^\]]*\]|name|who asks|what to do|what was promised|place|when|the request in one sentence)$/i;
-const RECEIVED = /^(.*?)[\s,;:(–—-]*\b(?:received|collected|paid(?: out)?|handed over|given)\b\)?\.?$/i;
+const RECEIVED = /^(.*?)[\s,;:(–—-]*\b(?<!\b(?:half|part|partly|partially)\s)(?:received|collected|paid(?: out)?|handed over|given)\b(?:\s+(?:in (?:advance|full)|already|up ?front|on the spot|(?:by|from)\s[^()|]{1,60}))?\)?\.?$/i;
 const NOT_RECEIVED = /\b(?:not|never|un|isn't|wasn't|yet to be|to be)\s*(?:yet\s+)?(?:been\s+)?(?:received|collected|paid|handed over|given)\b|\bunpaid\b/i;
+const COUNTED = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
+const NUMBER_WORD = `(?:${Object.keys(COUNTED).join('|')})`;
+const OF = new RegExp(`\\b(${NUMBER_WORD}|\\d[\\d,]*)\\s+(of|out of)\\s+(?:the\\s+)?(${NUMBER_WORD}|\\d[\\d,]*)\\b`, 'gi');
+const digits = word => COUNTED[word.toLowerCase()] ?? word;
 const whole = value => { const n = Number(String(value).replace(/,/g, '')); return Number.isSafeInteger(n) && n >= 0 && n <= QUEST_LIMITS.count ? n : null; };
 
 // "Goblins defeated 3/5", "Goblins defeated: 3 of 5", "Find the cat (done)", "Goblins +1".
 // moving: a report of progress, where a bare "Find the cat done" says it is done; in a
 // new request it is only how the goal is put ("Get the washing done").
 export function parseGoal(raw, moving = false) {
-  const value = squash(raw).replace(/^(?:[-*•]|\d{1,2}[.)])\s+/, '');
+  let value = squash(raw).replace(/^(?:[-*•]|\d{1,2}[.)])\s+/, '').replace(OF, (_, a, of, b) => `${digits(a)} ${of} ${digits(b)}`);
+  // "[x] Report to Holt" and "[ ] Report to Holt"
+  const box = /^(?:\[\s*([xX✓✔]?)\s*\]|([☑✅✓✔])|[☐⬜])\uFE0F?\s*(?=\S)/u.exec(value);
+  if (box) value = value.slice(box[0].length) + (/\d\s*\/\s*\d|\(done\)$/.test(value) ? '' : box[1] || box[2] ? ' (done)' : ' (open)');
+  // "3/5 (two more slain)": what is said after the count is not the goal's name.
+  value = value.replace(/(\d\s*(?:\/|\bof\b|\bout of\b)\s*\d[\d,]*)(?:\s*\([^()]*\)|\s+[–—-]\s+[^()]*)$/i, '$1');
   if (!value || EMPTY_LINE.test(value)) return null;
   const text = part => clip(squash(part).replace(/[\s:;,(\[–—-]+$/, ''), QUEST_LIMITS.objectiveText);
   const count = /^(.*?)[\s:(\[–—-]*(\d[\d,]*)\s*(?:\/|\bof\b|\bout of\b)\s*(\d[\d,]*)\s*[)\]]?\.?$/i.exec(value);
@@ -93,10 +118,18 @@ export function parseGoal(raw, moving = false) {
   // "Field cleared 50%": how much of the goal is met, whatever it counts.
   const share = moving && /^(.*?)[\s:(–—-]*(\d{1,3})\s*%\s*\)?\.?$/.exec(value);
   if (share) return { text: text(share[1]), share: Math.min(100, Number(share[2])), said: value };
-  const done = /^(.*?)(?:\s*[:(\[–—]\s*|\s+-\s+)(not (?:yet )?(?:done|met|finished)|done|met|completed?|finished|yes|✓|✔)\s*[)\]]?\.?$/iu.exec(value)
-    ?? (moving ? /^(.*?)\s+(not (?:yet )?(?:done|met|finished)|done|met|completed?|finished)\.?$/iu : /^(.*?)\s*(✓|✔)$/u).exec(value);
+  // Still open: said, but nothing moved.
+  const still = /^(.*?)(?:\s*[:(\[–—]\s*|\s+-\s+)(?:(?:still )?(?:open|pending|ongoing|in progress|under way|underway|to do|unchanged|remaining|waiting)|not (?:yet )?started|started|begun)\s*[)\]]?\.?$/iu.exec(value);
+  if (still && moving) return { text: text(still[1]), open: true };
+  const so = moving && /^(.*?)\s*:\s*(?:(\d[\d,]*)|all(?: (?:of them|\p{L}+|\d+))?(?: (?:done|met))?)\.?$/iu.exec(value);
+  if (so && squash(so[1])) return { text: text(so[1]), ...(so[2] ? { count: whole(so[2]) } : { done: true }), said: value };
+  const done = /^(.*?)(?:\s*[:(\[–—]\s*|\s+-\s+)(not (?:yet )?(?:done|met|finished)|not yet|done|met|completed?|finished|yes|✓|✔)\s*[)\]]?\.?$/iu.exec(value)
+    ?? (moving ? /^(.*?)(?:\s+(?![✓✔✅])|\s*(?=[✓✔✅]))(not (?:yet )?(?:done|met|finished)|done|met|completed?|finished|✓|✔|✅)\uFE0F?\.?$/iu : /^(.*?)\s*(✓|✔)$/u).exec(value);
   if (done && squash(done[1])) return { text: text(done[1]), ...(/^not/i.test(done[2]) ? { current: 0 } : { done: true }) };
   if (/^(?:done|met|completed?|finished|all|✓|✔)\.?$/iu.test(value)) return { text: '', done: true };
+  // "Two goblins defeated": a number that is part of the words, for a goal that counts.
+  const said = moving && new RegExp(`^(?:(${NUMBER_WORD}|\\d{1,6})\\s+(\\S.*)|(\\S.*?)\\s+(${NUMBER_WORD}|\\d{1,6}))$`, 'i').exec(value);
+  if (said) return { text: text(value), count: whole(digits(said[1] ?? said[4])), rest: text(said[2] ?? said[3]) };
   return { text: text(value) };
 }
 function rewardOf(raw) {
@@ -104,7 +137,8 @@ function rewardOf(raw) {
   if (!value || UNSAID.test(value) || PLACEHOLDER.test(value)) return null;
   if (NO_REWARD.test(value) || GOODWILL.test(value)) return { mode: 'none' };
   const got = NOT_RECEIVED.test(value) ? null : RECEIVED.exec(value);
-  if (got || /^(?:yes|y)$/i.test(value)) return { received: true, text: clip(got?.[1] ?? '', QUEST_LIMITS.rewardText) };
+  if (!got && !NOT_RECEIVED.test(value) && /^(?:received|collected|paid(?: out)?|handed over)\b(?!.*\b(?:later|soon|tomorrow|tonight|after|when|once|on)\b)/i.test(value)) return { received: true, text: '' };
+  if (got || /^(?:yes|y)$/i.test(value)) return { received: true, text: clip(got?.[1] ?? '', QUEST_LIMITS.rewardText), ...(/\b(?:in advance|up ?front)\b/i.test(value) ? { early: true } : {}) };
   return { text: clip(value.replace(/[\s,;(]*\b(?:not (?:yet )?(?:received|paid)|unpaid)\b\)?\.?$/i, ''), QUEST_LIMITS.rewardText) };
 }
 function kindOf(raw) {
@@ -117,11 +151,19 @@ const FIELD_MAX = { giver: QUEST_LIMITS.giverName, location: QUEST_LIMITS.locati
 // What the journal itself adds to a deadline ("within 5 days (said on 1 May; 2 days left)") is not part of it.
 const DUE_NOTE = /\s*\((?:said on|its time has passed|due (?:by|today|now)|\d+ days? left)\b.*\)\.?$/i;
 const moves = op => op.op === 'progress' || op.op === 'completed';
+// "Goblins defeated 3/5, Report to Holt 1/1" and "1) find Rem 2) give her the letter" are two goals each.
+function goalsIn(value) {
+  const parts = value.split(/\s*;\s*/).flatMap(part => /^1[.)]\s/.test(part) ? part.split(/\s*,?\s+(?=\d{1,2}[.)]\s)/) : [part]);
+  return parts.flatMap(part => { const listed = part.split(/\s*,\s+(?:and\s+)?/); return listed.length > 1 && listed.every(item => /\d\s*(?:\/|\bof\b|\bout of\b)\s*\d|(?:\(\s*done\s*\)|[✓✔✅]\uFE0F?)$/i.test(item)) ? listed : [part]; });
+}
 function readField(op, key, raw) {
-  const value = squash(raw);
-  if (!value) return;
+  const value = key === 'goal' || key === 'why' ? squash(raw) : latest(squash(raw));
+  if (!value || key !== 'why' && EMPTY_LINE.test(value) && key !== 'reward' || key === 'reward' && /^(?:(?:the )?same|unchanged|no changes?|as before)\b.{0,20}$/i.test(value)) return;
+  if (key === 'to') { op.to = clip(unquote(value), QUEST_LIMITS.title); return; }
+  if (key === 'ungoal') { (op.ungoals ??= []).push(...value.split(/\s*;\s*/).filter(Boolean).slice(0, QUEST_LIMITS.objectives).map(part => clip(part.replace(/\s*\d+\s*\/\s*\d+$/, ''), QUEST_LIMITS.objectiveText))); return; }
+  if (key === 'deadline' && LIFTED.test(value)) { op.lifted = true; return; }
   if (key === 'goal') {
-    for (const part of value.split(/\s*;\s*/)) {
+    for (const part of goalsIn(value)) {
       const goal = parseGoal(part, moves(op));
       if (goal && !PLACEHOLDER.test(goal.text) && op.goals.length < QUEST_LIMITS.objectives) op.goals.push(goal);
     }
@@ -136,7 +178,7 @@ function readPart(op, raw) {
   const pair = /^([^:]{1,30}?)\s*:\s*(.*)$/.exec(part), key = pair ? labelOf(pair[1]) : '';
   if (key) { readField(op, key, pair[2]); return; }
   const goal = parseGoal(part, moves(op));
-  if (goal && ('current' in goal || 'add' in goal || 'share' in goal || goal.done)) { if (op.goals.length < QUEST_LIMITS.objectives) op.goals.push(goal); }
+  if (goal && ('current' in goal || 'add' in goal || 'share' in goal || goal.done || goal.open || 'count' in goal && !('rest' in goal))) { if (op.goals.length < QUEST_LIMITS.objectives) op.goals.push(goal); }
   else if (op.op === 'offered' || op.op === 'accepted') op.description ||= clip(part, FIELD_MAX.description);
   else op.reason ||= clip(part, QUEST_TRACK_LIMITS.reason);
 }
@@ -144,29 +186,57 @@ function readPart(op, raw) {
 const PART = /^(?:(?!(?:day|night|reply|message|turn|at|by|on|in|around|about)\b)[\p{L}.]{1,14}\s*)?(?:#|n[°ºo]\.?)?\s*(?:\d{1,3}|[ivx]{1,5})$|^(?:part|act|chapter|book|volume|phase|stage|round)\s+[\p{L}\d]+$|^第?[一二三四五六七八九十\d]{1,3}[部章話话回卷幕]$/iu;
 // An offer has nothing to explain yet, so a few words in brackets are its name as well: "(The Night Shift)".
 const named = (op, note) => PART.test(note) || op === 'offered' && !kindOf(note) && !/[.!?,;]/.test(note) && note.split(/\s+/).length <= 4;
-const STATUS_AFTER = /^([^|]{2,140}?)\s*(?::|\||–|—|\s-\s|→|->)\s*(accepted|completed|failed|abandoned|declined)\b\s*[:.]?\s*(.*)$/i;
-function questOps(body, dropped) {
+const STATUS_AFTER = /^([^|]{2,140}?)\s*(?::|\||–|—|\s-\s|→|->)\s*(accepted|completed|failed|abandoned|declined|in progress|progress|updated)\b\s*[:.]?\s*(.*)$/i;
+const FIELD_NAMES = '(?:from|giver|given by|goals?|objectives?|rewards?|where|location|due|deadline|type|about|why|reason|status)';
+// What a line says when it leaves out the verb, with the verb the rest of it means; or the line itself.
+function withVerb(line) {
+  if (VERB.test(line)) return { line };
+  const kind = KIND_VERB.exec(line);
+  if (kind) return { line: `${kind[2]} ${/^(?:bounty|mission)$/i.test(kind[1]) ? 'quest' : /^favou?r$/i.test(kind[1]) ? 'task' : kind[1]}: ${kind[3]}` };
+  const listed = LISTED.exec(line);
+  if (listed) return { line: `${listed[2] ?? listed[3]}: ${listed[1]}${listed[4] ? ` | From: ${listed[4]}` : ''}${listed[5] ? ` | ${listed[5]}` : ''}` };
+  const only = KIND_ONLY.exec(line);
+  if (only && (only[2].includes('|') || !/\d\s*\/\s*\d+\s*$/.test(only[2])) && !labelOf(line.split(':')[0])) return { line: `offered: ${only[2]}`, kind: kindOf(only[1]), loose: true };
+  // "Goblin hunt | Goal: Goblins defeated 3/5"
+  if (/^[^:|]{2,140}\|\s*[^:|]{1,30}:/.test(line) && !labelOf(line.split('|')[0])) return { line: `offered: ${line}`, loose: true };
+  // "Goblin hunt: Goblins defeated 3/5"
+  if (/^[^:|]{2,140}:\s*[^:|]*\d\s*\/\s*\d+/.test(line) && !labelOf(line.split(':')[0])) return { line: `progress: ${line}` };
+  return { line };
+}
+// echo: the record itself, copied back; its lines without a verb are no news.
+function questOps(body, dropped, echo = false) {
   const ops = [];
   for (const raw of plainWidth(unmark(body)).replace(/\r\n?/g, '\n').split('\n')) {
-    const line = squash(raw).replace(/^(?:[-*•]|\d{1,2}[.)])\s+/, '');
-    if (!line || EMPTY_LINE.test(line)) continue;
+    const plain = squash(plainRow(raw)).replace(new RegExp(`\\s+[–—-]\\s+(?=${FIELD_NAMES}\\s*:)`, 'gi'), ' | ');
+    if (!plain || EMPTY_LINE.test(plain)) continue;
+    const { line, kind: lineKind, loose } = echo ? { line: plain } : withVerb(plain);
     // "Slay the wolves: Completed (all dead)" says it the other way round.
     const after = VERB.test(line) ? null : STATUS_AFTER.exec(line), match = VERB.exec(after && !labelOf(after[1]) ? `${after[2]}: ${after[1]} ${after[3]}` : line);
     if (!match) {
       // A field on its own line belongs to the entry above it.
       const pair = /^([^:|]{1,30}?)\s*:\s*(.*)$/.exec(line);
       if (ops.length && pair && labelOf(pair[1])) { for (const part of line.split('|')) readPart(ops.at(-1), part); continue; }
+      // "[x] Report to Holt" under it is one of its goals.
+      const goal = ops.length && /^(?:\[\s*[xX✓✔]?\s*\]|[☑✅✓✔☐⬜])/u.test(line) ? parseGoal(line, moves(ops.at(-1))) : null;
+      if (goal && ops.at(-1).goals.length < QUEST_LIMITS.objectives) { ops.at(-1).goals.push(goal); continue; }
       dropped.count++;
       continue;
     }
     const op = { op: VERBS[match[1].toLowerCase()], title: '', goals: [], reason: '' };
     if (match[2]) op.kind = kindOf(match[2]) || undefined;
+    if (lineKind) op.kind = lineKind;
+    if (loose) op.loose = true;
     const parts = match[3].split('|');
     let head = squash(parts.shift());
+    if (EMPTY_LINE.test(head)) continue;
+    // "Offered: Quest: Deliver a letter"
+    const within = KIND_ONLY.exec(head);
+    if (within) { op.kind ??= kindOf(within[1]) || undefined; head = squash(within[2]); }
+    if (op.op === 'updated') { const steps = head.split(/\s*(?:→|➔|➜|[-=]>|\brenamed (?:to|as)\b)\s*/i).filter(Boolean); if (steps.length === 2) { head = steps[0]; op.to = clip(unquote(steps[1]), QUEST_LIMITS.title); } }
     const reason = /^(.+?)\s*\(([^()]*)\)\s*\.?$/.exec(head);
     if (reason && !/^\d[\d,]*\s*\/\s*\d/.test(reason[2]) && !named(op.op, squash(reason[2]))) { head = squash(reason[1]); op.reason = clip(reason[2], QUEST_TRACK_LIMITS.reason); }
     // "Progress: Kill 5 goblins 3/5" and "Progress: Kill 5 goblins: goblins defeated 3/5".
-    if (op.op === 'progress' || op.op === 'updated') {
+    if (op.op === 'progress' || op.op === 'updated' || loose) {
       const counted = /^(.{2,140}?)(?:\s*[:–—]\s*(.*?))?[\s(]+(\d[\d,]*\s*\/\s*\d[\d,]*)\)?$/.exec(head);
       if (counted) { const goal = parseGoal(`${counted[2] ?? ''} ${counted[3]}`); if (goal) { op.goals.push(goal); head = squash(counted[1]); } }
     }
@@ -175,7 +245,7 @@ function questOps(body, dropped) {
     if (!op.title || PLACEHOLDER.test(op.title) || !/\p{L}/u.test(op.title)) { dropped.count++; continue; }
     if (op.op === 'offered' && /\b(?:accepted|active|in progress|started)\b/i.test(op.status ?? '')) op.op = 'accepted';
     // "Updated: Slay the wolves | Status: Completed" ends it.
-    const ended = ['updated', 'progress'].includes(op.op) && /^(?:completed|failed|abandoned|declined)\b/i.exec(op.status ?? '');
+    const ended = (loose || ['updated', 'progress'].includes(op.op)) && /^(?:completed|failed|abandoned|declined)\b/i.exec(op.status ?? '');
     if (ended) op.op = VERBS[ended[0].toLowerCase()] ?? op.op;
     delete op.status;
     ops.push(op);
@@ -190,8 +260,9 @@ export function parseQuestsReply(text) {
   if (!found.length && !blocks.length) return null;
   for (const block of found) {
     const dropped = { count: 0 };
-    const ops = questOps(block.body, dropped).slice(0, QUEST_TRACK_LIMITS.ops);
-    if (ops.length || dropped.count) blocks.push({ ops, dropped: dropped.count, raw: located.source.slice(block.start, block.end) });
+    const raw = located.source.slice(block.start, block.end);
+    const ops = questOps(block.body, dropped, /^\W*Current/i.test(raw)).slice(0, QUEST_TRACK_LIMITS.ops);
+    if (ops.length || dropped.count) blocks.push({ ops, dropped: dropped.count, raw });
   }
   return blocks.length ? { blocks, ops: blocks.flatMap(block => block.ops), dropped: blocks.reduce((sum, block) => sum + block.dropped, 0) } : null;
 }
@@ -284,7 +355,7 @@ export function projectQuests(records, replies, { absorbed = [], tail = null, pl
   const giverOf = raw => {
     const name = clip(squash(raw).replace(/\s*\((?:npc|guild|other)\)\s*$/i, ''), QUEST_LIMITS.giverName);
     if (!name) return { kind: 'other', name: 'Not said' };
-    if (isPlayerName(name, names) || holds(playerWords, keyWords(name)) || /^(?:you|me|myself|self|yourself|own goal|your own goal|\{\{user\}\}|the player)$/i.test(name) || /\(own goal\)$/i.test(name)) return { kind: 'other', name: OWN_GOAL };
+    if (isPlayerName(name, names) || holds(playerWords, keyWords(name)) || /^(?:you|me|myself|self|yourself|(?:her|him|them)sel(?:f|ves)|self[- ](?:imposed|set|given|assigned)|own (?:goal|idea|initiative|choice)|your own goal|\{\{user\}\}|the player)$/i.test(name) || /\(own goal\)$/i.test(name)) return { kind: 'other', name: OWN_GOAL };
     if (/\(guild\)\s*$/i.test(squash(raw)) || /\b(?:guild|company|order|association|union|syndicate|council|consortium)\b/i.test(name)) return { kind: 'guild', name };
     return { kind: /\b(?:board|notice|poster|letter|sign|rumou?r)\b/i.test(name) ? 'other' : 'npc', name };
   };
@@ -292,7 +363,7 @@ export function projectQuests(records, replies, { absorbed = [], tail = null, pl
     const made = [];
     for (const goal of goals.length ? goals : [{ text: title }]) {
       const text = clip(goal.text || title, QUEST_LIMITS.objectiveText), target = goal.target || 1;
-      if (made.some(item => fold(item.text) === fold(text))) continue;
+      if (!text || made.some(item => fold(item.text) === fold(text))) continue;
       made.push({ id: `g${made.length + 1}`, text, target, current: goal.done ? target : Math.min(target, goal.current ?? 0) });
     }
     return made;
@@ -305,6 +376,12 @@ export function projectQuests(records, replies, { absorbed = [], tail = null, pl
     if (!text) return reward.received && settle ? { mode: 'specified', text: 'Reward received', received: true } : before;
     return { mode: 'specified', text: settle && before.mode === 'specified' ? before.text : text, received: settle && reward.received ? true : before.mode === 'specified' && before.received };
   };
+  // "Completed: Goblin hunt, Mend the fence" ends both when the journal lists each of them.
+  const eachQuest = op => {
+    if (typeof op?.title !== 'string' || !/[;,&+]|\band\b/i.test(op.title) || view.records.some(quest => fold(quest.title) === fold(op.title))) return [op];
+    const parts = op.title.split(/\s*(?:[;,&+]|\band\b)\s*/i).filter(Boolean);
+    return parts.length > 1 && parts.every(part => view.records.some(quest => fold(quest.title) === fold(part))) ? parts.map(title => ({ ...op, title })) : [op];
+  };
   // Said again in other words, the request itself is not a change worth telling.
   const FACTS = [['location', 'location', 'place'], ['deadline', 'deadline', 'deadline'], ['description', 'description', ''], ['info', 'additionalInfo', '']];
 
@@ -313,15 +390,20 @@ export function projectQuests(records, replies, { absorbed = [], tail = null, pl
     const at = reply.index + 1;
     if (Number.isSafeInteger(reply.dropped) && reply.dropped > 0) view.dropped += reply.dropped;
     let changed = false;
-    for (let op of reply.ops) {
+    for (let op of reply.ops.flatMap(eachQuest)) {
       if (op?.op === 'named') {
         if (typeof op.to !== 'string' || isPlayerName(op.name, names) || isPlayerName(op.to, names)) continue;
         for (const [n, quest] of view.records.entries()) if (quest.giver.kind === 'npc' && fold(quest.giver.name) === fold(op.name)) view.records[n] = { ...quest, giver: { ...quest.giver, name: clip(op.to, QUEST_LIMITS.giverName) } };
         continue;
       }
       if (!op || typeof op.title !== 'string' || !op.title) continue;
-      if (reply.index === replacedAt && op.op === 'progress') { event('replaced', at); continue; }
-      const goals = Array.isArray(op.goals) ? op.goals : [], defines = op.op === 'offered' || op.op === 'accepted';
+      if (reply.index === replacedAt && (op.op === 'progress' || op.op === 'ready')) { event('replaced', at); continue; }
+      let goals = Array.isArray(op.goals) ? op.goals : [];
+      // A line without a verb about a listed quest tells how far it is; about any other it is a new request.
+      const known = op.loose ? findQuest(view.records, op.title, { giver: op.giver }) : null;
+      if (known && isOpen(known) && op.op === 'offered') { goals = goals.filter(goal => goal.current > 0 || goal.add || goal.done || 'share' in goal || 'count' in goal); if (!goals.length) continue; op = { ...op, op: 'progress' }; }
+      if (op.op === 'ready') { goals = [{ all: true }]; op = { ...op, op: 'progress' }; }
+      const defines = op.op === 'offered' || op.op === 'accepted';
       const complete = goals.length > 0 || !!op.giver, request = complete || !!(op.description || op.reward || op.location || op.deadline);
       // "Completed: The Lost Ring (Silver)" beside another Lost Ring names that one, not a reason.
       const whole = op.reason && view.records.find(quest => fold(quest.title) === fold(`${op.title} (${op.reason})`))?.title;
@@ -348,14 +430,14 @@ export function projectQuests(records, replies, { absorbed = [], tail = null, pl
           description: op.description || '', additionalInfo: op.info || '', giver, location: op.location || '', deadline: op.deadline || '', dueFrom: op.deadline ? dueFrom(reply.index) : '',
           status: op.op === 'accepted' ? 'active' : 'offered', objectives: objectivesOf(goals, op.title),
           // A chore pays nothing unless something was promised for it.
-          reward: rewardFor(op.reward, { mode: kind === 'chore' ? 'none' : 'unspecified', text: '', received: false }), notes: '', log: [],
+          reward: rewardFor(op.reward, { mode: kind === 'chore' ? 'none' : 'unspecified', text: '', received: false }, { settle: !!op.reward?.early }), notes: '', log: [],
         };
         lines.push(op.op === 'accepted' ? 'Taken on' : 'Offered');
       } else {
         const before = quest;
         next = { ...quest, giver: { ...quest.giver }, reward: { ...quest.reward }, objectives: quest.objectives.map(item => ({ ...item })), log: [...(quest.log ?? [])] };
         const closed = !isOpen(before), overwrite = op.op === 'updated';
-        if (closed && ['progress', 'updated', 'offered', 'failed', 'abandoned', 'declined'].includes(op.op)) { view.dropped++; continue; }
+        if (closed && ['progress', 'updated', 'offered', 'failed', 'abandoned', 'declined', 'held'].includes(op.op)) { view.dropped++; continue; }
         // What the story says about a quest: a new request fills what is still empty, an update replaces it.
         if (defines || overwrite) {
           const filled = [];
@@ -373,9 +455,16 @@ export function projectQuests(records, replies, { absorbed = [], tail = null, pl
         // Moving a quest nobody recorded as accepted means it was taken on.
         if (op.op === 'progress' && before.status === 'offered') { next.status = 'active'; lines.push('Taken on'); }
         if (['progress', 'updated', 'accepted', 'completed'].includes(op.op)) {
+          if (goals.some(goal => goal.all)) for (const item of next.objectives) if (item.current < item.target) { item.current = item.target; lines.push(item.target === 1 ? `Done: ${item.text}` : goalText(item)); }
           for (let goal of goals) {
+            if (goal.all || goal.open) continue;
             if ('share' in goal) goal = shareOf(next.objectives, goal);
             let item = findObjective(next.objectives, goal);
+            if ('count' in goal) {
+              const listed = item ?? findObjective(next.objectives, { text: goal.rest ?? goal.text });
+              if (listed && listed.target > 1) { item = listed; goal = { text: item.text, current: goal.count }; }
+              else if (!item && !('rest' in goal)) goal = { text: goal.said };
+            }
             // Changed terms can put a goal in other words. One that the same report also
             // names as it is listed stays, and the other one is new.
             const renamed = overwrite && item && goal.text && fold(goal.text) !== fold(item.text) && !holds(keyWords(item.text), keyWords(goal.text)) && !/^(?:goal|objective|step)?\s*#?\d{1,2}$/i.test(goal.text);
@@ -406,6 +495,15 @@ export function projectQuests(records, replies, { absorbed = [], tail = null, pl
             else if (item.current !== was || item.target !== target) lines.push(item.target === 1 ? `${item.current ? 'Done' : 'Not done after all'}: ${item.text}` : goalText(item));
           }
         }
+        if (overwrite && op.to && fold(op.to) !== fold(next.title) && !view.records.some(quest => quest.id !== next.id && fold(quest.title) === fold(op.to))) { lines.push(`Now called: ${op.to}`); next.title = op.to; }
+        if (overwrite && op.lifted && next.deadline) { next.deadline = ''; next.dueFrom = ''; lines.push('No deadline any more'); }
+        for (const text of overwrite ? op.ungoals ?? [] : []) {
+          const item = next.objectives.length > 1 ? findObjective(next.objectives, { text }) : null;
+          if (item) { next.objectives = next.objectives.filter(other => other !== item); lines.push(`Goal dropped: ${item.text}`); }
+        }
+        // What happened on the way is worth keeping even when no goal moved by it.
+        const latestLog = (before.log ?? []).slice(-3);
+        if (op.op === 'held') { if (latestLog.at(-1)?.text !== 'On hold') lines.push('On hold'); } else if (!lines.length && !goals.length && op.reason && op.op === 'progress' && !latestLog.some(entry => entry.reason === op.reason)) lines.push('In progress');
         if (op.op === 'completed') {
           // Handed in: whatever was still open on the list was settled by it.
           next.objectives = next.objectives.map(item => ({ ...item, current: item.target }));
