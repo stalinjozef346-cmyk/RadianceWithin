@@ -155,7 +155,9 @@ test('groups that see one deed in different ways keep their own side, however wo
   // It goes on as the line says, as those see it who carried it, and otherwise on neither side.
   for (const list of [deeds, [...deeds].reverse()]) {
     assert.equal(sides(list, 'Spread: Burned the mill -> Royal Knights (a villager told them)')['Royal Knights'], 'deed negative');
-    assert.equal(sides(list, 'Spread: Burned the mill -> Royal Knights (a courier)')['Royal Knights'], 'deed neutral');
+    // Whoever carried it, what bandits think of it is no view of the Knights.
+    assert.equal(sides(list, 'Spread: Burned the mill -> Royal Knights (a courier)')['Royal Knights'], 'deed negative');
+    assert.equal(sides(list, 'Spread: Burned the mill -> Royal Knights (a bandit bragged)')['Royal Knights'], 'deed negative');
   }
   assert.deepEqual(titles(deeds[0], 'Spread: Burned the mill -> Royal Knights | Seen as: condemned'), ['Distrusted', 'deeds']);
   // A new view is that of the group it names, or of everybody.
@@ -171,6 +173,7 @@ test('groups that see one deed in different ways keep their own side, however wo
   assert.deepEqual(sides([praise, blame]), { 'Arlam villagers': 'deed mixed', 'Black Fang bandits': 'deed positive', 'Royal Knights': 'deed negative' });
   assert.deepEqual(sides([blame, praise]), { 'Arlam villagers': 'deed mixed', 'Royal Knights': 'deed negative', 'Black Fang bandits': 'deed positive' });
   assert.deepEqual(sides(blame, praise), { 'Arlam villagers': 'deed negative', 'Royal Knights': 'deed negative', 'Black Fang bandits': 'deed positive' });
-  // Different groups on different sides are told of on both.
-  assert.deepEqual(lines([deeds]), [['Distrusted', 'deeds', 'good Respected', 'good deeds']]);
+  // What bandits admire is no fame. Different groups of ordinary people on different sides are told of on both.
+  assert.deepEqual(lines([deeds]), [['Distrusted', 'deeds']]);
+  assert.deepEqual(lines([deeds.map(line => line.replace('Black Fang bandits', 'Costuul townsfolk'))]), [['Distrusted', 'deeds', 'good Respected', 'good deeds']]);
 });

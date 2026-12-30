@@ -31,6 +31,8 @@ function keyed(list) {
   }
   return map;
 }
+// What a group calls the player is one thing: its words, and whether they are kind, never come from two.
+const WHOLE = new Set(['nickname']);
 // had: with that reply, was: without it, now: as it stands after the player's own changes.
 export function takeBack(had, was, now) {
   if (same(had, now)) return was;
@@ -50,7 +52,7 @@ export function takeBack(had, was, now) {
   if (isRecord(had) && isRecord(was) && isRecord(now)) {
     const out = {};
     for (const key of new Set([...Object.keys(now), ...Object.keys(was)])) {
-      const value = takeBack(had[key], was[key], now[key]);
+      const value = WHOLE.has(key) && !same(had[key], now[key]) && !same(had[key], was[key]) ? now[key] : takeBack(had[key], was[key], now[key]);
       if (value !== undefined) out[key] = value;
     }
     return out;
@@ -61,7 +63,7 @@ export function takeBack(had, was, now) {
 function changes(had, was) {
   if (isRecord(had) && isRecord(was)) {
     const out = { had: {}, was: {} };
-    for (const key of new Set([...Object.keys(had), ...Object.keys(was)])) if (!same(had[key], was[key])) { const part = changes(had[key], was[key]); if (part.had !== undefined) out.had[key] = part.had; if (part.was !== undefined) out.was[key] = part.was; }
+    for (const key of new Set([...Object.keys(had), ...Object.keys(was)])) if (!same(had[key], was[key])) { const part = WHOLE.has(key) ? { had: had[key], was: was[key] } : changes(had[key], was[key]); if (part.had !== undefined) out.had[key] = part.had; if (part.was !== undefined) out.was[key] = part.was; }
     return out;
   }
   if (!Array.isArray(had) || !Array.isArray(was)) return { had, was };

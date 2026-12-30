@@ -27,14 +27,14 @@ test('A new chat asks once what people already know; any answer settles it, the 
   assert.match(asked, /write down what groups already know or say about Subaru/);
   assert.match(asked, /never one person \(how one person feels belongs in Bonds\)/);
   assert.match(asked, /A Bounty is a price on Subaru, never one on anybody else/);
-  assert.ok(asked.length < 1720, asked.length);
+  assert.ok(asked.length < 2400, asked.length);
   assert.equal(famePrompt(empty, { user: 'Subaru', tracking: false }), '');
   for (const line of ['Unknown', 'Unknown.', 'None', 'Deed: none', 'No one has heard of him yet']) assert.equal(story([line]).started, true, line);
   const template = asked.match(/<Fame_Update>\n([\s\S]*?)<\/Fame_Update>/)[1].trim().split('\n');
   assert.deepEqual([story(template).started, story(template).records], [false, []]);
   const settled = famePrompt(story(['Unknown']), { user: 'Subaru' });
   assert.match(settled, /No group has heard of Subaru yet, so strangers know nothing/);
-  assert.ok(settled.length < 1720, settled.length);
+  assert.ok(settled.length < 2400, settled.length);
 });
 
 test('A deed reaches the group that heard it, and only that group; another hears it when someone carries it there', () => {

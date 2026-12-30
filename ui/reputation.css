@@ -266,6 +266,9 @@
 
 /* Header: your name, the audience menu and Recognition on one line. */
 .rp-header{align-items:center}
+/* Where the row is too narrow for all three, the buttons move below; the names keep their room. */
+.rp-header>.rp-audience-heading{flex:1 1 300px}
+.rp-header>.rp-toolbar-actions{margin-left:auto}
 .rp-header .rp-person-symbol{margin-top:0;width:46px;height:46px}
 .rp-header-name{display:flex;align-items:center;gap:8px;font:700 1.3rem/1.35 var(--heading);margin:0;overflow-wrap:anywhere}
 .rp-seen-by{display:flex;align-items:center;flex-wrap:wrap;gap:4px 9px;font-size:.875rem;color:var(--rp-muted)}
@@ -344,3 +347,27 @@
 .rp-detail-history .w-log{grid-template-columns:minmax(0,1fr)}
 .rp-header+.rp-across{margin-top:22px}
 .rp-header+.reputation-tabs{margin-top:22px}
+
+/* The whole world, and what people call you. */
+.rp-world{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 18px;margin:0 0 22px;padding:13px 16px;border:1px solid var(--rp-border);border-radius:10px;background:#13283c}
+.rp-header+.rp-world{margin-top:22px}
+.rp-world.is-active{border-color:#efd29366;background:linear-gradient(130deg,#f2cf790f,transparent 80%),#152a3e}
+.rp-world-view{display:grid;gap:3px;flex:1 1 320px;min-width:0;padding:0;border:0;background:none;color:var(--text);text-align:left}
+button.rp-world-view{cursor:pointer}
+.rp-world-view>strong{display:flex;align-items:flex-start;gap:7px;font-size:.875rem}
+.rp-world-view .icon{width:15px;height:15px;margin-top:3px;color:var(--rp-muted)}
+.rp-world-line{font-size:.8125rem;line-height:1.6;color:#9fb3c6;overflow-wrap:anywhere}
+.rp-world-line>span{margin-right:6px}
+.rp-world-line>.is-fame{color:var(--rp-fame)}
+.rp-world-line>.is-infamy{color:var(--rp-infamy)}
+.rp-called{display:flex;align-items:center;gap:2px;min-width:0;font-size:.8125rem;line-height:1.6;color:var(--rp-muted)}
+.rp-called>span{min-width:0;overflow-wrap:anywhere}
+.rp-called>.rp-text-button{font-size:.8125rem}
+.rp-across-nickname{font-size:.8125rem;color:#c9d6e2;overflow-wrap:anywhere}
+
+/* Two cards for criminals, four for an organization. */
+.rp-summary-grid.has-2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.rp-summary-grid.has-4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.rp-impacts{display:flex;flex-wrap:wrap;gap:0 7px}
+@container reputation (max-width:1000px){.rp-summary-grid.has-4{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container reputation (max-width:560px){.rp-summary-grid>.is-standing{grid-column:1 / -1}}

@@ -191,3 +191,18 @@ test('Notebook: a truth the swiped reply filed away or wrote goes back, the play
   // Paused, nothing is taken back.
   assert.equal(notebookOf({ ...values, 'notebook.tracking': false }, read([first]), { user }).truths[0].past, true);
 });
+
+test('Fame & Infamy: a nickname the player wrote stays as they meant it when the reply before it is taken back', () => {
+  const group = nickname => [{ id: 'g', name: 'Arlam villagers', kind: 'place', description: '', ...(nickname ? { nickname } : {}) }], hero = { text: 'the Hero', good: true, weight: 25, at: 2 }, butcher = { text: 'the Butcher', good: false, weight: 40, at: 4 };
+  const back = (had, was, now) => takeBack(had, was, now)[0].nickname;
+  // They call it bad, and the reply that made them bad goes: the word was meant badly all the same.
+  assert.deepEqual(back(group(butcher), group(hero), group({ text: 'the Mill Burner', good: false, weight: 40 })), { text: 'the Mill Burner', good: false, weight: 40 });
+  assert.deepEqual(back(group(butcher), group(hero), group(butcher)), hero);
+  assert.equal(back(group(hero), group(null), group(hero)), undefined);
+  // The same through a note as it is written when the player saves.
+  const values = { ...freshChatState().values, 'reputation.audiences': group(hero) }, replies = [at(1, K('f', 'a')), at(3, K('f', 'b'))];
+  const patch = takeReplies(values, 'reputation', replies, list => ({ 'reputation.audiences': group(list.length > 1 ? butcher : hero), 'reputation.records': [] }));
+  assert.deepEqual(patch['reputation.before'].values, { 'reputation.audiences': { had: [{ id: 'g', nickname: butcher }], was: [{ id: 'g', nickname: hero }] } });
+  const saved = { ...values, ...patch, 'reputation.audiences': group(butcher) };
+  assert.deepEqual(sinceLast(saved, 'reputation', replies.slice(0, 1))['reputation.audiences'][0].nickname, hero);
+});

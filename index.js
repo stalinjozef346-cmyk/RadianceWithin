@@ -17,6 +17,7 @@ import { attachWorld } from './native-world.js';
 import { attachBonds } from './native-bonds.js';
 import { attachAbilities } from './native-abilities.js';
 import { attachReputation } from './native-reputation.js';
+import { textAsKept, textToKeep } from './ui/reputation-model.js';
 import { attachSeeds } from './native-seeds.js';
 import { attachBody } from './native-body.js';
 import { attachQuests } from './native-quests.js';
@@ -139,12 +140,12 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
     return moves.has(key) ? null : key;
   }
   const storage = {
-    getItem: key => { const at = physicalKey(key); return at === null ? null : hostWindow.localStorage.getItem(at); },
+    getItem: key => { const at = physicalKey(key); return at === null ? null : textAsKept(hostWindow.localStorage.getItem(at)); },
     setItem: (key, value) => {
       if (waitingMoves().size) retryWaitingMoves();
       const at = physicalKey(key);
       if (at === null) throw new Error('Browser storage is full: a renamed chat’s Radiance workspace is still waiting to move away from this name.');
-      hostWindow.localStorage.setItem(at, value);
+      hostWindow.localStorage.setItem(at, textToKeep(value));
     },
   };
   // A chat whose workspace was never saved runs on the defaults the workspace shows for it,

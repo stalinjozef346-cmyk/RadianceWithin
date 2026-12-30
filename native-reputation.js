@@ -6,7 +6,7 @@
 // the workspace reads the active transcript, so swipes, edits and deleted
 // replies count as shown.
 import { admirersOf } from './ui/infamy.js';
-import { famePrompt, fameReplyEntries, namesIn, parseFameReply, projectFame } from './ui/reputation-tracking.js';
+import { famePrompt, fameReplyEntries, namesIn, parseFameReply, projectFame, sidesOpen } from './ui/reputation-tracking.js';
 import { bondsTracked } from './ui/bonds-model.js';
 import { rivalNames } from './ui/rivals-tracking.js';
 import { questsTracked } from './ui/quest-tracking.js';
@@ -14,6 +14,7 @@ import { abilitiesTracking } from './native-abilities.js';
 import { storyTime } from './native-story-time.js';
 import { hiddenMark, isStoryReply } from './ui/reply-blocks.js';
 import { attachStorySlot } from './native-story-slot.js';
+import { createGroupReader } from './native-group-lore.js';
 import { PRONOUNS_KEY, storyPronouns } from './story-language.js';
 import { sinceLast } from './ui/last-reply.js';
 import { namesOf } from './ui/story-names.js';
@@ -52,8 +53,8 @@ export const absorbedTail = values => ({ index: Number.isSafeInteger(values?.['r
 const list = value => Array.isArray(value) ? value : [];
 const publicName = values => { const name = typeof values?.['reputation.subjectName'] === 'string' ? values['reputation.subjectName'].trim() : ''; return name && name !== '{user}' ? name.slice(0, 80) : ''; };
 
-export function attachReputation({ getContext, currentScope, storage, isReleaseSelected }) {
-  const read = createFameReader();
+export function attachReputation({ getContext, currentScope, storage, isReleaseSelected, importWorldInfo }) {
+  const read = createFameReader(), lorebooks = createGroupReader(getContext, importWorldInfo);
   function values(scope) {
     if (!scope || currentScope() !== scope) return null;
     try { const v = JSON.parse(storage.getItem(scope))?.values; return v && typeof v === 'object' ? v : null; } catch { return null; }
@@ -69,11 +70,11 @@ export function attachReputation({ getContext, currentScope, storage, isReleaseS
     const time = storyTime(v, chat, skip, user);
     return projectFame({ audiences: v['reputation.audiences'], records: v['reputation.records'] }, fameTracking(v) ? found.replies : [], {
       absorbed: v['reputation.absorbed'], tail: absorbedTail(v), playerNames: [user, publicName(v)], people: peopleOf(v, found.people), currencies: list(v['world.currencies']),
-      filled: typeof v['reputation.filled'] === 'boolean' ? v['reputation.filled'] : null, timeAt: time.timeAt, placeAt: time.placeAt, admirers: admirers(v), turns: list(v['reputation.turns']) });
+      filled: typeof v['reputation.filled'] === 'boolean' ? v['reputation.filled'] : null, now: time.now, timeAt: time.timeAt, placeAt: time.placeAt, admirers: admirers(v), turns: list(v['reputation.turns']) });
   }
   // What each reply did, read anew only once something it is told from is another: not for a message of
   // yours, for the start of a reply, or for one that says nothing about it.
-  let kept = { from: [], turns: [] };
+  let kept = { from: [], turns: [] }, lore = { scope: null, found: {} };
   function turnsOf(v, saved, chat, user) {
     const { replies, people } = read(chat), time = storyTime(v, chat, -1, user);
     const from = [saved, user, admirers(v), ...people, ...replies.flatMap(({ key, ops, index, hidden }) => [key, ops, index, hidden, time.timeAt(index), time.placeAt(index)])];
@@ -82,23 +83,27 @@ export function attachReputation({ getContext, currentScope, storage, isReleaseS
   }
   // What people know as this reply should see it. A swipe or regeneration
   // replaces the last reply, so that reply's own update does not count yet.
-  function promptFor(scope, type) {
+  async function promptFor(scope, type) {
     const v = values(scope);
     if (!fameOn(v)) return null;
     const chat = getContext().chat;
     const last = Array.isArray(chat) ? chat.length - 1 : -1;
     const skip = ['swipe', 'regenerate'].includes(type) && chat?.[last]?.is_user === false ? last : -1;
     const user = userName();
-    return famePrompt(fameOf(v, chat, skip, user), { user, tracking: fameTracking(v), bonds: bondsTracked(v), quests: questsTracked(v), abilities: abilitiesTracking(v), alias: publicName(v), currencies: list(v['world.currencies']), notices: Object.values(nameNotices(v)).includes(true) });
+    const view = fameOf(v, chat, skip, user), names = fameTracking(v) ? sidesOpen(view, { guessed: true }) : [];
+    // What an organization is stands in its lorebook entry, read while nothing says which side it is on.
+    const found = names.length ? await lorebooks.read(names) : {};
+    lore = { scope, found };
+    return famePrompt(view, { user, tracking: fameTracking(v), bonds: bondsTracked(v), quests: questsTracked(v), abilities: abilitiesTracking(v), alias: publicName(v), currencies: list(v['world.currencies']), lore: found, notices: Object.values(nameNotices(v)).includes(true) });
   }
   const slot = attachStorySlot({ getContext, currentScope, isReleaseSelected, name: SLOT, isOn: enabled, write: promptFor });
   return {
     // Fame & Infamy updates in the active transcript, for the workspace to show.
     // `times` and `places` hold the story time and place at each reply that reported something.
     read() {
-      const chat = getContext().chat, { replies, people } = read(chat), v = values(currentScope()), times = {}, places = {}, time = fameOn(v) && replies.length ? storyTime(v, chat, -1, userName()) : null;
+      const chat = getContext().chat, { replies, people } = read(chat), v = values(currentScope()), times = {}, places = {}, time = fameOn(v) ? storyTime(v, chat, -1, userName()) : null;
       if (time) for (const reply of replies) if (!(reply.index in times)) { times[reply.index] = time.timeAt(reply.index); places[reply.index] = time.placeAt(reply.index); }
-      return { replies, people, latest: Array.isArray(chat) ? chat.length : 0, user: userName(), admirers: admirers(v), times, places };
+      return { replies, people, latest: Array.isArray(chat) ? chat.length : 0, user: userName(), admirers: admirers(v), times, places, now: time?.now ?? '', lore: lore.scope === currentScope() ? lore.found : {} };
     },
     // What each reply did to the player's name, by the message's number; null while both notices are off.
     turns() {
@@ -112,6 +117,6 @@ export function attachReputation({ getContext, currentScope, storage, isReleaseS
       return byReply;
     },
     refresh: slot.refresh,
-    dispose: slot.dispose,
+    dispose() { slot.dispose(); lorebooks.dispose(); },
   };
 }

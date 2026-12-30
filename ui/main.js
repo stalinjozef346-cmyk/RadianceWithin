@@ -302,7 +302,7 @@ function render(){
  storyMissed=false;
  tokenPopover.reset();
  const tab=tabs.find(item=>item.id===state.activeTab)||tabs[0],scroll=window.scrollY;
- const focused=captureControlFocus(app),returnFocus=dialog.open?captureControlFocus(app,lastFocus):null,navScroll=document.querySelector('.nav-scroll')?.scrollTop||0;
+ const focused=captureControlFocus(app),returnFocus=dialog.open?captureControlFocus(app,lastFocus):null,navScroll=document.querySelector('.nav-scroll')?.scrollTop||0,rowScroll=document.querySelector('.rp-across-list')?.scrollLeft||0;
  document.body?.setAttribute('data-view',closed?'closed':tab.id);
  if(closed){app.innerHTML=`<main class="closed-workspace" id="page-content"><div class="closed-card"><div class="brand-mark">${icon('spark')}</div><div class="eyebrow">Radiance Within</div><h1>Your workspace is saved.</h1><p>Your settings are right here when the next story calls.</p><button class="btn btn-primary" data-action="reopen">${icon('layers')}Back to workspace</button><button class="btn" data-action="export">${icon('download')}Export settings</button><p class="rail-note">Saved in this browser</p></div></main>`;document.title='Radiance Within · Saved';return;}
  // What you are still typing stays when a reply or a finished import redraws the page.
@@ -318,6 +318,8 @@ function render(){
  draw(app,`<div class="app-shell">${renderSidebar()}<div class="main-shell" ${sidebarOpen?'inert':''}>${renderToolbar()}<main class="content-wrap" id="page-content" tabindex="-1">${renderPageHeader(tab)}${renderReleaseBanner()}${body}${away||!on?'':renderStoryReports(tab.id,state)}<footer class="content-footer"><span class="save-state ${dirty?'dirty':'saved'}">${icon(dirty?'clock':'check')}<span id="save-caption">${saveCaption()}</span></span><span>Built on Megumin Suite v11.5 · <a href="${UPSTREAM}" target="_blank" rel="noreferrer">Source & credits</a></span></footer></main></div></div>`);
  document.title=`${tab.title} · Radiance Within`;
  const nav=document.querySelector('.nav-scroll');if(nav)nav.scrollTop=navScroll;
+ // The groups on the Fame & Infamy page stand in one long row: it stays where you moved it to.
+ const row=rowScroll&&document.querySelector('.rp-across-list');if(row)row.scrollLeft=rowScroll;
  for(const draft of drafts){const el=app.querySelector(`[data-keep-draft][name="${draft.name}"]`);if(el&&el.defaultValue===draft.was)el.value=draft.value;}
  window.scrollTo(0,scroll);restoreControlFocus(app,focused);
  if(returnFocus)lastFocus=restoreControlFocus(app,returnFocus,false)||lastFocus;

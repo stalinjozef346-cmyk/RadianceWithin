@@ -2,6 +2,7 @@
 // it is. These validators enforce the declared knowledge boundaries for records
 // you write and for those the story reports (see reputation-tracking.js).
 import { isPlace } from './message-place.js';
+import { FAME_TITLES, INFAMY_TITLES, SIDES, WEIGHTS as weights, deedSide, fading, isOrganization, isWorld, normalizeNickname, scoresOf, sideOf, standingLabel, titleRank, worldStanding } from './renown.js';
 import { withAlso } from './story-names.js';
 const metadata = entries => Object.freeze(entries.map(entry => Object.freeze(entry)));
 export const RECORD_KINDS = metadata([
@@ -26,6 +27,12 @@ export const REPUTATION_LIMITS = Object.freeze({
   totalChars: 1000000, log: 8,
 });
 
+// An extraordinary deed as it stands in the browser's storage. Versions before 0.6.24 know no weight above "major" and
+// would refuse the whole workspace of the chat, not only that deed: for them it is a major one.
+const EXTRAORDINARY = '"significance":"legendary"', KEPT_AS = '"significance":"major","extraordinary":true';
+export const textToKeep = text => typeof text === 'string' ? text.replaceAll(EXTRAORDINARY, KEPT_AS) : text;
+export const textAsKept = text => typeof text === 'string' ? text.replaceAll(KEPT_AS, EXTRAORDINARY) : text;
+
 const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value)
   && [Object.prototype, null].includes(Object.getPrototypeOf(value));
@@ -37,7 +44,6 @@ const channels = new Set(CHANNELS.map(item => item.id));
 const credibleSources = new Set(['witness', 'evidence', 'official']);
 const certainties = new Set(['confirmed', 'unverified', 'disputed', 'debunked']);
 const impacts = new Set(['positive', 'negative', 'mixed', 'neutral']);
-const weights = Object.freeze({ minor: 4, notable: 12, major: 25 });
 const significances = new Set(Object.keys(weights));
 
 function reject(message, strict) { if (strict) throw new TypeError(message); return null; }
@@ -71,7 +77,9 @@ export function normalizeReputationAudiences(value, { strict = false } = {}) {
     const kind = enumValue(item.kind, new Set(['place', 'faction', 'circle']), `${path} kind`, strict);
     const description = text(own(item, 'description') ? item.description : '', REPUTATION_LIMITS.description, `${path} description`, strict);
     if (!recordId || name === null || !kind || description === null) continue;
-    result.push(withAlso({ id: recordId, name, kind, description }, item.also, REPUTATION_LIMITS.name)); ids.add(recordId);
+    // side: lawful, criminal or neither, and whether the player said so. nickname: what a settlement calls the player.
+    const nickname = normalizeNickname(item.nickname);
+    result.push(withAlso({ id: recordId, name, kind, description, ...(SIDES.includes(item.side) ? { side: item.side, ...(item.sideBy === 'you' ? { sideBy: 'you' } : {}) } : {}), ...(nickname ? { nickname } : {}) }, item.also, REPUTATION_LIMITS.name)); ids.add(recordId);
   }
   return result;
 }
@@ -105,7 +113,7 @@ function normalizeProfile(value, strict) {
   const relation = text(value.relation, 240, 'Public connection or role', strict, true);
   const organization = text(own(value, 'organization') ? value.organization : '', REPUTATION_LIMITS.name, 'Organization', strict);
   if (!type || name === null || relation === null || organization === null) return null;
-  return { type, name, relation, ...(organization ? { organization } : {}) };
+  return { type, name, relation, ...(organization ? { organization, ...(SIDES.includes(value.side) ? { side: value.side } : {}) } : {}) };
 }
 function normalizeRecord(item, audiences, strict) {
   if (!isRecord(item)) return reject('Each reputation update must be a record.', strict);
@@ -144,6 +152,8 @@ function normalizeRecord(item, audiences, strict) {
   const result = { id: recordId, eventId, kind, title, summary, storyDate, audienceIds: recipientIds, reported: true, attribution, certainty, impact, significance, source };
   if (kind === 'bounty') { const bounty = normalizeBounty(item.bounty, strict); if (!bounty) return null; result.bounty = bounty; }
   if (kind === 'profile') { const profile = normalizeProfile(item.profile, strict); if (!profile) return null; result.profile = profile; }
+  // What ordinary people make of it, whatever this audience thinks: 'good', 'bad', or nothing said.
+  if (['deed', 'rumor', 'news'].includes(kind) && ['good', 'bad'].includes(item.public)) result.public = item.public;
   // Added by the story, in which message, and what changed since.
   if (item.by === 'story') result.by = 'story';
   if (isPlace(item.at) && item.at !== 0) result.at = item.at;
@@ -199,18 +209,18 @@ export function getActiveReputationAudience(state) {
   return audiences.find(item => item.id === selected) || audiences[0] || null;
 }
 const recognitionLabel = score => score >= 70 ? 'Famous here' : score >= 40 ? 'Well known' : score >= 15 ? 'Known locally' : score > 0 ? 'Known to a few' : 'Unknown here';
-// Fame and Infamy have a title for each step of their score.
-export const FAME_TITLES = Object.freeze(['No acclaim recorded', 'Appreciated', 'Respected', 'Celebrated', 'Renowned']);
-export const INFAMY_TITLES = Object.freeze(['No notoriety recorded', 'Questioned', 'Distrusted', 'Notorious', 'Widely condemned']);
-export const titleRank = score => score >= 70 ? 4 : score >= 40 ? 3 : score >= 15 ? 2 : score > 0 ? 1 : 0;
-const fameLabel = score => FAME_TITLES[titleRank(score)], infamyLabel = score => INFAMY_TITLES[titleRank(score)];
-// What one record adds to the fame, or the infamy, of every group it reached. A deed that divides a group counts
-// for neither: half for each once gave one evil deed both titles.
-const deedWeight = (record, impact) => record.kind === 'deed' && record.impact === impact ? weights[record.significance] : 0;
-export const deedFame = record => deedWeight(record, 'positive');
-export const deedInfamy = record => deedWeight(record, 'negative');
+const WORLD_RECOGNITION = 'Known everywhere';
 
-export function reputationView(state, audienceId = '') {
+// Every report of the chat, for what one audience thinks and for the world: checked once for all of them.
+// now: the story time, for what has faded since.
+export function standings(audiences, records, now = '') {
+  const fade = fading(records, now);
+  let world = null;
+  return { fade, of: audience => scoresOf(records, audience, fade), get world() { return world ??= worldStanding(audiences, records, fade); },
+    // What the settlements that make the world's opinion know best, biggest first.
+    get best() { const ids = new Set(Object.values(this.world.places).flat().map(group => group.id)); return records.filter(record => record.kind === 'deed' && record.impact !== 'neutral' && record.audienceIds.some(id => ids.has(id))).sort((a, b) => weights[b.significance] - weights[a.significance]).map(record => record.title); } };
+}
+export function reputationView(state, audienceId = '', now = state?.host?.reputation?.now ?? '') {
   const audiences = getReputationAudiences(state);
   const audience = audienceId ? audiences.find(item => item.id === audienceId) || null : getActiveReputationAudience(state);
   // Apply reach and reporting before recovery limits, duplicate checks or
@@ -218,19 +228,18 @@ export function reputationView(state, audienceId = '') {
   const raw = state?.values?.['reputation.records'];
   const reached = audience && Array.isArray(raw) ? raw.filter(item =>
     isRecord(item) && item.reported === true && Array.isArray(item.audienceIds) && item.audienceIds.includes(audience.id)) : [];
-  const records = normalizeReputationRecords(reached, audiences);
+  const records = normalizeReputationRecords(reached, audiences), every = normalizeReputationRecords(Array.isArray(raw) ? raw : [], audiences), ids = new Set(every.flatMap(item => item.audienceIds.includes(audience?.id) ? [item.id] : []));
+  const whole = records.every(item => ids.has(item.id)) ? every : [...every.filter(item => !item.audienceIds.includes(audience.id) && !records.some(own => own.id === item.id)), ...records];
+  return audienceView(audiences, audience, records, standings(audiences, whole, now));
+}
+// One audience's view of the player. records: the checked reports that reached it. all: standings() of the chat.
+export function audienceView(audiences, audience, records, all) {
   const byKind = Object.fromEntries(RECORD_KINDS.map(item => [item.id, records.filter(record => record.kind === item.id)]));
-  let fameScore = 0, infamyScore = 0, fameDeeds = 0, infamyDeeds = 0;
-  for (const record of byKind.deed) {
-    fameScore += deedFame(record);
-    infamyScore += deedInfamy(record);
-    if (record.impact === 'positive') fameDeeds++;
-    if (record.impact === 'negative') infamyDeeds++;
-  }
-  fameScore = Math.min(100, fameScore); infamyScore = Math.min(100, infamyScore);
-  const eventWeights = new Map();
-  for (const record of records.filter(item => item.certainty === 'confirmed' && item.attribution === 'identified')) eventWeights.set(record.eventId, Math.max(eventWeights.get(record.eventId) || 0, weights[record.significance]));
-  const recognitionScore = Math.min(100, [...eventWeights.values()].reduce((sum, weight) => sum + weight, 0));
+  const scores = audience ? all.of(audience) : { fame: 0, infamy: 0, standing: 0, recognition: 0, events: 0 }, isAll = !!audience && isWorld(audience);
+  // The public is the whole world: a report that reached it is no title yet.
+  const fameScore = isAll ? all.world.fame : scores.fame, infamyScore = isAll ? all.world.infamy : scores.infamy;
+  const side = audience ? sideOf(audience) : '', sides = audience ? byKind.deed.map(record => deedSide(record, audience)) : [];
+  const recognitionScore = scores.recognition;
   const hasUnconfirmedReports = records.some(item => ['unverified', 'disputed'].includes(item.certainty));
   const activeBounties = byKind.bounty.filter(item => item.bounty.status === 'active' && item.certainty === 'confirmed' && item.attribution === 'identified');
   const currencies = new Map();
@@ -241,10 +250,15 @@ export function reputationView(state, audienceId = '') {
   }
   return {
     audience, records, byKind, fameScore, infamyScore, recognitionScore,
-    recognitionLabel: recognitionScore === 0 && hasUnconfirmedReports ? 'Only unconfirmed reports' : recognitionLabel(recognitionScore), fameLabel: fameLabel(fameScore), infamyLabel: infamyLabel(infamyScore),
+    recognitionLabel: isAll && all.world.open ? WORLD_RECOGNITION : recognitionScore === 0 && hasUnconfirmedReports ? 'Only unconfirmed reports' : recognitionLabel(recognitionScore), fameLabel: FAME_TITLES[titleRank(fameScore)], infamyLabel: INFAMY_TITLES[titleRank(infamyScore)],
     // What each title rests on, for the line under it: counts of confirmed
     // deeds and of distinct confirmed public events known to this audience.
-    fameDeeds, infamyDeeds, recognitionEvents: eventWeights.size,
+    fameDeeds: sides.filter(item => item === 'fame').length, infamyDeeds: sides.filter(item => item === 'infamy').length, recognitionEvents: scores.events,
+    // side: 'lawful', 'criminal', 'neither' or '' for unknown. An organization has a standing with you of its own, and
+    // criminals only that. quiet: story days since anything notable. faded: how many titles that has cost.
+    side, isWorld: isAll, isOrganization: !!audience && isOrganization(audience), judges: side !== 'criminal', standingScore: scores.standing, standingLabel: standingLabel(scores.standing, scores.divided, byKind.deed.some(item => ['positive', 'negative'].includes(item.impact))),
+    likedDeeds: byKind.deed.filter(item => item.impact === 'positive').length, dislikedDeeds: byKind.deed.filter(item => item.impact === 'negative').length, quiet: all.fade.quiet, faded: all.fade.gone,
+    nickname: audience?.nickname?.text || '',
     activeBounties, bountyTotals: [...currencies.values()], publicProfile: byKind.profile,
     knownFeats: byKind.deed.slice().reverse().sort((a, b) => weights[b.significance] - weights[a.significance]),
     buzzCount: [...byKind.rumor, ...byKind.news].filter(item => ['unverified', 'disputed'].includes(item.certainty)).length,

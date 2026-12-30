@@ -50,7 +50,9 @@ test('smiles, admirers, children and tea need the people of a place, where the s
 test('public ties: admired, only known, known to the world, or dividing people', () => {
   const tie = (as, group = 'Arlam villagers') => `Known as: Squire | Type: connection | Organization: House Astrea${seen(group, as)}`;
   assert.deepEqual(texts([tie('neutral')], HOME), [['The Arlam villagers recognize you as an associate of House Astrea.']]);
-  assert.deepEqual(texts([tie('neutral', 'The public')]), [['The world knows you work for House Astrea.']]);
+  // The world knows of it once it knows you: before that, the public is the people around.
+  assert.deepEqual(texts([tie('neutral', 'The public')]), [['The people who were there recognize you as an associate of House Astrea.']]);
+  assert.deepEqual(texts([`Deed: Slew the dragon${seen('Arlam villagers', 'admired')} | Weight: legendary | Source: Petra`, tie('neutral', 'The public')]).at(-1), ['The world knows you work for House Astrea.']);
   assert.deepEqual(lines([tie('divisive')]), []);
   assert.deepEqual(lines([tie('condemned')]), [['tie']]);
   assert.deepEqual(lines([`Known as: Butler | Type: occupation${seen('Arlam villagers', 'neutral')}`]), []);
@@ -104,5 +106,5 @@ test('no men’s line for a girl under 18, however the persona says her age, and
 test('who is behind a bounty is asked for only while a notice needs it', () => {
   const known = view([deed('Saved the children')]);
   assert.match(famePrompt(known, { notices: true }), /Bounty: [^\n]*\| Side: lawful, or criminals and enemies/);
-  assert.doesNotMatch(famePrompt(known), /Side:/);
+  assert.doesNotMatch(famePrompt(known), /Bounty: [^\n]*Side:/);
 });

@@ -15,7 +15,9 @@ Show who knows each entry, its named source, how it spread, story date and certa
 ```js
 'reputation.subjectName': '{user}'
 'reputation.activeAudienceId': 'northbridge'
-'reputation.audiences': [{ id, name, kind: 'place' | 'faction' | 'circle', description }]
+'reputation.audiences': [{ id, name, kind: 'place' | 'faction' | 'circle', description,
+  side: 'lawful' | 'criminal' | 'neither', sideBy: 'you',        // optional; sideBy only where the player chose it
+  nickname: { text, good, weight, why, at, for } }]              // optional; see "Nicknames"
 'reputation.records': [{
   id, eventId, kind: 'deed' | 'rumor' | 'news' | 'bounty' | 'profile',
   title, summary, storyDate, audienceIds: [],
@@ -23,7 +25,8 @@ Show who knows each entry, its named source, how it spread, story date and certa
   attribution: 'identified' | 'alleged',
   certainty: 'confirmed' | 'unverified' | 'disputed' | 'debunked',
   impact: 'positive' | 'negative' | 'mixed' | 'neutral',
-  significance: 'minor' | 'notable' | 'major',
+  significance: 'minor' | 'notable' | 'major' | 'legendary',   // shown as Extraordinary
+  public: 'good' | 'bad',                                      // optional; deed, rumor and news only
   source: {
     kind: 'witness' | 'evidence' | 'official' | 'hearsay' | 'self',
     name, detail,
@@ -31,7 +34,7 @@ Show who knows each entry, its named source, how it spread, story date and certa
   },
   // Present only for the corresponding kind:
   bounty: { amount, currency, issuer, jurisdiction, terms, status: 'active' | 'paid' | 'withdrawn' | 'expired' },
-  profile: { type: 'occupation' | 'family' | 'connection', name, relation }
+  profile: { type: 'occupation' | 'family' | 'connection', name, relation, organization, side }
 }]
 ```
 
@@ -60,14 +63,32 @@ These rules validate declared evidence and disclosure metadata. They cannot prov
 
 ## Preview indices
 
-Derive scores separately for the selected audience. Confirmed deeds have local preview weights: minor 4, notable 12, major 25, capped at 100. Positive deeds add Fame; negative deeds add Infamy. Mixed (divisive) and neutral deeds add neither: until 0.6.16 a mixed deed added half to each, so one evil deed could bring both titles. The story is only offered admired, condemned and neutral, one side for a group. Keep both indices visible; they do not cancel one another. Rumors, news repeats, profiles and bounties do not add Fame or Infamy.
+Derive scores separately for the selected audience. Confirmed deeds have weights: minor 4, notable 12, major 25, legendary 40, capped at 100. Titles begin at 1, 15, 40 and 70. Mixed (divisive) and neutral deeds add nothing: until 0.6.16 a mixed deed added half to each side, so one evil deed could bring both titles. The story is only offered admired, condemned and neutral, one side for a group. Keep both indices visible; they do not cancel one another. Rumors, news repeats, profiles and bounties do not add Fame or Infamy.
 
 Recognition is a separate audience-local index from distinct confirmed public eventIds, using the same weights and maximum weight per event; it is not a percentage of the world population. Label levels 0 Unknown here, 1–14 Known to a few, 15–39 Known locally, 40–69 Well known, 70–100 Famous here. When confirmed recognition is zero but this audience has unverified or disputed reports (including uncertain bounty notices), show “Only unconfirmed reports” instead of “Unknown here”; the index remains zero. Debunked-only history does not create recognition. Explain the manual preview scoring briefly in the knowledge-rules help, without presenting it as a live tracker.
 
+## Good and bad, organizations, the whole world, fading and nicknames
+
+All of it is in `ui/renown.js`, without DOM or host. Nothing of it is written down: the scores are counted anew from the deeds and their dates.
+
+- **The public and an organization are two things.** `record.public` is how ordinary people judge the deed itself (the story's `To the public:`), `record.impact` is how the groups on the record see it. `deedSide(record, group)` gives the side a deed counts for at a group:
+  - Ordinary people of a place judge for themselves, by `impact`.
+  - An organization (`isOrganization`: every faction and circle, and a household or a building) goes by `public` when it is given. How it sees the deed is its **standing** with the player, `scoresOf(...).standing`, in the words of `standingLabel`.
+  - Criminals judge neither good nor bad. They have only a standing.
+  - What divides a group speaks for neither side.
+- **Lawful or criminal** (`sideOf`): the player's word on the page, then the story's line `Faction: name | Side: lawful, criminal or neither`, then the name itself (`sideByName`). While nothing says it, the prompt asks for that line and quotes what the lorebook says of the organization, up to 260 characters for at most four of them. `native-group-lore.js` finds the entry (`ui/group-lore.js`: the same name, a key, or a longer title that has it) and reads the books again only after one was changed or other books are linked.
+- **The whole world** (`worldStanding`) knows the player once `WORLD_AFTER` (5) settlements see them as Respected or Distrusted at least; its score is that of the fifth. Settlements (`isSettlement`) are villages, towns and cities, not organizations, parts of a town or some of its people. A legendary deed opens it at once, as soon as somebody knows who could tell: not criminals, a circle, a household, a crew, or an organization that wanted a bad deed done. Until then "the public" in a reply is the people of the place the story is at.
+- **Fading** (`fading`): every `FADE_DAYS` (30) story days without a notable deed cost every score one title, down to the first score of the title below. There is one clock for all groups, so travelling does not cost the first town its memory. What a legendary deed brought stays at the third title. Without story dates nothing fades. Fading brings no notice, and the deeds stay listed.
+- **Nicknames** (`nicknameDue`): the story writes `Nickname: … | Among: … | Why: …`. A settlement can give one from Respected or Distrusted on, and another one only for a greater deed than the last (`weight`) or after it has turned on the player. The whole world can give one while it knows the player. A place with a nickname of its own keeps it. `text: ''` means that the player took it away; `for` says what the group thought when the player wrote one that says the opposite. The prompt offers the line only while a group may give one, and asks people of that place to use a nickname when they speak to or about the player. Where a group has turned on the player in the same reply, the deed that `Why` speaks of decides whether the nickname is a kind one.
+- **People of an organization on its own line** (`THEIRS`: associates, leadership, inner circle), and those present in a gang's own house, are that organization, not somebody else who heard.
+- **Older stories:** a deed without `public` counts by `impact`, except that criminals no longer give Fame or Infamy. A reply from before 0.6.24 brings no notice about the whole world. An extraordinary deed is stored as `major` with a mark (`textToKeep`), so an older version still opens the chat.
+
 ## The notices under a reply
 
-- `ui/infamy.js` compares the records before and after each reply (`namesNow`, `turnLines`) and gives one line per thing that changed: `title`, `deeds`, `rumors`, `bounty`, `tie`. A line with `good: true` belongs to the green pane (`ui/fame-notice.js`), one without it to the red pane (`ui/infamy-notice.js`). Both panes are written by `paneOf`.
-- Only records with `attribution: 'identified'` count. `impact: 'negative'` is red, `'positive'` green, `'mixed'` brings none, and `'neutral'` only a tie. A title counts from the third one up (Distrusted, Respected), and only when it rises. A deed that becomes disputed is no new rumor.
+- `ui/infamy.js` compares the records before and after each reply (`namesNow`, `turnLines`) and gives one line per thing that changed: `title`, `world`, `nickname`, `deeds`, `rumors`, `bounty`, `tie`, `secret`. A line with `good: true` belongs to the green pane (`ui/fame-notice.js`), one without it to the red pane (`ui/infamy-notice.js`). Both panes are written by `paneOf`.
+- Only records with `attribution: 'identified'` count. What speaks for the player with ordinary groups is green, what speaks against them red (`speaksOf`); `'mixed'` brings none, and `'neutral'` only a tie. What criminals think brings no notice, and a public tie to them is red.
+- `secret` is a bad deed that only those know who wanted it done. It names them, and comes once.
+- A title is told as a rise only when it rises above what is left of it on that day, so one that faded and comes back is told again. A title counts from the third one up (Distrusted, Respected), and only when it rises. A deed that becomes disputed is no new rumor.
 - A bounty is green when `bounty.side` is `'enemies'`, otherwise red. The story says it with `Side:`; without that word the issuer's name decides (`sideOf` in `ui/reputation-tracking.js`), and an unknown issuer counts as the law.
 - A deed without `Seen as` is `'neutral'`: it is kept, but brings neither points nor a notice until the story says how people see it.
 - `SAYINGS` holds every wording with what it needs: `here` or `away` (whether the story's place at that reply names a group that heard), `place` (the group is one of a place), `wide` or `narrow` (the public, or three groups and more), `girls` or `men`, `warm` or `known` (an admired or an ordinary tie). The wording is the next that fits after the last one of the same kind, and its number is kept on the line as `say`. New wordings go at the end of a list, so kept numbers stay right.
