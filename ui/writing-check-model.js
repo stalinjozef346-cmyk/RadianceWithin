@@ -12,7 +12,7 @@
 // flatten a voice. Names, HUD and status lines, notices, sound words and OOC
 // replies are never read.
 
-import { isStoryText, readProse, squash, unspaced, words } from './story-prose.js';
+import { isStoryText, readProse, readsEnglish, squash, unspaced, words } from './story-prose.js';
 import { OWN_PHRASES, forPhrases, normalizeOwnPhrases, phraseFinder } from './own-phrases.js';
 export { isOocText, isStoryText, readProse } from './story-prose.js';
 
@@ -176,15 +176,8 @@ function nameWords(replies, names) {
   if (inside < 40 || capitals.length < inside * 0.16) for (const word of capitals) found.add(word);
   return found;
 }
-// The word lists below are English, and only read English. A terse chat ("*smirks, ears
-// twitching*") has few of the little words, so it takes signs of another language to say no.
-const ENGLISH = new Set("the and of to is his with it you she he that from for my your what not this are they them have been their there into out don't it's you're i'm just".split(' '));
-const OTHER = new Set('de la le les el los las que und der das ist nicht ein eine sie een het och att det inte som nie się jest jak na że il di che non per un une des est dans pas os um uma não ja ik van op zu den dem mit auf'.split(' '));
-function inEnglish(replies) {
-  const said = replies.flatMap(reply => [...reply.prose.narration, ...reply.prose.dialogue]).flatMap(words);
-  const own = said.filter(word => ENGLISH.has(word)).length, other = said.filter(word => OTHER.has(word) || /[^\x00-\x7f]/.test(word)).length;
-  return own * 1.5 >= other;
-}
+// The word lists below are English, and only read English.
+const inEnglish = replies => readsEnglish(replies.flatMap(reply => [...reply.prose.narration, ...reply.prose.dialogue]).flatMap(words));
 // Runs of words that return in three or more replies, each as long as it returns, taken
 // from a real reply. Without spaces between words, runs of characters.
 function repeatedRuns(read, { size, meant, named, glue }) {

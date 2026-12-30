@@ -7,6 +7,15 @@ export const words = text => String(text).toLowerCase().replace(/[’]/g, "'").m
 // Whether a text is written without spaces between words, as Japanese and Chinese are.
 export const unspaced = text => { const letters = String(text).match(/\p{L}/gu)?.length ?? 0; return letters > 0 && (String(text).match(/[\u3040-\u30ff\u3400-\u9fff]/g)?.length ?? 0) / letters > 0.4; };
 
+// Whether words (see above) are English ones. A terse text ("*smirks, ears twitching*") has few of
+// the little words, so it takes signs of another language (at least so many) to say no.
+const ENGLISH = new Set("the and of to is his with it you she he that from for my your what not this are they them have been their there into out don't it's you're i'm just".split(' '));
+const OTHER = new Set('de la le les el los las que und der das ist nicht ein eine sie een het och att det inte som nie się jest jak na że il di che non per un une des est dans pas os um uma não ja ik van op zu den dem mit auf'.split(' '));
+export function readsEnglish(said, least = 0) {
+  const own = said.filter(word => ENGLISH.has(word)).length, other = said.filter(word => OTHER.has(word) || /[^\x00-\x7f]/.test(word)).length;
+  return own * 1.5 >= other || other < least;
+}
+
 // ------------------------------------------------------------- markup --
 // Takes out ranges of a text, each leaving a line break.
 function cut(text, ranges) {

@@ -16,7 +16,7 @@ import { sinceLast } from './ui/last-reply.js';
 import { systemOn } from './ui/systems.js';
 import { isRivalPartner, rivalNameWords, rivalPlayerPartners } from './ui/rival-model.js';
 import { storyTime } from './native-story-time.js';
-import { hiddenMark, isStoryReply } from './ui/reply-blocks.js';
+import { hiddenMark, isStoryReply, namedInUpdates } from './ui/reply-blocks.js';
 import { hasNamed } from './ui/story-names.js';
 import { attachStorySlot } from './native-story-slot.js';
 
@@ -57,7 +57,7 @@ export function recurring(chat, names, skip = -1, players = []) {
   if (!seen.length) return [];
   for (let index = Math.max(0, chat.length - RECENT); index < chat.length; index++) {
     if (index === skip || !isStoryReply(chat[index]) || typeof chat[index].mes !== 'string') continue;
-    const text = chat[index].mes.slice(0, 100000).replace(/<!--[\s\S]*?-->/g, ' '), words = new Set(rivalNameWords(text));
+    const mes = chat[index].mes.slice(0, 100000), text = mes.replace(/<!--[\s\S]*?-->/g, ' ') + namedInUpdates(mes), words = new Set(rivalNameWords(text));
     // Japanese and Chinese run words together.
     const said = word => words.has(word) || (UNSPACED.test(word) && text.includes(word));
     for (const item of seen) if (item.all ? item.words.every(said) : item.words.some(said)) item.at.push(index);

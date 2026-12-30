@@ -11,7 +11,8 @@
 import { BLOCK_PLACEMENT, locateHiddenBlocks, plainWidth, replyKey, takenIn } from './reply-blocks.js';
 import { validEmbeddedPortrait } from './portrait-model.js';
 import { isPlayerName, sameItem, sameName } from './world-model.js';
-import { byShorterName, namedBlocks, nameBook } from './story-names.js';
+import { byShorterName, namedBlocks, nameBook, otherAlphabet } from './story-names.js';
+import { readsEnglish } from './story-prose.js';
 import { isPlace } from './message-place.js';
 import { bareRow, saysNoNews } from './loose-lines.js';
 
@@ -626,7 +627,9 @@ export function projectAbilities(items, replies, { absorbed = [], tail = null, p
       if (!op || typeof op.name !== 'string' || op.op === 'checked') continue;
       // Whoever knows an ability under a description knows it under their name.
       if (op.op === 'named') {
-        if (typeof op.to !== 'string' || isPlayer(op.name) || isPlayer(op.to)) continue;
+        if (typeof op.to !== 'string' || isPlayer(op.name)) continue;
+        // "Субару.Name: Subaru" is the player, who always knows.
+        if (isPlayer(op.to)) { if (otherAlphabet(op.name)) for (const item of view.items) item.knownBy = item.knownBy.filter(name => !sameName(name, op.name)); continue; }
         book.add(op.name, op.to);
         for (const item of view.items) {
           const n = item.knownBy.findIndex(name => sameName(name, op.name));
@@ -756,6 +759,8 @@ function abilityBlock(ability, user, full, latest = null) {
   if (ability.lore?.title) parts.push(`  Lorebook entry: "${ability.lore.title}"`);
   return [head, ...parts].join('\n');
 }
+// A foreign name alone says nothing ("Al Shamac"); one in another alphabet does.
+const inEnglish = ability => !otherAlphabet(ability.name) && readsEnglish(words(ABILITY_TEXT.map(([key]) => ability[key]).filter(Boolean).join(' ')), 3);
 // The whole text stays near ABILITY_LIMITS.prompt: full entries first, then one
 // line each, then a count of the rest.
 // body: whether Body State is tracked too, so a cost to the body is reported there as well.
@@ -784,10 +789,12 @@ export function abilitiesPrompt(view, { user = '', tracking = true, body = false
       ...report, `</Abilities_Update>-->`, `${parts} ${never} Otherwise leave the block out.`, '</Player_Abilities>'].join('\n');
   }
   const out = [`<Player_Abilities>`, `${who}'s own abilities: spells, barriers, auras, sword arts and other unique powers. Only ${who}'s abilities are listed; other characters' abilities are not tracked here.`, ''];
+  // Written down while the trackers still followed the language of the story; a few in one reply.
+  const abroad = [];
   let used = out.join('\n').length, shortened = 0, left = 0;
   for (const ability of items) {
     const full = abilityBlock(ability, who, true, latest);
-    if (!shortened && used + full.length < ABILITY_LIMITS.prompt) { out.push(full); used += full.length + 1; continue; }
+    if (!shortened && used + full.length < ABILITY_LIMITS.prompt) { out.push(full); used += full.length + 1; if (abroad.length < 3 && !inEnglish(ability)) abroad.push(ability); continue; }
     const short = abilityBlock(ability, who, false);
     if (used + short.length < ABILITY_LIMITS.prompt + 1500) { out.push(short); used += short.length + 1; shortened++; continue; }
     left++;
@@ -813,6 +820,7 @@ export function abilitiesPrompt(view, { user = '', tracking = true, body = false
     `</Abilities_Update>-->`,
     `- Seen by: go through everyone in the scene one by one and name each who could see, hear or feel it, silent bystanders too: from then on they know of it. Leave out only who could not notice: asleep, out of sight, or nothing of it showed.`,
     `- Changed accepts the same parts as Learned; write only the ones that changed. ${parts} Name a listed ability exactly as listed. Report Learned only when the story gives ${who} a new one. ${never}`,
+    ...(abroad.length ? [`- Not in English yet: ${abroad.map(ability => ability.name).join(', ')}. In this reply, also write ${abroad.length === 1 ? 'it' : 'each of them'} anew in English, with nothing else about it changed: Changed: ${abroad[0].name} | Name: its English name | Does: what it does, and so on for every part it has above.`] : []),
     ...(first ? [`- This time, also write one Learned line for each ability above that lacks a part, with the missing parts, and for each ability ${who} already has that is missing above: ${has}`] : []),
     ...(body ? [`- When a cost or drawback hurts or drains ${who}'s body, report that in Body_Update as well.`] : []),
   );

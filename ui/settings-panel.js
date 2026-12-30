@@ -12,7 +12,7 @@ function renderLanguageCard(state) {
   const language = storyLanguage(state.values[LANGUAGE_KEY]), listed = isListedLanguage(language), other = !listed || before !== null;
   const typed = !listed || (before !== null && language !== before) ? language : '';
   const options = LANGUAGES.map(item => `<option value="${esc(item.value)}"${!other && item.value === language ? ' selected' : ''}>${esc(item.label)}</option>`).join('');
-  return card('Story language', 'The language your story is written in, and how it refers to your character.', `<div class="form-grid">${
+  return card('Story language', 'The language your story is written in, and how it refers to your character. Trackers and everything else in the extension stay in English.', `<div class="form-grid">${
     field('Language', `<span class="select-wrap"><select name="storyLanguage">${options}<option value=""${other ? ' selected' : ''}>Another language…</option></select>${icon('down')}</span>`, !other && language === MIXED ? 'The narration follows the language you write in. In dialogue, each character speaks their own language.' : '')}${
     field('Your character’s pronouns', select(PRONOUNS_KEY, PRONOUNS, state))}${
     other ? field('Name of the language', `<input name="storyLanguageOther" maxlength="${LANGUAGE_LENGTH}" value="${esc(typed)}" autocomplete="off">`, typed ? '' : `${languageLabel(language)} is used until you type a name.`) : ''}</div>`, 'settings-language');

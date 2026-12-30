@@ -28,6 +28,12 @@ test('a name line is read, templates and non-names are not', () => {
   assert.ok(!isDescribed('Kadomon Risch') && !isDescribed('Old Tom'));
   assert.match(namingRule(['The big one', 'Rem'], 'Subaru'), /The big one\.Name: their name/);
   assert.equal(namingRule(['Rem'], 'Subaru'), '');
+  // The trackers are in English only: a name from before that, in another alphabet, is asked for once more.
+  const abroad = namingRule(['Лиана', 'Rem', '桜', 'Émile', 'Łucja', 'Лиана'], 'Subaru');
+  assert.match(abroad, /^Listed in another alphabet: Лиана, 桜\. In this reply, write each of them once as Лиана\.Name: their name in its usual English spelling/);
+  assert.match(namingRule(['The big one', 'Лиана'], 'Subaru'), /description so far: The big one\.[\s\S]*another alphabet: Лиана\./);
+  assert.doesNotMatch(namingRule(['старый сторож'], 'Subaru'), /description/);
+  assert.deepEqual(nameLine('Лиана.Name: Liana'), { name: 'Лиана', to: 'Liana' });
 });
 
 const first = reply(`<World_State>\nLoc: Market\nThe scarred merchant.Outfit: green apron\nThe scarred merchant.Mood: puzzled\n</World_State>\n<Bonds_Update>\nThe scarred merchant.Affection: +1 (polite)\n</Bonds_Update>\n<Colors_Update>\nThe scarred merchant = #E6A15C\n</Colors_Update>\n<Quests_Update>\nAccepted: Fetch crates | Type: Chore | From: The scarred merchant | Goal: Crates 0/2\n</Quests_Update>\n<Abilities_Update>\nLearned: Shamac | Type: Spell | Does: darkness | Known to: The scarred merchant\n</Abilities_Update>\n<Relations_Update>\nNew: The scarred merchant (merchant) & Raksha (his wife) | Married, steady | They keep a stall together | Subaru knows: no\n</Relations_Update>`, 1);

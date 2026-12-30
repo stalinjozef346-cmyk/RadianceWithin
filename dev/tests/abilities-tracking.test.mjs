@@ -311,3 +311,19 @@ test('Nobody, the player alone and words in brackets are no people who know', ()
   assert.deepEqual(known('Learned: Path to Ruin | Does: x', 'Revealed: Path to Ruin to no one', 'Revealed: Path to Ruin | Known to: nobody'), []);
   assert.match(abilitiesPrompt(told('Learned: Ember Ward | Does: x', 'Revealed: Ember Ward -> no one'), { user: 'Ari' }), /Who knows: only Ari/);
 });
+
+test('an ability written down in another language is asked for once more, in English', () => {
+  const first = 'Learned: Невидимая Рука | Type: Authority | Does: Невидимая рука бьёт или хватает | Pros: Никто не видит удара | Cost: Один раз за бой | Known to: only Ari';
+  const lines = [first, 'Learned: Al Shamac | Type: Spell | Does: Sends the target into another dimension | Cost: 10 Mana', 'Learned: Płomienna Lanca | Does: Ciska włócznię, która się nie gasi | Cost: dużo many', 'Learned: Café Trick | Does: Pulls a coin from behind an ear'];
+  const asked = view => abilitiesPrompt(view, { user: 'Ari' }).split('\n').filter(line => line.startsWith('- Not in English yet'));
+  const before = told(lines);
+  assert.equal(asked(before).length, 1);
+  assert.match(asked(before)[0], /yet: Невидимая Рука, Płomienna Lanca\. In this reply, also write each of them anew in English, with nothing else about it changed: Changed: Невидимая Рука \| Name: its English name/);
+  assert.equal(asked(told([lines[1], lines[3]])).length, 0, 'a foreign name in our letters, or one such word, is no other language');
+  assert.equal(abilitiesPrompt(before, { user: 'Ari', tracking: false }).includes('Not in English yet'), false);
+  const after = told(lines, ['Changed: Невидимая Рука | Name: Unseen Hand | Does: An unseen hand strikes or grabs | Pros: Nobody sees the blow | Cost: Once per fight', 'Changed: Płomienna Lanca | Name: Flame Lance | Does: Throws a lance that does not go out | Cost: a lot of mana']);
+  assert.deepEqual(after.items.map(item => item.name).sort(), ['Al Shamac', 'Café Trick', 'Flame Lance', 'Unseen Hand']);
+  assert.equal(asked(after).length, 0);
+  // Five of them are not all asked for at once.
+  assert.match(asked(told(['Рука', 'Нога', 'Глаз', 'Голос', 'Тень'].map(name => first.replace('Невидимая Рука', name))))[0], /yet: Рука, Нога, Глаз\. /);
+});

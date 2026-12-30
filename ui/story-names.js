@@ -112,10 +112,16 @@ export function byShorterName(people, said, nameOf = person => person.name) {
   const found = people.filter(person => !isDescribed(nameOf(person)) && nameWords(nameOf(person)).length < nameWords(said).length && sameOne(nameOf(person), said));
   return found.length === 1 ? found[0] : null;
 }
-// The rule for a prompt, only while somebody it lists is known by a description.
+// Words in another alphabet, from before the trackers were in English only: "Лиана", "桜".
+export const otherAlphabet = text => typeof text === 'string' && /[^\0-\u02ff\u1e00-\u218f]/.test(text) && /(?=\p{L})\P{Script=Latin}/u.test(text);
+// The rule for a prompt, only while somebody it lists is known by a description, or by a name in
+// another alphabet.
 export function namingRule(names, user) {
-  const who = [...new Set(names.filter(isDescribed))].slice(0, 6);
-  return who.length ? `Listed by a description so far: ${who.join(', ')}. As soon as the story has told ${user} what one of them is called, write it here once, such as ${who[0]}.Name: their name, and use that name in every block of this reply and from then on.` : '';
+  const all = [...new Set(names)], foreign = all.filter(otherAlphabet).slice(0, 6), who = all.filter(name => isDescribed(name) && !otherAlphabet(name)).slice(0, 6);
+  return [
+    who.length ? `Listed by a description so far: ${who.join(', ')}. As soon as the story has told ${user} what one of them is called, write it here once, such as ${who[0]}.Name: their name, and use that name in every block of this reply and from then on.` : '',
+    foreign.length ? `Listed in another alphabet: ${foreign.join(', ')}. In this reply, write each of them once as ${foreign[0]}.Name: their name in its usual English spelling, and use that one in every block of this reply and from then on.` : '',
+  ].filter(Boolean).join(' ');
 }
 // "Everyone present", "all who were in the room", "the whole room": whoever was in the scene, not
 // the whole world. A tracker asks who that was then (see castAt in native-story-time.js).

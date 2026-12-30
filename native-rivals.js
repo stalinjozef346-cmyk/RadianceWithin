@@ -15,7 +15,7 @@ import { withFamily } from './native-family.js';
 import { questsTracked } from './ui/quest-tracking.js';
 import { fameTracking } from './native-reputation.js';
 import { storyTime } from './native-story-time.js';
-import { hiddenMark, isStoryReply } from './ui/reply-blocks.js';
+import { hiddenMark, isStoryReply, namedInUpdates } from './ui/reply-blocks.js';
 import { hasNamed } from './ui/story-names.js';
 import { attachStorySlot } from './native-story-slot.js';
 
@@ -46,7 +46,7 @@ export function createRivalsReader() {
 // The rivals the last few messages name.
 export function nearRivals(chat, names, skip = -1) {
   if (!Array.isArray(chat) || !names.length) return [];
-  const words = new Set(chat.filter((message, index) => index !== skip && typeof message?.mes === 'string').slice(-RECENT).flatMap(message => rivalNameWords(message.mes.replace(/<!--[\s\S]*?-->/g, ' '))));
+  const words = new Set(chat.filter((message, index) => index !== skip && typeof message?.mes === 'string').slice(-RECENT).flatMap(message => rivalNameWords(message.mes.replace(/<!--[\s\S]*?-->/g, ' ') + namedInUpdates(message.mes))));
   // Japanese and Chinese run words together.
   const joined = [...words].filter(word => UNSPACED.test(word)).join(' ');
   return names.filter(name => rivalNameWords(name).some(word => words.has(word) || (UNSPACED.test(word) && joined.includes(word))));

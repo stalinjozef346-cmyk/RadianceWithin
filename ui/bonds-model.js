@@ -15,7 +15,7 @@
 // Pure: no DOM, no host. The workspace and the native prompt slot both use it.
 import { BLOCK_PLACEMENT, locateHiddenBlocks, plainWidth, replyKey, takenIn } from './reply-blocks.js';
 import { isPlayerName, presentNames, sameName } from './world-model.js';
-import { JOINED, alsoOf, isAlso, namedBlocks, nameBook, nameLine, namesOf, namingRule, sameOne, underName } from './story-names.js';
+import { JOINED, alsoOf, isAlso, namedBlocks, nameBook, nameLine, namesOf, namingRule, otherAlphabet, sameOne, underName } from './story-names.js';
 export { sameOne };
 // Whether a name means this person, by any name they go by here.
 export const isCalled = (person, name) => namesOf(person).some(own => sameOne(own, name));
@@ -829,7 +829,9 @@ export function projectBonds(stored, replies, { fields = [], absorbed = [], tail
       if (again(reply.index, op)) continue;
       if (isPlayer(op.name)) { if (op.op !== 'named') view.dropped++; continue; }
       if (op.op === 'named') {
-        if (typeof op.to !== 'string' || isPlayer(op.to)) continue;
+        if (typeof op.to !== 'string') continue;
+        // "Субару.Name: Subaru" is the player, who has no bond with themself.
+        if (isPlayer(op.to)) { const self = otherAlphabet(op.name) ? view.people.findIndex(person => sameName(person.name, op.name)) : -1; if (self >= 0) { view.people.splice(self, 1); changed = true; } continue; }
         book.add(op.name, op.to);
         const known = findPerson(view.people, op.name), other = underName(view.people, op.to, known);
         if (!known) continue;

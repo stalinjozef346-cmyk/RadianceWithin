@@ -25,9 +25,9 @@
 // active transcript on top of them, so a swipe, edit or deleted reply changes
 // the scene with it. The first change the author makes takes everything the
 // story has done so far into the stored values (see absorbed keys).
-import { BLOCK_PLACEMENT, locateHiddenBlocks, replyKey, takenIn } from './reply-blocks.js';
+import { BLOCK_PLACEMENT, locateHiddenBlocks, namedInUpdates, replyKey, takenIn } from './reply-blocks.js';
 import { addMinutes, carryDate, clockLine, clockMinutes, clockValue, dateParts, datedInFull, formatClock, latestOf, keepWeek, minutesLater, rollDate, sameDate, splitTime, storyClock, toldClock, weekdayOf, withinPart } from './world-clock.js';
-import { byShorterName, isDescribed, nameBook, nameLine, namingRule, underName } from './story-names.js';
+import { byShorterName, isDescribed, nameBook, nameLine, namingRule, otherAlphabet, underName } from './story-names.js';
 import { isPlace } from './message-place.js';
 import { TAKE_BACK_MAX } from './last-reply.js';
 import { remembered } from './remembered.js';
@@ -1029,7 +1029,7 @@ export function parseWorldReply(text) {
     if (last) last.ops.push(scene.op); else blocks.push({ part: 'world', ops: [scene.op], dropped: 0, raw: scene.raw });
   }
   if (!blocks.length) return null;
-  const prose = blocks.some(block => block.part === 'world') ? proseOf(located?.source ?? text, located?.found ?? []) : '';
+  const prose = blocks.some(block => block.part === 'world') ? proseOf(located?.source ?? text, located?.found ?? []) + namedInUpdates(text) : '';
   for (const block of blocks) if (block.part === 'world') block.prose = prose;
   return { blocks, ops: blocks.flatMap(block => block.ops), dropped: blocks.reduce((sum, block) => sum + block.dropped, 0), raw: blocks.map(block => block.raw).join('\n') };
 }
@@ -1141,7 +1141,7 @@ const spokenBy = (message, prose) => typeof message?.name === 'string' ? `${squa
 // speak of people the scene keeps.
 export function heardReply(message) {
   const located = locateHiddenBlocks(message.mes);
-  return { ops: [], prose: spokenBy(message, proseOf(located?.source ?? message.mes, located?.found ?? [])) };
+  return { ops: [], prose: spokenBy(message, proseOf(located?.source ?? message.mes, located?.found ?? []) + namedInUpdates(message.mes)) };
 }
 // A reply's own words, without its hidden blocks and the model's reasoning.
 function proseOf(source, found) {
@@ -1237,9 +1237,11 @@ const findThread = (threads, text) => { const exact = threads.findIndex(item => 
 // "Dark hood" tells little of what somebody wears; that they wear nothing says it all. Only
 // letters that spell words out are counted: "黒いローブ" is not brief.
 const tooBrief = remembered(outfit => !outfit || (outfit.length < 30 && /\p{Script=Latin}/u.test(outfit) && !/^(?:none|nothing|naked|nude|bare|no )/i.test(outfit)));
-const unsaidOf = (record, fields) => fields.filter(({ id }) => id !== 'condition' && (id === 'outfit' ? tooBrief(record.outfit) : !record[id]));
+// What is there in another alphabet is from before the trackers were in English only, and lacks as well.
+const unsaidOf = (record, fields) => fields.filter(({ id }) => otherAlphabet(record[id]) || (id !== 'condition' && (id === 'outfit' ? tooBrief(record.outfit) : !record[id])));
 // What a record lacks is asked for in the next four replies, then in every other one: a cat has no more
 // to wear than its collar, and a stranger no opinion yet. view.unsaid counts the replies without it.
+const undescribed = item => !item.about || otherAlphabet(item.about);
 const unsaidKey = (who, what) => `${fold(who)}|${what}`;
 const asksNow = (view, who, what) => { const times = view.unsaid?.get(unsaidKey(who, what)) ?? 0; return times < 5 || times % 2 === 0; };
 // What a line that only adds to the last one makes of it.
@@ -1556,8 +1558,8 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
   let countedAt = 0;
   const countUnsaid = () => {
     if (!countedAt) return;
-    const lacking = [...SCENE_FIELDS.filter(field => !view.scene[field.id]).map(field => unsaidKey('', field.id)), ...unsaidOf(view.player, PLAYER_FIELDS).map(field => unsaidKey('{{user}}', field.id)),
-      ...view.cast.filter(person => person.present).flatMap(person => unsaidOf(person, NPC_FIELDS).map(field => unsaidKey(person.name, field.id))), ...view.items.filter(item => !item.about).map(item => unsaidKey(item.name, 'about'))];
+    const lacking = [...unsaidOf(view.scene, SCENE_FIELDS).map(field => unsaidKey('', field.id)), ...unsaidOf(view.player, PLAYER_FIELDS).map(field => unsaidKey('{{user}}', field.id)),
+      ...view.cast.filter(person => person.present).flatMap(person => unsaidOf(person, NPC_FIELDS).map(field => unsaidKey(person.name, field.id))), ...view.items.filter(undescribed).map(item => unsaidKey(item.name, 'about'))];
     view.unsaid = new Map(lacking.map(key => [key, (view.unsaid?.get(key) ?? 0) + 1]));
     countedAt = 0;
   };
@@ -1638,7 +1640,9 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
         const index = byWords >= 0 || !op.number ? byWords : view.threads.indexOf(listed[op.number - 1]);
         if (index >= 0) { view.threads.splice(index, 1); world = true; }
       } else if (op.op === 'named') {
-        if (skipPart.has('cast') || isPlayer(op.name) || isPlayer(op.to)) continue;
+        if (skipPart.has('cast') || isPlayer(op.name)) continue;
+        // "Субару.Name: Subaru" is the player, taken for somebody else.
+        if (isPlayer(op.to)) { const self = otherAlphabet(op.name) ? view.cast.findIndex(person => fold(person.name) === fold(op.name)) : -1; if (self >= 0) { view.cast.splice(self, 1); world = true; } continue; }
         book.add(op.name, op.to);
         const person = findPerson(view.cast, op.name), other = underName(view.cast, op.to, person);
         if (!person) continue;
@@ -1978,15 +1982,17 @@ export function worldPrompt(view, { user = '', world = true, inventory = true, o
   const lacking = [];
   if (world && !empty) {
     const lacks = (who, record, fields, key = who) => { const missing = unsaidOf(record, fields).filter(field => asksNow(view, key, field.id)).map(field => field.line); if (missing.length && lacking.length < PROMPT.unsaid) lacking.push(`${who}: ${missing.join(', ')}`); };
-    const bare = SCENE_FIELDS.filter(field => !['date', 'clock'].includes(field.id) && ask(SCENE_PART[field.id]) && !view.scene[field.id] && asksNow(view, '', field.id)).map(field => field.line);
+    const bare = unsaidOf(view.scene, SCENE_FIELDS).filter(field => !['date', 'clock'].includes(field.id) && ask(SCENE_PART[field.id]) && asksNow(view, '', field.id)).map(field => field.line);
     if (bare.length) lacking.push(bare.join(', '));
     if (on('player')) lacks(name, view.player, playerFields, '{{user}}');
     if (on('cast')) for (const person of recentlyActive(view)) lacks(person.name, person, npcFields);
   }
-  const plain = inventory && !first ? view.items.filter(item => !item.about && asksNow(view, item.name, 'about')).slice(0, PROMPT.undescribed).map(item => item.name) : [];
+  const plain = inventory && !first ? view.items.filter(item => undescribed(item) && asksNow(view, item.name, 'about')).slice(0, PROMPT.undescribed).map(item => item.name) : [];
+  const closing = world && !empty && on('threads') ? view.threads.flatMap((text, index) => otherAlphabet(text) ? [`#${index + 1}`] : []) : [];
   const still = [
-    lacking.length ? `Not recorded yet, or too brief: write these in full in this reply, for whoever is still in the scene: ${lacking.join('; ')}.` : '',
+    lacking.length ? `Not recorded yet, too brief or not in English: write these in full in this reply, for whoever is still in the scene: ${lacking.join('; ')}.` : '',
     plain.length ? `Listed without a description, so also write Item: name | About: … for each in this reply’s <Inventory_Update>: ${plain.join('; ')}.` : '',
+    closing.length ? `Not in English: close ${closing.join(', ')} with Thread- in this reply, and open the same again in English with Thread+.` : '',
   ].filter(Boolean).join(' ');
   // The preset's World State modes: a <World_Update> holds only what changed,
   // and when nothing did its whole body is exactly No changes. OOC replies

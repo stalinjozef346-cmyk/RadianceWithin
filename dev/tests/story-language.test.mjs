@@ -13,9 +13,12 @@ import { LANGUAGES, languageRule, missingRules, pronounRule, readLanguage, story
 import { freshChatState, normalizeState } from '../extension/ui/workspace-state.js';
 import { handleLanguageInput, renderSettings } from '../extension/ui/settings-panel.js';
 import { preferencesOf, shareSettings, withPreferences } from '../extension/preferences.js';
-import { parseWorldReply } from '../extension/ui/world-model.js';
+import { parseWorldReply, projectWorld, worldReplyEntries } from '../extension/ui/world-model.js';
+import { namedInUpdates } from '../extension/ui/reply-blocks.js';
+import { nearRivals } from '../extension/native-rivals.js';
+import { SYSTEMS } from '../extension/ui/systems.js';
 import { readPlace } from '../extension/ui/building-track.js';
-import { parseBondsReply } from '../extension/ui/bonds-model.js';
+import { bondsReplyEntries, parseBondsReply, projectBonds } from '../extension/ui/bonds-model.js';
 import { parseQuestsReply } from '../extension/ui/quest-tracking.js';
 import { parseBodyReply } from '../extension/ui/body-tracking.js';
 import { parseFameReply } from '../extension/ui/reputation-tracking.js';
@@ -23,12 +26,13 @@ import { parseRivalsReply } from '../extension/ui/rivals-tracking.js';
 import { parseFamilyReply } from '../extension/ui/family-tracking.js';
 import { parseRelationsReply } from '../extension/ui/relations-tracking.js';
 import { parseSeedsReply } from '../extension/ui/seeds-model.js';
-import { parseAbilitiesReply } from '../extension/ui/abilities-model.js';
+import { abilitiesReplyEntries, parseAbilitiesReply, projectAbilities } from '../extension/ui/abilities-model.js';
 import { parseNotebookReply } from '../extension/ui/notebook-model.js';
 
 const builtin = await loadBuiltinSources(new URL('../extension/release/sources/', import.meta.url), async url => new Response(await readFile(url)));
 const release = JSON.parse(await readFile(new URL(`../extension/release/${releaseName}.json`, import.meta.url), 'utf8'));
 const ENGLISH = '[LANGUAGE RULE]\nALL OUTPUT EXCEPT THINKING MUST BE IN ENGLISH ONLY.';
+const ALONE = 'Write every hidden update, reply panel and character thought in English only, whatever language the story or Ada uses.';
 const MALE = 'Ada is male. Always portray and address him as such.';
 
 // A preset made of Megumin's tags; each card goes out as a message of its own.
@@ -88,13 +92,15 @@ test('every kind of preset receives the language and the pronouns exactly once',
       const { text, rules, pronouns: said } = await h.sent(type);
       const wanted = language !== 'English' || kind === 'tags';
       assert.equal(rules, wanted ? 1 : 0, `${about}, ${type}: language rule`);
-      if (wanted) assert.ok(text.includes(`ALL OUTPUT EXCEPT THINKING MUST BE IN ${language.toUpperCase()} ONLY.`), about);
-      assert.equal(text.includes('stays in English, exactly as given'), language !== 'English', `${about}: what the readers need`);
+      if (wanted) assert.ok(text.includes(`ALL OUTPUT EXCEPT THINKING${language === 'English' ? '' : ' AND TRACKERS'} MUST BE IN ${language.toUpperCase()} ONLY.`), about);
+      // Every tracker is in English whatever the story speaks, and nothing says it twice.
+      assert.equal(text.split('TRACKERS MUST BE IN ENGLISH ONLY').length - 1, language === 'English' ? 0 : 1, `${about}: the trackers`);
+      assert.equal(text.split(ALONE).length - 1, language === 'English' && kind !== 'tags' ? 1 : 0, `${about}: the trackers beside an English story`);
       assert.equal(said, pronouns ? 1 : 0, `${about}, ${type}: pronouns`);
       assert.equal(/\[\[|\{\{user\}\}/.exec(text), null, about);
     }
     // Beside the preset only where it has no tag of its own.
-    assert.equal(h.slots.has('radiance-within:story-language'), kind !== 'tags' && (language !== 'English' || !!pronouns), about);
+    assert.equal(h.slots.has('radiance-within:story-language'), kind !== 'tags', about);
     h.close();
   }
 });
@@ -103,10 +109,10 @@ test('with the neutral choice the narration follows the player and each characte
   for (const kind of ['tags', 'live', 'fixed']) for (const type of ['normal', 'swipe', 'regenerate', 'continue']) {
     const h = host(PRESETS[kind](), { 'story.language': 'Mixed' }), { text, rules } = await h.sent(type), about = `${kind}, ${type}`;
     assert.equal(rules, 1, about);
-    assert.doesNotMatch(text, /EXCEPT THINKING MUST BE IN|\{\{user\}\}|\[\[/, about);
+    assert.doesNotMatch(text, /EXCEPT THINKING (?:AND TRACKERS )?MUST BE IN|\{\{user\}\}|\[\[/, about);
     assert.match(text, /THIS STORY MIXES LANGUAGES\.[\s\S]*the language Ada’s messages are written in[\s\S]*each character speaks the language they would really speak[\s\S]*Do not translate/, about);
-    // The records stay readable for the trackers, and the player can read the thoughts.
-    assert.match(text, /stays in English, exactly as given[\s\S]*Only the free text in their fields is in the narration’s language, thoughts included/, about);
+    // What the extension keeps and shows is in English here too.
+    assert.match(text, /all else outside dialogue and trackers[\s\S]*TRACKERS MUST BE IN ENGLISH ONLY: every hidden update, reply panel and character thought/, about);
     h.close();
   }
   assert.ok(languageRule('Mixed').length < 2400, `${languageRule('Mixed').length} characters`);
@@ -174,12 +180,14 @@ test('the request check still passes with the rules in the tags', async () => {
   h.close();
 });
 
-test('the trackers read a Polish reply that keeps to the rule, all of it', () => {
+test('the rule asks for trackers in English only, and a Polish reply from before it is still read, all of it', () => {
   const rule = languageRule('Polish');
-  assert.match(rule, /When and Due are in English too/); assert.match(rule, /English month names or the invented ones/); assert.match(rule, /Only the free text in their fields is in Polish/);
-  // What the readers depend on, and the names already written down.
-  assert.match(rule, /In Loc, the room, the floor and the kind of building are in English/); assert.match(rule, /Digits and the marks : \| \( \) are the plain ASCII ones/); assert.match(rule, /Ages are in digits, as age 24/); assert.match(rule, /already in the records keeps exactly the spelling it has there/);
-  assert.ok(rule.length < 1500, `${rule.length} characters`);
+  assert.match(rule, /^\[LANGUAGE RULE\]\nALL OUTPUT EXCEPT THINKING AND TRACKERS MUST BE IN POLISH ONLY\.\nTRACKERS MUST BE IN ENGLISH ONLY/);
+  // It wins over a preset that asks for panels in the story's language, and over what is recorded already.
+  assert.match(rule, /goes before anything else said about their language/); assert.match(rule, /an older entry too whenever you update it/);
+  // A name is not written down twice, and what the readers depend on.
+  assert.match(rule, /already in the records, \{\{user\}\}’s own included, keeps exactly the spelling it has there until a rule here asks/); assert.match(rule, /digits and the marks : \| \( \) are the plain ASCII ones/);
+  assert.ok(rule.length < 1100, `${rule.length} characters`);
   const ops = (parse, tag, lines, count) => {
     const read = parse(`Tekst.\n\n<!--\n<${tag}>\n${lines.join('\n')}\n</${tag}>\n-->`), found = read.blocks.flatMap(block => block.ops);
     assert.equal(found.length, count, tag); assert.equal(read.blocks.reduce((sum, block) => sum + block.dropped, 0), 0, tag);
@@ -200,6 +208,52 @@ test('the trackers read a Polish reply that keeps to the rule, all of it', () =>
   assert.equal(ops(parseSeedsReply, 'Seeds_Update', ['Planted: S1 | threat | Zbiry napadną na Ariego | When: within 3 days | Changes it: straż przy bramie | Known: no'], 1)[0].kind, 'threat');
   assert.deepEqual(ops(parseAbilitiesReply, 'Abilities_Update', ['Learned: Płomienna Lanca | Does: Ciska ognistą włócznię | Known to: only Ari'], 1)[0].known, ['Ari']);
   ops(parseNotebookReply, 'Notebook_Update', ['Truth+: T1 Karczmarz jest zdrajcą.', 'Hidden from: Ari, reader', 'Comes out when: ktoś znajdzie list'], 1);
+});
+
+test('the line about the trackers goes out only while a reply writes one', async () => {
+  const off = { ...Object.fromEntries(SYSTEMS.map(system => [system.key, false])), 'blockStack.order': [] };
+  for (const [values, sent] of [[off, 0], [{ ...off, 'bonds.tracking': true, 'blockStack.order': ['bonds'] }, 1], [{ ...off, 'abilities.enabled': true }, 1], [{ ...off, 'addons.color': true }, 1], [{ ...off, 'blockStack.order': ['chatter'] }, 1], [{ ...off, 'layout.enabled': true, 'writing.enabled': true, 'onomatopoeia.enabled': true }, 0]]) {
+    const h = host(PRESETS.fixed(), values), { text, rules } = await h.sent();
+    assert.equal(text.split(ALONE).length - 1, sent, JSON.stringify(values)); assert.equal(rules, 0);
+    h.close();
+  }
+  const other = host(PRESETS.other(), {});
+  assert.ok(!(await other.sent()).text.includes(ALONE), 'another preset gets nothing');
+  other.close();
+});
+
+test('in a story in another language, people with English names in the trackers are still found', () => {
+  const updates = (lines, thoughts = '') => `\n\n<!--\n<World_Update>\n${lines}\n</World_Update>\n${thoughts ? `<NPC_Inner_Chatter>\n${thoughts}\n</NPC_Inner_Chatter>\n` : ''}-->`;
+  const russian = 'Медея медленно поднимает голову и смотрит на тебя. Старый сторож молчит. «Ты опоздал», говорит она.';
+  const text = russian + updates('Clock: 21:40\nLoc: Temple hall, Mount Enzou\nMedea.Mood: Wary\nLeft: Sakura', '- Old gatekeeper: They will wake the whole temple.\n- [Medea]: So it begins.');
+  assert.deepEqual(namedInUpdates(text).split('\n').sort(), ['', 'Medea', 'Old gatekeeper']);
+  assert.deepEqual(namedInUpdates('Dr. Kael wartet schon.' + updates('Dr. Kael.Position: By the door')).trim(), 'Dr. Kael');
+  // An English story names them itself, and a reply that writes neither names nobody more.
+  assert.equal(namedInUpdates('Medea raises her head and looks at you. The old gatekeeper says nothing.' + updates('Medea.Mood: Wary', '- Sakura: Where are they?')), '');
+  assert.equal(namedInUpdates(russian), ''); assert.equal(namedInUpdates(''), '');
+  // The thinking of a model is English in any story.
+  assert.equal(namedInUpdates(`<think>The user walks in and you should write the scene with Medea and the guard from the lore.</think>${text}`).split('\n').length, 3);
+  assert.deepEqual(nearRivals([{ mes: text }], ['Medea', 'Sakura', 'Rin']), ['Medea']);
+  // Whoever thinks something is in the scene. Whoever has neither a line nor a thought for 16 messages has gone.
+  const chat = [{ mes: 'x' }], say = (body, thoughts) => chat.push({ is_user: false, name: 'Fate', mes: russian.replace(/Медея|Старый сторож/g, 'Она') + updates(body, thoughts) });
+  say('Loc: Temple hall, Mount Enzou\nMedea.Position: At the altar\nOld gatekeeper.Position: By the gate\nIssei.Position: On the steps');
+  for (let i = 0; i < 20; i++) say('Clock: 21:' + (10 + i), '- Medea: Not yet.\n- Old gatekeeper: My knees hurt.');
+  const replies = chat.flatMap((message, index) => index ? worldReplyEntries(message, parseWorldReply(message.mes), index) : []);
+  const cast = projectWorld({}, replies).cast.filter(person => person.present).map(person => person.name);
+  assert.deepEqual(cast.sort(), ['Medea', 'Old gatekeeper']);
+});
+
+test('names from before are put into English once, in every tracker, and the player is nobody else', () => {
+  const comment = text => `Лиана молчит.\n\n<!--\n${text}\n-->`, chat = [
+    '<World_State>\nLoc: common room, inn\nСубару.Mood: Усталый\nЛиана.Mood: Тревожная\n</World_State>\n<Bonds_Update>\nСубару.Start: Trust 30 (x)\nЛиана.Start: Trust 30 (he helped)\n</Bonds_Update>\n<Abilities_Update>\nLearned: Hand | Does: Strikes from afar | Known to: Субару, Лиана\n</Abilities_Update>',
+    '<World_Update>\nСубару.Name: Subaru\nЛиана.Name: Liana\nSubaru.Position: By the door\nLiana.Mood: Alarmed\n</World_Update>\n<Bonds_Update>\nLiana.Trust: +2 (he helped again)\n</Bonds_Update>',
+  ].map((text, n) => ({ is_user: false, name: 'Card', send_date: `d${n}`, swipe_id: 0, mes: comment(text) }));
+  const read = (parse, entries) => chat.flatMap((message, n) => { const parsed = parse(message.mes); return parsed ? entries(message, parsed, n * 2) : []; }), playerNames = ['Subaru'];
+  const world = projectWorld({}, read(parseWorldReply, worldReplyEntries), { playerNames });
+  assert.deepEqual(world.cast.map(person => [person.name, person.mood]), [['Liana', 'Alarmed']]); assert.equal(world.player.position, 'By the door');
+  const bonds = projectBonds({ people: [] }, read(parseBondsReply, bondsReplyEntries), { fields: [{ label: 'Trust', type: 'meter', max: 100 }], playerNames });
+  assert.deepEqual(bonds.people.map(person => person.name), ['Liana']); assert.equal(Object.values(bonds.people[0].values)[0], 32);
+  assert.deepEqual(projectAbilities([], read(parseAbilitiesReply, abilitiesReplyEntries), { playerNames }).items[0].knownBy, ['Liana']);
 });
 
 test('a language is read back safely', () => {
@@ -231,7 +285,7 @@ test('the two settings are carried and shared like the others, and old or damage
 test('the Settings page has the card with and without a chat, and takes a language of your own', () => {
   const state = { values: { ...freshChatState().values }, host: { hasChat: true, sharing: false } };
   const html = () => renderSettings(state), chosen = () => /<option value="([^"]*)" selected>/.exec(html().split('name="storyLanguage"')[1])[1];
-  assert.match(html(), /Story language/);
+  assert.match(html(), /Story language/); assert.match(html(), /Trackers and everything else in the extension stay in English/);
   assert.match(renderSettings({ ...state, host: { hasChat: false } }), /name="storyLanguage"[\s\S]*data-setting="story\.pronouns"/);
   const toasts = [], api = { state, changed() {}, render() { html(); }, toast: text => toasts.push(text) };
   const target = (name, value, type = 'change') => { const el = { name, value }; assert.equal(handleLanguageInput({ type, target: el }, api), true); return el; };

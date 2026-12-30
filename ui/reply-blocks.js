@@ -231,6 +231,23 @@ export function withoutHiddenBlocks(text, { tagComments = true } = {}) {
   return tidy(result.replace(/<!--\s*-->/g, '\n')).replace(/<Blocks>\s*<\/Blocks>/g, '\n');
 }
 
+// The trackers are in English, whatever language the story is in (story-language.js), so a Russian
+// reply says "Медея" and "старый сторож" of whom its records call Medea and Old gatekeeper. Whoever
+// such a reply gives a line in its World State or a thought is in the scene, and named by that.
+// An English reply names people itself. The names stand one on a line, after a line break.
+const PERSON_LINE = /^[\s*•–-]*([^:：|]{1,60}?)\.\p{Lu}[\p{L} ]{2,24}[:：]/u, SCENE_LINES = { World_Update: PERSON_LINE, World_State: PERSON_LINE, NPC_Inner_Chatter: /^[\s*•–-]*\[?([^:：[\]*|]{1,60}?)\]?\**\s*[:：]/u };
+const LITTLE_WORDS = /\b(?:the|and|you|your|with|that|this|from|his)\b/gi;
+export function namedInUpdates(text) {
+  const names = new Set();
+  for (const [tag, line] of Object.entries(SCENE_LINES)) {
+    const end = text.lastIndexOf(`</${tag}>`), start = end < 0 ? -1 : text.lastIndexOf(`<${tag}>`, end);
+    if (start >= 0) for (const row of text.slice(start + tag.length + 2, end).split('\n')) { const name = line.exec(row)?.[1].trim(); if (name) names.add(name); }
+  }
+  if (!names.size) return '';
+  const story = text.replace(/<!--[\s\S]*?-->|<(think|thinking)>[\s\S]*?<\/\1>/g, ' ');
+  return (story.match(LITTLE_WORDS)?.length ?? 0) * 40 >= (story.match(/\p{L}+/gu)?.length ?? 0) ? '' : [...names].map(name => `\n${name}`).join('');
+}
+
 // SillyTavern hides a message by setting is_system, the flag its own notes
 // carry too: /hide does it, and so does an extension that hides the replies it
 // has summarized (Summaryception). A hidden reply is still part of the story,

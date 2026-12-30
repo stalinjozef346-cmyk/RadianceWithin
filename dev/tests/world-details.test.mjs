@@ -30,7 +30,12 @@ test('Whoever came in without a detail is named until it is told', () => {
   // A few words are too few for an outfit; that somebody wears nothing is all there is to say.
   assert.equal(lacking(ask(after([thin, comes, ['Roswaal.Outfit: Dark hood\nRoswaal.Opinion: A guest']]))), 'Roswaal: Outfit');
   assert.equal(lacking(ask(after([thin, comes, ['Roswaal.Outfit: Nothing but a towel\nRoswaal.Opinion: A guest']]))), '');
-  assert.equal(lacking(ask(after([thin, comes, ['Roswaal.Outfit: 黒いローブと革のブーツ\nRoswaal.Opinion: A guest']]))), '');
+  // The trackers are in English only: what is there in another alphabet is asked for once more.
+  assert.equal(lacking(ask(after([thin, comes, ['Roswaal.Outfit: 黒いローブと革のブーツ\nRoswaal.Opinion: A guest']]))), 'Roswaal: Outfit');
+  const abroad = after([['Date: Monday, 1 May, Year 417\nClock: 21:05\nLoc: Kitchen, Серебряный Фонарь inn\nSeason: Весна\nWx: Café-grey drizzle, 5° “cold” – Ærø\nAtmosphere: Calm\nScene phase: Building\nArc: Setup\n' + ARI + '\nAri.Condition: Уставший\nThread+: Who lit the fire?\nThread+: Кто послал людей?']]);
+  assert.equal(lacking(ask(abroad)), 'Season, Loc; Ari: Condition');
+  assert.match(ask(abroad), /Not in English: close #2 with Thread- in this reply, and open the same again in English with Thread\+\./);
+  assert.doesNotMatch(ask(after([thin, comes, told])), /Not in English|not in English/);
   // The scene and the player are asked for alike, and a part switched off never is.
   const bare = after([['Date: Monday, 1 May, Year 417\nClock: 21:05\nLoc: Halden\nSeason: Spring\nAri.Position: At the gate']]);
   assert.equal(lacking(ask(bare)), 'Wx, Atmosphere, Scene phase, Arc; Ari: Outfit, Hands');

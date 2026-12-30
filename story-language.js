@@ -1,6 +1,7 @@
 // The language the story is written in and the pronouns of the player's character: two settings
-// of your own (Settings page), and the words the AI is told them in. Megumin Suite's wording for
-// both (buildBaseDict.js, CC BY-NC 4.0, see UPSTREAM_LICENSE), so a preset made of its [[tags]]
+// of your own (Settings page), and the words the AI is told them in. The language is that of the
+// roleplay only; the trackers are always in English. Megumin Suite's wording for both
+// (buildBaseDict.js, CC BY-NC 4.0, see UPSTREAM_LICENSE), so a preset made of its [[tags]]
 // receives what it always did. Pure: no SillyTavern imports.
 export const LANGUAGE_KEY = 'story.language';
 export const PRONOUNS_KEY = 'story.pronouns';
@@ -39,22 +40,22 @@ const PRONOUN_LINES = Object.freeze({
 export const PRONOUNS = Object.freeze([{ value: '', label: 'Not set' }, { value: 'he', label: 'He' }, { value: 'she', label: 'She' }, { value: 'they', label: 'They' }]);
 export const storyPronouns = value => Object.hasOwn(PRONOUN_LINES, value) ? value : '';
 
-// The hidden updates are read by code that knows their fixed words, English month names and
-// English times ("within 3 days"), so the rule for another language says what stays in English.
-const readByCode = (name, story = 'the story') => 'The hidden updates and trackers are the one exception, because a program reads them. In them, every tag, section name, field name, ' +
-  'fixed word (such as none, nothing, only, yes or no) and word taken from a list you are given (kinds, levels, steps, tones, body parts, family ties) stays in English, exactly as given. ' +
-  'Digits and the marks : | ( ) are the plain ASCII ones. Clock times are HH:MM. Ages are in digits, as age 24. Dates are day Month, Year, such as 1 May, Year 417, with English month names or the invented ones of the story’s own calendar. When and Due are in English too, such as within 3 days or tomorrow evening. ' +
-  'In Loc, the room, the floor and the kind of building are in English, such as common room, La Paloma Inn. ' +
-  `Only the free text in their fields is in ${name}. A name, title or currency already in the records keeps exactly the spelling it has there, whatever the story writes; a new one is spelled as in ${story}, in its basic form.`;
+// The setting is for the roleplay alone. What the extension keeps and shows is English in every
+// chat, whatever the story, the player or the preset speaks: its pages are, and the code that
+// reads the updates knows English words, month names and times ("within 3 days").
+const TRACKERS = `TRACKERS MUST BE IN ENGLISH ONLY: every hidden update, reply panel and character thought, with all names of things, notes, reasons and descriptions in them. Leave nothing there in the story’s language. This goes before anything else said about their language, and holds whatever language the story, {{user}} or an older entry uses. Put into English what they take from the story, and an older entry too whenever you update it. Tags, labels and fixed words stay exactly as given, and digits and the marks : | ( ) are the plain ASCII ones. A new name, title or currency gets its usual English spelling, in Latin letters and its basic form, such as Medea; one already in the records, {{user}}’s own included, keeps exactly the spelling it has there until a rule here asks for its English one.`;
+// The same for a story that no rule is sent for: in English, or in whatever the player writes.
+const TRACKERS_ALONE = 'Write every hidden update, reply panel and character thought in English only, whatever language the story or {{user}} uses.';
 const MIXED_RULE = `[LANGUAGE RULE]
 THIS STORY MIXES LANGUAGES.
-- Narration, and all else outside dialogue: the language {{user}}’s messages are written in. Lines quoted in another language do not change it.
+- Narration, and all else outside dialogue and trackers: the language {{user}}’s messages are written in. Lines quoted in another language do not change it.
 - Dialogue: each character speaks the language they would really speak at that moment, in its own script, and keeps to it although {{user}} writes in another. Someone who speaks Russian answers in Russian, even when {{user}} writes in English. They use {{user}}’s language only as far as they know it and have a reason to. Someone for whom the card, the lore and the story name no other language speaks the narration’s.
 - Characters understand only the languages they know. Do not translate or explain what is said in another language, unless someone in the scene does so or {{user}} asks for it.`;
 export function languageRule(value) {
-  if (storyLanguage(value) === MIXED) return `${MIXED_RULE}\n${readByCode('the narration’s language, thoughts included', 'the narration')}`;
-  const name = storyLanguage(value), rule = `[LANGUAGE RULE]\nALL OUTPUT EXCEPT THINKING MUST BE IN ${name.toUpperCase()} ONLY.`;
-  return name === languageDefaults[LANGUAGE_KEY] ? rule : `${rule}\n${readByCode(name)}`;
+  const name = storyLanguage(value);
+  if (name === MIXED) return `${MIXED_RULE}\n${TRACKERS}`;
+  if (name === languageDefaults[LANGUAGE_KEY]) return `[LANGUAGE RULE]\nALL OUTPUT EXCEPT THINKING MUST BE IN ${name.toUpperCase()} ONLY.`;
+  return `[LANGUAGE RULE]\nALL OUTPUT EXCEPT THINKING AND TRACKERS MUST BE IN ${name.toUpperCase()} ONLY.\n${TRACKERS}`;
 }
 export const pronounRule = value => PRONOUN_LINES[storyPronouns(value)] ?? '';
 
@@ -71,11 +72,12 @@ function carriesTag(settings, tag, type) {
     (!Array.isArray(card.injection_trigger) || !card.injection_trigger.length || card.injection_trigger.includes(type)));
 }
 // The rules that have to be sent beside the preset: the ones it has no [[tag]] for (tagged:
-// whether its tags are filled at all). English needs none there.
-export function missingRules(values, { settings = null, tagged = false, type = 'normal' } = {}) {
+// whether its tags are filled at all). English needs none there, only the line about the trackers
+// while the reply writes any (trackers).
+export function missingRules(values, { settings = null, tagged = false, type = 'normal', trackers = false } = {}) {
   const has = tag => tagged && carriesTag(settings, tag, type), rules = tagRules(values);
   return [
-    storyLanguage(values?.[LANGUAGE_KEY]) === languageDefaults[LANGUAGE_KEY] || has('[[Language]]') ? '' : rules.language,
+    has('[[Language]]') ? '' : storyLanguage(values?.[LANGUAGE_KEY]) === languageDefaults[LANGUAGE_KEY] ? trackers && TRACKERS_ALONE : rules.language,
     has('[[pronouns]]') ? '' : rules.pronouns,
   ].filter(Boolean).join('\n\n');
 }

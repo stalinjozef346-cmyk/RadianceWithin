@@ -191,3 +191,11 @@ A workspace without `inventory.items` is migrated once:
 - a single-paragraph thread list is split into one thread per sentence.
 
 Character Sheet meters and numbers now start at numbers; a meter's start stays between 0 and its maximum. Older starts such as `75%` become 75 and `full` becomes the maximum.
+
+## Language
+
+The story language (Settings) is for the roleplay only; every tracker is in English. `story-language.js` holds the rule and says so for all of them at once: in the preset's `[[Language]]`, or beside a preset without that tag (`native-language.js`), where an English story gets one line about the trackers while any is on.
+
+What an older chat holds in another alphabet (`otherAlphabet` in `ui/story-names.js`) is asked for once more: names through `namingRule` ("Лиана.Name: Liana", read by every tracker), scene and person lines with the ones not recorded yet, open threads by closing and opening them again, abilities by `Changed: … | Name: …`. Item names, buildings and the player's own name are left alone.
+
+A story in another language spells names its own way, so `namedInUpdates` (`ui/reply-blocks.js`) takes whoever has a World State line or a thought in such a reply as named by it.
