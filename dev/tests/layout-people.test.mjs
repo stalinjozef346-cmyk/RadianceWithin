@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { addRoomTo, savedRoomFor, sketchBuilding, sketchRoomId, trackPlaces } from '../extension/ui/building-track.js';
 import { placePeople, whereabouts } from '../extension/ui/building-people.js';
-import { openingsAround } from '../extension/ui/building-furnish.js';
+import { openingsAround, outsideStretches } from '../extension/ui/building-furnish.js';
+import { farWall } from '../extension/ui/building-rooms.js';
+import { wallFacing } from '../extension/ui/building-shapes.js';
 import { freshChatState } from '../extension/ui/workspace-state.js';
 import { renderBuildingPanel, invalidateBuildingTransientState } from '../extension/ui/building-layout.js';
 import { levelName, levelOf } from '../extension/ui/building-model.js';
@@ -18,7 +20,7 @@ function scene(location, room, { you = '', ...people }) {
   return { ...result, at, roomName };
 }
 const within = (spot, piece, by = 0) => spot.x >= piece.x - by && spot.x <= piece.x + piece.width + by && spot.y >= piece.y - by && spot.y <= piece.y + piece.height + by;
-const pieceIn = (location, room, type) => location.furniture.find(item => item.roomId === roomOf(location, room).id && item.type === type);
+const pieceIn = (location, room, type) => location.furniture.find(item => item.roomId === roomOf(location, room).id && (item.type === type || type === 'bed' && item.type === 'fourposter'));
 
 test('someone in another part of the building or outside it is not in your room', () => {
   const mansion = plan('Roswaal Mansion', ['Living Room', 'Kitchen', "Rem's Room"]);
@@ -49,12 +51,14 @@ test('naming a room without being in it keeps someone where they are', () => {
 });
 
 test('"in the kitchen doorway" is the door to that room', () => {
-  const mansion = plan('Roswaal Mansion', ['Hallway', 'Kitchen', 'Living Room']), hall = roomOf(mansion, 'Hallway'), kitchen = roomOf(mansion, 'Kitchen');
+  const mansion = plan('Roswaal Mansion', ['Hallway', 'Kitchen', 'Living Room']), kitchen = roomOf(mansion, 'Kitchen'), middle = (room, door) => ({ x: room.x + (door.wall === 'west' ? 0 : door.wall === 'east' ? room.width : door.offset + door.width / 2), y: room.y + (door.wall === 'north' ? 0 : door.wall === 'south' ? room.height : door.offset + door.width / 2) });
+  const way = middle(kitchen, openingsAround(mansion, kitchen).find(item => item.type === 'door'));
   for (const position of ['In the kitchen doorway', 'By the kitchen door', 'At the door to the kitchen', 'On the threshold of the kitchen']) {
     const rem = scene(mansion, 'Hallway', { Rem: position }).at('Rem');
-    assert.equal(rem.roomId, hall.id, position);
-    const x = hall.x + rem.x, y = hall.y + rem.y, wall = kitchen.y < hall.y ? kitchen.y + kitchen.height : kitchen.y;
-    assert.ok(x > kitchen.x && x < kitchen.x + kitchen.width && Math.abs(y - wall) < 2.6, `${position}: ${x},${y}`);
+    // The hallway turns: they stand in the part of it the kitchen is at.
+    const hall = mansion.rooms.find(item => item.id === rem.roomId);
+    assert.equal(hall.kind, 'hall', position);
+    assert.ok(Math.hypot(hall.x + rem.x - way.x, hall.y + rem.y - way.y) < 2.8, `${position}: ${hall.x + rem.x},${hall.y + rem.y}`);
   }
   // From a room with a hallway between, the door that leads out of it.
   const living = roomOf(mansion, 'Living Room'), door = openingsAround(mansion, living).find(item => item.type === 'door'), rem = scene(mansion, 'Living Room', { Rem: 'In the kitchen doorway' }).at('Rem');
@@ -76,7 +80,8 @@ test('people stand, sit and lie where their position says', () => {
   // Two people share the bed.
   const bed = pieceIn(mansion, 'Master Bedroom', 'bed'), night = scene(mansion, 'Master Bedroom', { you: 'Lying in bed', Emilia: 'In bed beside Subaru', Rem: 'At the foot of the bed' });
   assert.ok(within(night.at('you'), bed) && within(night.at('Emilia'), bed) && !within(night.at('Rem'), bed));
-  assert.ok(night.at('Rem').y > bed.y + bed.height);
+  const foot = night.at('Rem');
+  assert.ok({ 0: foot.y > bed.y + bed.height, 90: foot.x < bed.x, 180: foot.y < bed.y, 270: foot.x > bed.x + bed.width }[bed.rotation], 'at the foot of the bed');
   // Beside the user, whoever is listed first and however the reply calls them.
   const window = scene(mansion, 'Living Room', { you: 'Standing by the window', Rem: 'At your side', Ram: "On Subaru's left", Felt: 'Across the room from Subaru' });
   assert.ok(gap(window.at('Rem'), window.at('you')) < 3.2 && gap(window.at('Ram'), window.at('you')) < 3.2);
@@ -114,8 +119,8 @@ test('nobody is missing, on another person or in a wall, however many there are'
     assert.equal(drawn.length + left.length + away.length, count + 1);
     for (const person of drawn) {
       const inside = castle.rooms.find(item => item.id === person.roomId);
-      assert.ok(person.x >= .85 && person.y >= .85 && person.x <= inside.width - .85 && person.y <= inside.height - .85);
-      assert.ok(drawn.every(other => other === person || other.roomId !== person.roomId || gap(other, person) >= 1.74));
+      assert.ok(person.x >= .54 && person.y >= .54 && person.x <= inside.width - .54 && person.y <= inside.height - .54);
+      assert.ok(drawn.every(other => other === person || other.roomId !== person.roomId || gap(other, person) >= 1.01));
     }
   }
 });
@@ -265,4 +270,78 @@ test('whoever gets up, goes elsewhere or joins somebody is moved', () => {
   assert.ok(!within(last.Rem, bed));
   // No bed is meant by these.
   for (const position of ['Sitting quietly, covers her mouth', 'Sitting with sheets of paper']) assert.ok(!within(after('', position)[1], bed), position);
+});
+
+// ---- Rooms the story described ---------------------------------------------------
+const described = (name, items, more = {}) => ({ name, record: { items: items.map(([thing, place, count]) => ({ name: thing, place, ...(count ? { count } : {}) })), ...more } });
+const common = () => sketchBuilding({ name: 'Lantern Rest Inn', rooms: [described('Common Room', [
+  ['Bar counter', 'far wall, right'], ['Hearth', 'far wall, left end'], ['Long table', 'center'], ['Dining chairs', 'around the long table', 6], ['Round table', 'near left corner'], ['Stools', 'around the round table', 2],
+  ['Blue armchair', 'left wall, middle'], ['Red armchair', 'right wall, middle'],
+], { size: [11, 8], doors: [{ place: 'near wall, middle', note: 'the street' }, { place: 'right wall, far end', note: 'the kitchen' }] }), { name: 'Kitchen' }] }, 'plan');
+
+test('of several tables or armchairs somebody is at the one their position names', () => {
+  const inn = common(), at = position => scene(inn, 'Common Room', { you: 'By the hearth', Mira: position }).at('Mira'), named = name => inn.furniture.find(item => item.name === name);
+  assert.ok(within(at('In the red armchair'), named('Red armchair')));
+  assert.ok(within(at('In the blue armchair'), named('Blue armchair')));
+  assert.ok(within(at('Sitting at the round table'), named('Round table'), 1.6));
+  assert.ok(within(at('Sitting at the long table'), named('Long table'), 1.6));
+});
+
+test('the front door is the one to the street, not one to a room beside', () => {
+  const inn = common(), room = roomOf(inn, 'Common Room'), Guard = scene(inn, 'Common Room', { you: 'By the hearth', Guard: 'By the front door' }).at('Guard');
+  const door = openingsAround(inn, room).find(item => item.note === 'the street');
+  assert.ok(Math.abs(Guard.x - door.offset - door.width / 2) < 1.5 && Math.abs(Guard.y - (door.wall === 'south' ? room.height : 0)) < 2.6, `at ${Guard.x}, ${Guard.y}`);
+  // It is the way in from outside on the plan too, and the room was told from there.
+  assert.deepEqual([inn.openings.find(item => item.id === 'entrance').roomId, inn.openings.find(item => item.id === 'entrance').note], [room.id, 'the street']);
+});
+
+test('holding hands or dancing with somebody is right beside them, in a packed cell nobody is one with somebody across it', () => {
+  const inn = common();
+  for (const position of ['Holding hands with Subaru', 'Dancing with Subaru', 'Sharing a blanket with you', "Whispering in Subaru's ear"]) assert.equal(scene(inn, 'Common Room', { you: 'By the hearth', Mira: position }).scene.groups.length, 1, position);
+  const jail = sketchBuilding({ name: 'Old Dungeon', rooms: [described('Cell', [['Straw pallet', 'left wall']], { size: [2, 3] })] }, 'plan'), names = 'Ada Ben Cleo Dora Ewan Fay Gus Hana Ivo Jun Kai Lea'.split(' ');
+  const packed = scene(jail, 'Cell', { you: 'Beside Ada', ...Object.fromEntries(names.map((name, n) => [name, n ? `Beside ${names[n - 1]}` : ''])) });
+  for (const ids of packed.scene.groups) { const spots = ids.map(id => packed.drawn.find(person => person.id === id)); assert.ok(spots.every(spot => spots.some(other => other !== spot && gap(spot, other) < 1.2))); }
+});
+
+test('the names of small things beside each other are not written over one another', () => {
+  // A music box is one of them, and no crate.
+  const ship = sketchBuilding({ name: 'Alder Inn', rooms: [described('Study', [['Chart table', 'center'], ['Sea charts', 'on the chart table'], ['Sextant', 'on the chart table'], ['Music box', 'on the chart table'], ['Compass', 'on the chart table']], { size: [5, 4] })] }, 'plan');
+  const { scene: here } = scene(ship, 'Study', { you: 'By the door' }), markup = renderBuildingDiagram(ship, here, { focus: here.roomId });
+  const names = [...markup.matchAll(/class="bd-prop-name" x="([\d.]+)" y="([\d.]+)"[^>]*>([^<]+)</g)].map(([, x, y, text]) => ({ x: Number(x), y: Number(y), half: text.length * 1.6, text }));
+  assert.equal(names.length, 4);
+  for (const a of names) for (const b of names) assert.ok(a === b || Math.abs(a.y - b.y) >= 6 || Math.abs(a.x - b.x) >= a.half + b.half, `${a.text} over ${b.text}`);
+});
+
+test('the garden end of a table is indoors, a windowsill is at the window, and a cold hearth does not burn', () => {
+  const location = sketchBuilding({ name: 'Fenner Family Home', rooms: [described('Living Room', [['Stone fireplace', 'left wall, near end'], ['Low table', 'center'], ['Earthenware flowerpot', 'garden windowsill, left end']], { windows: [{ place: 'far wall, middle', note: 'overlooks the garden' }] })] }, 'plan'), room = roomOf(location, 'Living Room');
+  for (const position of ['Standing behind the armchair at the garden end of the table, leaning on its back', 'Standing at the garden window', 'On the garden side of the room']) assert.equal(whereabouts(location, room, position), null, position);
+  for (const position of ['In the garden, by the well', 'At the garden side of the house']) assert.ok(whereabouts(location, room, position), position);
+  const pot = location.furniture.find(item => item.name === 'Earthenware flowerpot'), window = location.openings.find(item => item.type === 'window' && item.roomId === room.id);
+  assert.ok(pot && window);
+  const at = window.wall === 'north' ? pot.y : window.wall === 'south' ? room.height - pot.y - pot.height : window.wall === 'west' ? pot.x : room.width - pot.x - pot.width;
+  assert.ok(at < 1.5, `the pot stands ${at} from the window's wall`);
+  const hearths = location.furniture.filter(item => item.type === 'fireplace');
+  assert.deepEqual(hearths.map(item => item.name), ['Stone fireplace'], 'one hearth, the told one');
+  const drawn = note => { hearths[0].note = note; return renderBuildingDiagram(location, { mode: 'inside', locationId: location.id, roomId: room.id, occupants: [] }, { here: true, everyone: [], level: 1 }).split('<title>').find(part => part.startsWith('Stone fireplace')); };
+  assert.match(drawn('burning low'), /#E8742F/u);
+  assert.doesNotMatch(drawn('cold hearth'), /#E8742F/u);
+});
+
+test('a kitchen told seen from its door: chairs and people at the sides of the table they were told for, windows to the outside', () => {
+  const kitchen = described('Kitchen', [['Kitchen table', 'center, long axis running near to far'], ['Left dining chair', 'left side of kitchen table, middle'], ['Right dining chair', 'right side of kitchen table, middle'], ['Window-end chair', 'far end of kitchen table'], ['Near-end chair', 'near end of kitchen table'], ['Bread counter', 'beneath garden window'], ['Washstand', 'right wall, far end']],
+    { size: [6.5, 5.5], doors: [{ place: 'near wall, left', note: 'leads to the living room and garden entrance beyond' }], windows: [{ place: 'far wall, middle', note: 'overlooks the garden' }, { place: 'right wall, near end', note: 'looks onto the side yard' }] });
+  kitchen.record.items[0].size = [1.2, 2.2]; kitchen.record.items[5].size = [1.8, .55];
+  for (const others of [['Living Room'], ['Living Room', 'Bedroom', 'Study'], ['Living Room', 'Pantry', 'Study', 'Bedroom', 'Bath']]) for (const first of [true, false]) {
+    const rooms = others.map(name => ({ name })), location = sketchBuilding({ name: 'Fenner Family Home', rooms: first ? [kitchen, ...rooms] : [...rooms, kitchen] }, 'plan'), room = roomOf(location, 'Kitchen'), far = farWall(location, room);
+    const step = side => ({ north: [0, -1], south: [0, 1], west: [-1, 0], east: [1, 0] })[wallFacing(far, side)], along = (at, from, side) => (at.x - from.x) * step(side)[0] + (at.y - from.y) * step(side)[1], mid = item => ({ x: item.x + item.width / 2, y: item.y + item.height / 2 });
+    const piece = name => location.furniture.find(item => item.roomId === room.id && item.name === name), table = mid(piece('Kitchen table')), sides = { left: 'Left dining chair', right: 'Right dining chair', far: 'Window-end chair', near: 'Near-end chair' };
+    for (const [side, name] of Object.entries(sides)) assert.ok(piece(name) && along(mid(piece(name)), table, side) > 1, `${name} stands ${side} of the table (${far})`);
+    for (const window of location.openings.filter(item => item.roomId === room.id && item.type === 'window')) assert.ok(outsideStretches(location, room, window.wall).some(([from, to]) => from <= window.offset + .01 && to >= window.offset + window.width - .01), 'a window looks outside');
+    const { at } = scene(location, 'Kitchen', { you: 'Seated in the chair on the left side of the kitchen table facing Paul, hands washed', Paul: 'Seated on the right side of the kitchen table opposite Subaru', Zenith: 'Seated at the garden-window end of the kitchen table facing toward Subaru', Lilia: 'Standing beside the washstand at the far end of the right kitchen wall' });
+    for (const [who, name] of [['Paul', 'Right dining chair'], ['Zenith', 'Window-end chair']]) assert.ok(within(at(who), piece(name), .1), `${who} sits on the ${name} (${far})`);
+    assert.ok(along(at('Lilia'), { x: room.width / 2, y: room.height / 2 }, 'right') > 1, 'at the right wall');
+    const { at: more } = scene(location, 'Kitchen', { you: 'Standing by the door', Mira: 'Standing in the far left corner', Tom: 'Leaning against the right wall' });
+    assert.ok(along(more('Mira'), { x: room.width / 2, y: room.height / 2 }, 'left') > 1 && along(more('Mira'), { x: room.width / 2, y: room.height / 2 }, 'far') > .5, `the far left corner (${far})`);
+    assert.ok(along(more('Tom'), { x: room.width / 2, y: room.height / 2 }, 'right') > 2, `the right wall (${far})`);
+  }
 });

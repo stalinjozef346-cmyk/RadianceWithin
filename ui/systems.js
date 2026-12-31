@@ -14,7 +14,7 @@ export const SYSTEMS = Object.freeze([
   { id: 'quests', title: 'Quests & Tasks', key: 'questState.tracking', block: 'quests', symbol: 'flag' },
   { id: 'body', title: 'Body State', key: 'bodyState.enabled', block: 'body', symbol: 'activity' },
   { id: 'family', title: 'Family Tree', key: 'familyTree.enabled', symbol: 'tree' },
-  { id: 'layout', title: 'Building Layout', key: 'layout.enabled', symbol: 'home', without: 'No floor plan is drawn. Your saved buildings are kept, and are back when you switch it on.' },
+  { id: 'layout', title: 'Building Layout', key: 'layout.enabled', symbol: 'home', without: 'No floor plan is drawn, and replies are no longer asked to describe the rooms. Your saved buildings are kept, and are back when you switch it on.' },
   { id: 'reputation', title: 'Fame & Infamy', key: 'reputation.enabled', symbol: 'flag' },
   { id: 'rivals', title: 'Rivals', key: 'rivalState.enabled', symbol: 'users' },
   { id: 'relationships', title: 'NPC Relationships', key: 'npcRelations.enabled', symbol: 'heart' },

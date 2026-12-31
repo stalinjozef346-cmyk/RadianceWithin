@@ -133,6 +133,7 @@ function bindHost() {
       get relations() { return fromChat('readRelations'); },
       get blocks() { return fromChat('readBlocks'); },
       get seeds() { return fromChat('readSeeds'); },
+      get rooms() { return fromChat('readRooms'); },
       get body() { return fromChat('readBody'); },
       get quests() { return fromChat('readQuests'); },
       get colors() { return fromChat('readColors'); },

@@ -18,6 +18,7 @@ import { attachBonds } from './native-bonds.js';
 import { attachAbilities } from './native-abilities.js';
 import { attachReputation } from './native-reputation.js';
 import { textAsKept, textToKeep } from './ui/reputation-model.js';
+import { attachRooms } from './native-rooms.js';
 import { attachSeeds } from './native-seeds.js';
 import { attachBody } from './native-body.js';
 import { attachQuests } from './native-quests.js';
@@ -40,7 +41,7 @@ import { createLiveAssembly } from './live-assembly.js';
 const instanceKey = Symbol.for('radiance-within.host.instance.v1');
 // What the workspace asks of the open chat.
 const CHAT_READERS = ['readStoryUpdates', 'requestStoryUpdate', 'queuePublicContext', 'publicContextStatus', 'currentSpeaker', 'inspectDialogue',
-  'readNotebook', 'readWorldState', 'readWorldChanges', 'readBonds', 'readAbilities', 'readReputation', 'readRivals', 'readFamily', 'readRelations', 'readSeeds',
+  'readNotebook', 'readWorldState', 'readWorldChanges', 'readBonds', 'readAbilities', 'readReputation', 'readRivals', 'readFamily', 'readRelations', 'readSeeds', 'readRooms',
   'readBody', 'readQuests', 'readColors', 'readBlocks', 'readWriting', 'readActiveLore'];
 const editorUrl = new URL('./ui/index.html?host=1', import.meta.url);
 
@@ -83,6 +84,7 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
   let abilities = null;
   let fame = null;
   let seeds = null;
+  let rooms = null;
   let body = null;
   let quests = null;
   let palette = null;
@@ -387,7 +389,7 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
   }
   // After a chat's workspace was saved.
   function didSave() {
-    summaryRule?.refresh(); dialogue?.refresh(); sounds?.refresh(); language?.refresh(); notebook?.refresh(); worldState?.refresh(); bonds?.refresh(); abilities?.refresh(); fame?.refresh(); rivals?.refresh(); family?.refresh(); relations?.refresh(); quests?.refresh(); seeds?.refresh(); writing?.refresh(); buttons?.refresh?.(); characterState?.refresh();
+    summaryRule?.refresh(); dialogue?.refresh(); sounds?.refresh(); language?.refresh(); notebook?.refresh(); worldState?.refresh(); bonds?.refresh(); abilities?.refresh(); fame?.refresh(); rivals?.refresh(); family?.refresh(); relations?.refresh(); quests?.refresh(); seeds?.refresh(); rooms?.refresh(); writing?.refresh(); buttons?.refresh?.(); characterState?.refresh();
   }
   function addFrame(scope, page = null) {
     freshTexts = new Map();
@@ -424,6 +426,7 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
       readFamily: () => family?.read(),
       readRelations: () => relations?.read(),
       readSeeds: () => seeds?.read(),
+      readRooms: () => rooms?.read(),
       readBody: () => body?.read(),
       readQuests: () => quests?.read(),
       readColors: () => palette?.read(),
@@ -531,6 +534,8 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
     abilities = attachAbilities(nativeServices);
     fame = attachReputation(nativeServices);
     seeds = attachSeeds(nativeServices);
+    // The rooms of the Building Layout: replies describe the one they enter, and are shown the one they are in.
+    rooms = attachRooms(nativeServices);
     body = attachBody(nativeServices);
     quests = attachQuests(nativeServices);
     palette = attachDialoguePrompt(nativeServices);
@@ -579,7 +584,7 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
       readBody: () => body?.view() ?? null,
       readQuests: () => quests?.view() ?? null,
       readAbilities: () => abilities?.view() ?? null,
-      readLayout: () => ({worldState: worldState?.read(), colors: palette?.read()}),
+      readLayout: () => ({worldState: worldState?.read(), rooms: rooms?.read(), colors: palette?.read()}),
       readColors: () => palette?.speakers() ?? null,
       readPeople: () => characterState?.panel() ?? null,
       presetName: () => selectedPresetName(getContext()),
@@ -618,6 +623,7 @@ export function mountHost({hostWindow, document, getContext, identityLoader = lo
     abilities?.dispose();
     fame?.dispose();
     seeds?.dispose();
+    rooms?.dispose();
     body?.dispose();
     quests?.dispose();
     palette?.dispose();

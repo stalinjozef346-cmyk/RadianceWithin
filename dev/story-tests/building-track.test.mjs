@@ -171,7 +171,14 @@ test('the page moves with the story, and a sketch you save becomes the plan room
   html = renderBuildingLayout(f.state);
   assert.match(text(html), /Your saved floor plan Dining Room · You are here/);
   assert.match(html, /data-action="layout:track-edit"/);
-  // A new room the plan doesn't have yet.
+  // Until you change it, the saved plan follows the story by itself.
+  f.say('Roswaal Mansion, Study');
+  assert.match(text(renderBuildingLayout(f.state)), /Your saved floor plan Study · You are here/);
+  assert.deepEqual(named(f.state.values['buildingLayout.locations'][0]).sort(), ['Dining Room', 'Guest Room'], 'looking at it saves nothing');
+  f.state.host.worldState.replies.pop();
+  html = renderBuildingLayout(f.state);
+  f.state.values['buildingLayout.locations'][0].edited = true;
+  // A new room a plan you changed doesn't have yet.
   f.say('Roswaal Mansion, Kitchen');
   const old = f.button(html, 'track-edit');
   html = renderBuildingLayout(f.state);
@@ -264,6 +271,7 @@ test('floors come from the story, and the page switches between them until the s
   assert.equal(saved.rooms.find(room => room.name === 'Guest room').level, 2);
   assert.ok(saved.rooms.some(room => room.unexplored));
   const count = saved.rooms.length;
+  saved.edited = true;
   f.say('Roswaal Mansion, upper floor, study');
   html = renderBuildingLayout(f.state);
   await handleBuildingAction('layout:track-add-room', f.button(html, 'track-add-room'), f.api);
@@ -293,6 +301,16 @@ test('the World State pop-up has a Building Layout tab with the same plan', () =
   const room = /class="bd-room-control[^>]*data-room-id="([^"]+)"/.exec(upstairs)?.[1] ?? /data-room-id="([^"]+)"/.exec(upstairs)[1];
   assert.equal(handleBuildingPanel('layout:room-select', { dataset: { roomId: room, locationId } }, f.state), true);
   assert.match(card('layout'), /bl-panel-picked/);
+  // A room nobody has seen, picked on another floor, leaves the way back to your own room open.
+  const at = html => /aria-pressed="true"[^>]*data-action="layout:view-(\w+)"|data-action="layout:view-(\w+)"[^>]*aria-pressed="true"/.exec(html)?.slice(1).find(Boolean), press = (action, more = {}) => handleBuildingPanel(`layout:${action}`, { dataset: { locationId, ...more } }, f.state);
+  press('view-whole'); press('floor', { level: '2' });
+  const unseen = /data-room-id="([^"]+)"/.exec([...card('layout').matchAll(/<g class="bd-room-control[^>]*>/g)].map(match => match[0]).find(item => /Unexplored room/.test(item)) ?? '')?.[1];
+  assert.ok(unseen, 'a room not seen yet is upstairs');
+  press('room-select', { roomId: unseen });
+  assert.equal(at(card('layout')), 'whole');
+  press('view-room');
+  assert.equal(at(card('layout')), 'room');
+  assert.match(card('layout'), /is-room/);
   assert.equal(handleBuildingPanel('layout:track-save', { dataset: {} }, f.state), false);
   // Going back to a room puts it first in the list again.
   f.say('Roswaal Mansion, upper floor, guest room');
@@ -365,4 +383,19 @@ test('a location line in other words names no building or room that is not there
   for (const line of ['on the road to '.repeat(60), 'between the kitchen and '.repeat(60), 'from the hall to '.repeat(60), 'Kitchen → '.repeat(200), 'outside the '.repeat(100), 'A'.repeat(4000), 'Room: '.repeat(300)]) {
     const from = performance.now(); readPlace(line); assert.ok(performance.now() - from < 400, line.slice(0, 20));
   }
+});
+
+test('a hot spring, a galley or a scriptorium is a room of the building named with it, and a ship with a room is one', () => {
+  const read = value => { const { status, building, room } = readPlace(value); return [status, building, room]; };
+  assert.deepEqual(read('Moonlit Bathhouse, Hot Spring'), ['inside', 'Moonlit Bathhouse', 'Hot Spring']);
+  assert.deepEqual(read('Castle Harrow, Scriptorium'), ['inside', 'Castle Harrow', 'Scriptorium']);
+  assert.deepEqual(read('Ashford Academy, Swimming Pool'), ['inside', 'Ashford Academy', 'Swimming Pool']);
+  assert.deepEqual(read('Galley, The Black Pearl, open sea'), ['inside', 'Black Pearl', 'Galley']);
+  assert.deepEqual(read("Black Pearl Ship, Captain's Cabin"), ['inside', 'Black Pearl Ship', "Captain's Cabin"]);
+  assert.deepEqual(read('Airship Meridian, Crew Quarters'), ['inside', 'Airship Meridian', 'Crew Quarters']);
+  // On their own, or as a name, they are what they were.
+  for (const value of ['Hot Springs, Arkansas', 'Frost Hold, Skyrim', 'Black Pearl Ship', 'The airship, somewhere over Lugunica']) assert.equal(readPlace(value).status, 'elsewhere', value);
+  assert.deepEqual(read('Common Room, The Rusty Galley'), ['inside', 'Rusty Galley', 'Common Room']);
+  assert.deepEqual(read('Alder Inn, The Laughing Stage'), ['inside', 'Alder Inn', '']);
+  assert.deepEqual(read('Beside the pool, Willow Mansion'), ['inside', 'Willow Mansion', '']);
 });

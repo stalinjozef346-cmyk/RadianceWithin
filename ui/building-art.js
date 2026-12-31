@@ -2,6 +2,9 @@
 // above. Everything returns SVG text; nothing here reads or changes a layout.
 import { hashOf } from './building-furnish.js';
 
+import { PIECE_LIFT, PIECE_ROUND, PIECE_SIDES, pieceArt } from './building-art-more.js';
+import { pieceOf } from './building-pieces.js';
+import { hasBack, seatPicture } from './building-seats.js';
 const num = value => Number.isFinite(Number(value)) ? Number(Number(value).toFixed(2)) : 0;
 
 // ---- Furniture artwork -------------------------------------------------------
@@ -140,7 +143,9 @@ export function furnitureArt(type, w, h, tone, seed) {
       for (let i = 0; i < steps; i++) art += R(2, i * step + .5, w - 4, step - 1, mix('#A39276', '#3A322A', i / steps), '');
       return art + R(0, 0, 2.5, h, '#3D332A') + R(w - 2.5, 0, 2.5, h, '#3D332A') + line(`M${num(cx)} ${num(h * .8)}V${num(h * .2)}M${num(cx - 4)} ${num(h * .2 + 5)}L${num(cx)} ${num(h * .2)}L${num(cx + 4)} ${num(h * .2 + 5)}`, '#F2E8D6', 1.3, 'stroke-opacity=".75" stroke-linecap="round" stroke-linejoin="round"');
     }
-    default: return R(0, 0, w, h, WOOD, `rx="3" ${edge()}`);
+    // Anything the story names that has no drawing of its own: a small wrapped thing, its name beside it.
+    case 'prop': { const r = Math.min(w, h) / 2, cx = w / 2, cy = h / 2; return `<circle cx="${num(cx)}" cy="${num(cy)}" r="${num(r - .4)}" fill="#B08A4E" ${edge()}/><circle cx="${num(cx)}" cy="${num(cy)}" r="${num(r * .66)}" fill="#D9B877" stroke="#7A5A2C" stroke-width=".7"/><path d="M${num(cx)} ${num(cy - r * .42)}L${num(cx + r * .42)} ${num(cy)}L${num(cx)} ${num(cy + r * .42)}L${num(cx - r * .42)} ${num(cy)}Z" fill="#7A5A2C"/>`; }
+    default: return pieceArt(type, w, h, tone, seed) || R(0, 0, w, h, WOOD, `rx="3" ${edge()}`);
   }
 }
 
@@ -148,18 +153,40 @@ export function furnitureArt(type, w, h, tone, seed) {
 // that much below its top.
 const LIFT = { bookshelf: 10, wardrobe: 10, cabinet: 8, fireplace: 7, counter: 7, stove: 7, sink: 7, barrel: 6, crate: 7, desk: 5, table: 5, nightstand: 5, bath: 5, bed: 5, sofa: 5, armchair: 5, bench: 3, chair: 3 };
 const SIDES = { bookshelf: '#3A2415', wardrobe: '#3A2415', cabinet: '#5F3C26', fireplace: '#46403C', counter: '#3B2D22', stove: '#191B1D', sink: '#3B2D22', crate: '#74502F', bath: '#A9A59D', bed: '#3A2415', desk: '#4A2F1D', table: '#4A2F1D', nightstand: '#4A2F1D', bench: '#4A2F1D', chair: '#4A2F1D', barrel: '#4A2F1D' };
-export const liftOf = type => LIFT[type] || 0;
-const roundPiece = (type, w, h) => type === 'barrel' || type === 'table' && Math.abs(w - h) < 6 && w < 70;
+// What stands upright looks the same from every side: a bust by the near wall is not on its head.
+const UPRIGHT = new Set(['plant', 'statue', 'armorstand', 'coatrack', 'barrel', 'basket', 'globe', 'brazier', 'dummy', 'lamp', 'vase', 'candles', 'flowers', 'bottles', 'dishes', 'books', 'papers', 'harp', 'easel', 'cage', 'cauldron', 'sacks', 'fountain', 'pillar', 'luggage', 'prop', 'computer', 'alchemy']);
+// The picture of a piece in its place: x, y, width and height are its box in the drawing.
+// back: false for a bench without one.
+export function furniturePicture(type, x, y, width, height, rotation, tone, seed, back = true, lit = true) {
+  const hangs = pieceOf(type).where === 'hang';
+  // Nobody lit it: ashes instead of flames.
+  if (!lit) return furniturePicture(type, x, y, width, height, rotation, tone, seed, back).replaceAll('#E8742F', '#2B2522').replaceAll('#FFD27A', '#5A524B');
+  if (back && hasBack(type)) return `<g transform="translate(${num(x)} ${num(y)})">${seatPicture(type, width, height, rotation, tone)}</g>`;
+  if (hangs && !rotation) return `<g transform="translate(${num(x)} ${num(y - (type === 'wallshelf' ? 3 : 5))})">${furnitureArt(type, width, type === 'wallshelf' ? Math.max(height, 12) : Math.max(height, 14.5), tone, seed)}</g>`;
+  const turn = UPRIGHT.has(type) ? 0 : rotation, sideways = turn % 180 !== 0, slim = UPRIGHT.has(type) && rotation % 180 !== 0 && height > width ? Math.min(height, width * 1.4) : 0, w = slim || (sideways ? height : width), h = sideways ? width : height;
+  return `<g transform="translate(${num(x + width / 2)} ${num(y + height / 2)}) rotate(${turn}) translate(${num(-w / 2)} ${num(-h / 2)})">${hangs && type !== 'wallshelf' ? fromAbove(type, w, tone) : furnitureArt(type, w, h, tone, seed)}</g>`;
+}
+// On a wall whose face is not seen, a picture is the top of its frame and a lamp the light it throws.
+function fromAbove(type, w, tone) {
+  if (type === 'sconce') return `<circle cx="${num(w / 2)}" cy="0" r="${num(w * .8)}" fill="#F3C26B" fill-opacity=".22"/>` + R(w * .32, -5, w * .36, 4, '#7A5A24', edge(.5)) + `<circle cx="${num(w / 2)}" cy="1.4" r="2.4" fill="#F6B04E" stroke="${INK}" stroke-width=".5"/>`;
+  const [frame, top] = type === 'curtain' || type === 'banner' ? [tone, light(tone, .3)] : type === 'mirror' ? ['#A98238', '#CFE3E8'] : ['trophy', 'arms', 'blackboard', 'noticeboard'].includes(type) ? [WOOD_DARK, WOOD_LIGHT] : type === 'whiteboard' ? ['#9AA3A8', '#D5DADC'] : ['#8A6A2C', '#D9B45C'];
+  return R(0, -.6, w, 5.2, frame, `rx=".8" ${edge(.6)}`) + R(1, .3, w - 2, 2, top);
+}
+
+export const liftOf = type => LIFT[type] ?? PIECE_LIFT[type] ?? 0;
+const OPEN = new Set(['easel', 'harp', 'trophy', 'weapon', 'gun', 'rifle', 'key', 'papers', 'books', 'clothes', 'dishes', 'debris', 'bars', 'screen', 'ladder', 'alchemy', 'computer']);
+const roundPiece = (type, w, h) => type === 'barrel' || type === 'prop' || PIECE_ROUND.has(type) || type === 'table' && Math.abs(w - h) < 6 && w < 70;
 // The shadow and near side of a piece whose footprint is w x h, already turned.
 export function furnitureBody(type, w, h, tone) {
   const lift = liftOf(type);
-  if (type === 'rug') return '';
+  const kind = pieceOf(type);
+  if (type === 'rug' || kind.flat || kind.where === 'hang' || OPEN.has(type)) return '';
   if (type === 'piano') return `<ellipse cx="${num(w / 2 + 3)}" cy="${num(h / 2 + 7)}" rx="${num(w * .5)}" ry="${num(h * .48)}" fill="#000" fill-opacity=".34"/>`;
   if (type === 'plant') return `<ellipse cx="${num(w / 2 + 3)}" cy="${num(h / 2 + 5)}" rx="${num(Math.min(w, h) * .46)}" ry="${num(Math.min(w, h) * .42)}" fill="#000" fill-opacity=".34"/>`;
-  const side = SIDES[type] || dark(tone, .55);
+  const side = SIDES[type] || PIECE_SIDES[type] || dark(tone, .55);
   if (roundPiece(type, w, h)) {
-    const rx = (type === 'barrel' ? Math.min(w, h) : w) / 2 - .5, ry = (type === 'barrel' ? Math.min(w, h) : h) / 2 - .5;
-    return `<ellipse cx="${num(w / 2 + 3)}" cy="${num(h / 2 + lift + 3)}" rx="${num(rx + 1)}" ry="${num(ry)}" fill="#000" fill-opacity=".34"/><ellipse cx="${num(w / 2)}" cy="${num(h / 2 + lift)}" rx="${num(rx)}" ry="${num(ry)}" fill="${side}"/>`;
+    const rx = (type === 'barrel' ? Math.min(w, h) : w) / 2 - .5, ry = (type === 'barrel' ? Math.min(w, h) : h) / 2 - .5, small = Math.min(w, h) < 20 ? 1.4 : 3;
+    return `<ellipse cx="${num(w / 2 + small)}" cy="${num(h / 2 + lift + small)}" rx="${num(rx + 1)}" ry="${num(ry)}" fill="#000" fill-opacity=".34"/>${lift ? `<ellipse cx="${num(w / 2)}" cy="${num(h / 2 + lift)}" rx="${num(rx)}" ry="${num(ry)}" fill="${side}"/>` : ''}`;
   }
   const rx = type === 'sofa' || type === 'armchair' ? 6 : type === 'bath' ? 9 : 2.5;
   return `<rect x="1.5" y="3" width="${num(w + 4.5)}" height="${num(h + lift + 2.5)}" rx="${rx + 2}" fill="#000" fill-opacity=".18"/><rect x="1" y="2" width="${num(w + 2)}" height="${num(h + lift + 1)}" rx="${rx + 1}" fill="#000" fill-opacity=".26"/>${lift ? `<rect x="0" y="${num(Math.min(6, h / 2))}" width="${num(w)}" height="${num(h - Math.min(6, h / 2) + lift)}" rx="${rx}" fill="${side}"/>` : ''}`;

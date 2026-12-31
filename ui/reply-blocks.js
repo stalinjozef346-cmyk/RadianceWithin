@@ -2,8 +2,8 @@
 // <Notebook_Update> (or an opening <Notebook>), and World State tracking's
 // <World_Update> and <Inventory_Update>, Bonds tracking's <Bonds_Update>,
 // Abilities tracking's <Abilities_Update>, Planted Seeds' <Seeds_Update>, and
-// quest tracking's <Quests_Update>, Fame & Infamy's <Fame_Update>, and Rivals'
-// <Rivals_Update>.
+// quest tracking's <Quests_Update>, Fame & Infamy's <Fame_Update>, Rivals'
+// <Rivals_Update>, and the Building Layout's <Room_Update>.
 // One locator serves all of them, so a
 // reply that puts several blocks in one HTML comment is read the same way by
 // every tracker, and every evidence reader can drop them all from the prose.
@@ -23,13 +23,13 @@
 
 // The reply panels (Character thoughts, custom blocks) ride in the same hidden
 // comment, and so did Choices and the Character Sheet in older replies; the World State window and the Character State bar read them from there.
-export const HIDDEN_BLOCK_TAGS = Object.freeze(['Notebook_Update', 'Notebook', 'World_Update', 'Inventory_Update', 'Bonds_Update', 'Abilities_Update', 'Seeds_Update', 'Body_Update', 'Quests_Update', 'Fame_Update', 'Rivals_Update', 'Family_Update', 'Relations_Update', 'Colors_Update', 'CYOA', 'NPC_Inner_Chatter', 'Character_Sheet']);
+export const HIDDEN_BLOCK_TAGS = Object.freeze(['Notebook_Update', 'Notebook', 'World_Update', 'Inventory_Update', 'Bonds_Update', 'Abilities_Update', 'Seeds_Update', 'Body_Update', 'Quests_Update', 'Fame_Update', 'Rivals_Update', 'Family_Update', 'Relations_Update', 'Room_Update', 'Colors_Update', 'CYOA', 'NPC_Inner_Chatter', 'Character_Sheet']);
 export const COMMENT_ONLY_TAGS = Object.freeze(['World_State']);
 export const ALL_HIDDEN_TAGS = Object.freeze([...HIDDEN_BLOCK_TAGS, ...COMMENT_ONLY_TAGS]);
 // Tags used by built-in blocks, reply updates and the context the trackers send.
 // A custom block cannot take one, because a reply would then mix the two.
 // Compared without letter case.
-export const RESERVED_BLOCK_TAGS = Object.freeze([...new Set(['Blocks', 'CYOA', 'World_State', 'World_Update', 'Quest_Log', 'Body_State', 'NPC_Inner_Chatter', 'Bonds', 'Character_Sheet', 'Notebook', 'Notebook_Update', 'Author_Notebook', 'Inventory', 'Inventory_Update', 'Current_World_State', 'Current_Inventory', 'Bonds_Update', 'Current_Bonds', 'Abilities_Update', 'Player_Abilities', 'Seeds_Update', 'Planted_Seeds', 'Current_Body', 'Current_Quests', 'Player_Reputation', 'Current_Rivals', 'Current_Family', 'Current_Relations', 'Dialogue_Colors', 'Colors_Update', ...ALL_HIDDEN_TAGS,
+export const RESERVED_BLOCK_TAGS = Object.freeze([...new Set(['Blocks', 'CYOA', 'World_State', 'World_Update', 'Quest_Log', 'Body_State', 'NPC_Inner_Chatter', 'Bonds', 'Character_Sheet', 'Notebook', 'Notebook_Update', 'Author_Notebook', 'Inventory', 'Inventory_Update', 'Current_World_State', 'Current_Inventory', 'Bonds_Update', 'Current_Bonds', 'Abilities_Update', 'Player_Abilities', 'Seeds_Update', 'Planted_Seeds', 'Current_Body', 'Current_Quests', 'Player_Reputation', 'Current_Rivals', 'Current_Family', 'Current_Relations', 'Current_Room', 'Known_Room', 'Dialogue_Colors', 'Colors_Update', ...ALL_HIDDEN_TAGS,
   // Markup a character card writes in the open, and a model's reasoning.
   ...'a b i u s q p br hr em strong span div font img table thead tbody tr td th ul ol li dl dt dd h1 h2 h3 h4 h5 h6 pre code blockquote center small big sub sup mark style script details summary think thinking thought thoughts reasoning analysis'.split(' ')])]);
 export const reservedBlockTag = tag => RESERVED_BLOCK_TAGS.some(item => item.toLowerCase() === String(tag).toLowerCase());
@@ -65,7 +65,7 @@ const ALT = HIDDEN_BLOCK_TAGS.join('|');
 // A model sometimes gives an update the name of the record it was shown. In a comment that can
 // only be the update, or an echo of the record, which holds nothing new. Current_World_State and
 // Current_Body are left out: an echo of those moves dates and shortens what was written.
-const MISNAMED = Object.freeze({ Current_Family: 'Family_Update', Current_Relations: 'Relations_Update', Player_Reputation: 'Fame_Update', Current_Rivals: 'Rivals_Update', Current_Inventory: 'Inventory_Update', Current_Bonds: 'Bonds_Update', Current_Quests: 'Quests_Update', Player_Abilities: 'Abilities_Update', Planted_Seeds: 'Seeds_Update', Author_Notebook: 'Notebook_Update', Dialogue_Colors: 'Colors_Update' });
+const MISNAMED = Object.freeze({ Current_Room: 'Room_Update', Current_Family: 'Family_Update', Current_Relations: 'Relations_Update', Player_Reputation: 'Fame_Update', Current_Rivals: 'Rivals_Update', Current_Inventory: 'Inventory_Update', Current_Bonds: 'Bonds_Update', Current_Quests: 'Quests_Update', Player_Abilities: 'Abilities_Update', Planted_Seeds: 'Seeds_Update', Author_Notebook: 'Notebook_Update', Dialogue_Colors: 'Colors_Update' });
 export const RECORD_TAGS = Object.freeze(Object.keys(MISNAMED));
 const ANY = [...ALL_HIDDEN_TAGS, ...RECORD_TAGS].join('|');
 const OPENER = new RegExp(`<(?:${ANY})>`, 'gi');

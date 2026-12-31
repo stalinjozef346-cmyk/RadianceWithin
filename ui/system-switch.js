@@ -15,6 +15,7 @@ import { relationsTakeIn } from './relations-tracking.js';
 import { peopleMet } from './npc-relationships.js';
 import { absorbNotebook } from './story-panels.js';
 import { absorb as absorbSeeds } from './seeds.js';
+import { takeInRooms } from './building-layout.js';
 
 // The World State and the Inventory share one record, and its page's own action takes it in.
 const quiet = state => ({ state, changed() {}, render() {}, toast() {} });
@@ -79,6 +80,7 @@ function takeInColors(state) {
 // chat is read as when it comes back on: its replies still count.
 export function takeInStory(state) {
   takeInColors(state);
+  takeInRooms(state);
   const v = state.values, switches = [...SYSTEMS.map(system => system.key), 'blockStack.order'].filter(key => Object.hasOwn(v, key));
   for (const [id, record] of Object.entries(RECORDS)) {
     if (!told(state, record) || !systemOn(v, id) && left(state).includes(id)) continue;

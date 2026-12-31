@@ -8,8 +8,13 @@
 // line that names only a room ("Kitchen") stays in the same building.
 // Nothing here writes: the page draws what this returns.
 import { BUILDING_LIMITS, levelOf, levelsOf, normalizeBuildingLocations } from './building-model.js';
-import { nameIn, roomType, roomSize, typeSize, windowsFor, furnishRoom, openingsAround } from './building-furnish.js';
-import { assignFloors, blueprintFor, floorsAgree, isOneRoom, moreRooms, readFloor } from './building-floors.js';
+import { colorTold, hashOf, nameIn, outsideStretches, roomLook, roomType, roomSize, typeSize, windowsFor, furnishRoom, openingsAround } from './building-furnish.js';
+import { decorate } from './building-decor.js';
+import { OUTSIDE, isOutsideName } from './building-grounds.js';
+import { boardWalls, farWall, floorTold, fromStreet, furnishAs, isDescribed, openAs, toldStamp } from './building-rooms.js';
+import { OPPOSITE, cutsOf, isOnWall, meeting, shapeFacing, wallFacing, wallSpans } from './building-shapes.js';
+import { HALL, HALL_NAMES, PER_BAND, STAIRS, hallCount, isUniform, planFloor, planKind } from './building-plans.js';
+import { assignFloors, blueprintFor, floorsAgree, floorsOn, SECRET, isFlat, isOneRoom, kindName, moreRooms, readFloor, storeysIn } from './building-floors.js';
 
 const words = list => list.trim().split(/\s*\|\s*/u);
 // A building's name ends with one of these.
@@ -37,18 +42,24 @@ const ROOM = new Set(words(`room | rooms | bedroom | bedchamber | guestroom | ki
   | gallery | infirmary | studio | bar | crypt | dungeon | dormitory | dorm | bedside | sitting-room | dining-room | washhouse
   | laundry | kennel | cloister | refectory | dining | throne | cafeteria | canteen | gym | gymnasium | auditorium | garage | battlements
   | treasury | sunroom | playroom | tearoom | cloakroom | strongroom | showroom | reception | atrium | passage | passageway | patio
-  | dungeons | kitchens | undercroft | catacombs`));
+  | dungeons | kitchens | undercroft | catacombs | sauna | solarium | orangery | scriptorium | sacristy | oubliette | hayloft
+  | backroom | backstage | cockpit | cubicle | cubicles | elevator | genkan | engawa`));
 // "Boathouse", "guesthouse" and "bookshop" need no list of their own.
 const BUILDING = { has: word => BUILDINGS.has(word) || /^\p{L}{3,}(?:house|shop)$/u.test(word) && !/bishop$/u.test(word) && !ROOM.has(word) };
 // These stand in the open by nature, so an open place after them says where: "basket shed, fish
 // market". Their entrance is outside, and "inside" says it for every other building.
 const DETACHED = new Set(words('shed | woodshed | toolshed | cowshed | hut | shack | hovel | barn | cottage | outhouse | boathouse'));
+// These are a room only beside the building they are in: "Moonlit Bathhouse, Hot Spring", "Galley, The
+// Black Pearl". On their own they may be a town, a tavern's name or a place in the open.
+const INDOORS = /^(?:(?:the|a)\s+)?(?:(?!(?:beside|besides|by|near|nearby|at|around|outside|behind|before|past|beyond|over|under|toward|towards|to|from|of|in|on|and)\s)[\p{L}'-]+\s+){0,2}(?:hot springs?|onsen|pool|showers?|galley|(?:cargo|ship's|lower)\s+hold|(?<!\p{L}\s+)hold|brig|nave|stage|archives?|morgue|booth|salon|snug|lift)$/iu;
+// A ship with a room named beside it is the building that room is in; without one it is just a ship.
+const SHIP = /^(?:(?:[Tt]he|[Aa])\s+)?(?:(?:\S+\s+){0,4}(?:(?:[Aa]ir|[Ss]tar|[Ss]pace|[Ss]team|[Ff]lag|[Ww]ar)?[Ss]hip|[Gg]alleon|[Ff]rigate|[Ss]chooner|[Yy]acht|[Ff]erry|[Ss]ubmarine)|(?:HMS|USS|RMS|SS|(?:Air|Star|Space|Steam|Flag|War)?[Ss]hip|Galleon|Frigate|Schooner|Yacht)\s+\p{Lu}.*)$/u;
 // The open air: no floor plan is drawn for these.
 const OUTDOOR = new Set(words(`outside | outdoors | garden | gardens | courtyard | yard | backyard | grounds | lawn | street | streets
   | road | path | trail | forest | woods | wood | field | fields | meadow | plaza | square | market | marketplace | park | rooftop
   | roof | gate | gates | lake | river | beach | shore | bridge | alley | alleyway | orchard | cemetery | graveyard | hill | hills
   | mountain | mountains | cliff | cliffs | cave | caves | wilderness | plains | road | highway | docks | dock | harbor | harbour
-  | pier | village | town | city | capital | camp | campsite | clearing | ruins | sea | ocean | desert | swamp`));
+  | pier | drive | driveway | forecourt | steps | village | town | city | capital | camp | campsite | clearing | ruins | sea | ocean | desert | swamp`));
 // Some of these also say where a building stands: "Red Lion inn, Royal Capital" and "Old Mill,
 // Market Street" are in the building, "Alder Inn, courtyard" is not. A town always does, the
 // others when they are named or, for the land around, when they come after the building.
@@ -113,12 +124,14 @@ function opensWithKind(name, last) {
   if (kind ? !BUILDINGS.has(kind) || EITHER.has(kind) : !KIND_FIRST.has(first) || !/^\S+\s+\p{Lu}/u.test(plain) || CITIES.test(plain)) return false;
   return ![EITHER, ROOM, OUTDOOR, NO_NAME].some(list => list.has(last)) && !ZONE.test(plain) && !REGION.test(plain);
 }
+// A hall that is a room for sure, so "Hunter's Cabin, Entrance Hall" is in the cabin.
+const HALL_INSIDE = /^(?:the )?(?:entrance|entry|front|back|upstairs|downstairs|upper|lower|dining|mess) hall$/iu;
 function classify(text, saved) {
   const name = squash(text), last = lastWord(name);
   const savedBuilding = name ? byName(saved, name) : null;
   const opens = !savedBuilding && !BUILDING.has(last) && opensWithKind(name, last);
   const building = !!savedBuilding || opens || BUILDING.has(last) && !EITHER.has(last);
-  const either = !savedBuilding && EITHER.has(last);
+  const either = !savedBuilding && EITHER.has(last) && !HALL_INSIDE.test(name);
   const room = !building && (ROOM.has(last) || roomStart.test(article(name)));
   const outdoor = !building && !room && !either && (OUTDOOR.has(last) || /^(?:outside|outdoors|out of doors|open air)$/iu.test(name));
   const zone = !building && !room && !either && ZONE.test(name);
@@ -282,10 +295,12 @@ export function readPlace(value, saved = []) {
   let at = parts.findIndex(part => part.savedBuilding);
   // "Common room, The Copper Lantern, Bree": a name with "The" beside a room is its building.
   const called = () => {
-    const places = parts.filter(part => !part.zone), beside = places.findIndex(part => part.room), named = part => part && /^the\s/iu.test(part.text) && isName(part.text, saved);
+    const places = parts.filter(part => !part.zone), beside = places.findIndex(within), named = part => part && /^the\s/iu.test(part.text) && isName(part.text, saved);
     return beside < 0 ? -1 : parts.indexOf([places[beside + 1], places[beside - 1], places.length === 3 && beside === 2 ? places[0] : null].find(named));
   };
   if (at < 0) at = parts.findIndex(part => part.building && !part.outsideOf);
+  const within = part => part.room || INDOORS.test(part.text) && !(/^the\s/iu.test(part.text) && isName(part.text, saved));
+  if (at < 0) at = parts.findIndex(part => SHIP.test(part.text) && !part.room && !part.outdoor && parts.some(other => other !== part && within(other)));
   if (at < 0) {
     const either = parts.map((part, index) => part.either ? index : -1).filter(index => index >= 0);
     at = either.find(index => parts.some((part, other) => other !== index && part.room && !part.either)) ?? -1;
@@ -321,7 +336,8 @@ export function readPlace(value, saved = []) {
   const near = parts.map((part, index) => ({ part, index })).filter(({ part, index }) => index !== at && !named.has(part) && (part.room || part.outdoor && !standsIn(part.text, index > at, building) || savedRoom(building.savedBuilding, part.text)))
     .sort((a, b) => Math.abs(a.index - at) - Math.abs(b.index - at) || a.index - b.index);
   if (named.size) result.below = true;
-  const inner = near.find(({ part }) => !part.outdoor || part.room);
+  const inner = near.find(({ part }) => !part.outdoor || part.room)
+    ?? (near.length ? undefined : parts.map((part, index) => ({ part, index })).filter(({ part, index }) => index !== at && !part.building && within(part)).sort((a, b) => Math.abs(a.index - at) - Math.abs(b.index - at) || a.index - b.index)[0]);
   const open = near.find(({ part }) => part.outdoor && !part.room);
   if (open && (!inner || Math.abs(open.index - at) < Math.abs(inner.index - at))) return { ...result, status: 'outside', near: result.building, building: '' };
   if (inner) {
@@ -359,11 +375,25 @@ function visitedRoom(building, name, floor) {
   return room;
 }
 
+// Puts the rooms of a tracked building on their floors. Again once its rooms have their records:
+// a staircase told in one room says that there is another floor.
+export function setFloors(building) {
+  // "Bedroom, Mia's apartment, 4th floor" says where the apartment is, not that it has four floors.
+  const floors = building.rooms.map(toldFloor), told = new Set(floors.filter(floor => floor !== null)), up = isFlat(building.name) && told.size < 2 && (Number.isInteger([...told][0] ?? 1) || floors.every(floor => floor !== null));
+  if (up) building.told = [];
+  const levels = assignFloors(building.name, building.rooms.map((room, index) => ({ name: room.name, floor: up ? null : floors[index], record: room.record })), floorsOn(building.name, [], (building.told ?? []).filter(item => item.storeys)));
+  building.rooms.forEach((room, index) => { room.level = levels[index]; });
+}
 // A line that says the story is where it was.
 const STAYS = /^[\s([]*(?:(?:the )?same(?: (?:place|location|room))?(?: as (?:before|above))?|(?:still )?(?:unchanged|here)|no change)[\s)\].]*$/iu;
 // Every location line of the chat, oldest first, then where it is now.
 // Returns { place, buildings }: buildings lists each building the story has
 // been in with its rooms in the order first visited; place is where it is now.
+// log says for each line, by the reply it is in, which building and room that was.
+// The outside of a building, kept beside its rooms: it has a record of its own like they have.
+export const outsideOf = building => building.outside ??= { key: 'outside', name: OUTSIDE, level: 1, outside: true, first: null, last: null };
+// "Garden" after a line in the mansion is that mansion's garden; a street or a market is not.
+const ITS_OWN = /\b(?:gardens?|courtyard|yard|backyard|grounds|gates?|front steps|steps|porch|terrace|lawn|veranda|patio|driveway|drive|stables?|outside|outdoors)\b/iu;
 export function trackPlaces({ history = [], location = '', latest = null } = {}, saved = []) {
   const known = Array.isArray(saved) ? saved : [];
   const lines = (Array.isArray(history) ? history : [])
@@ -373,25 +403,38 @@ export function trackPlaces({ history = [], location = '', latest = null } = {},
   if (now && !STAYS.test(now) && (!lines.length || squash(lines.at(-1).value) !== squash(now))) lines.push({ index: Number.isSafeInteger(latest) ? latest : null, value: now });
   // "Ground floor" and "first floor" for different rooms are two floors, the first one up;
   // for the same room they are one.
-  const onFloor = test => new Set(lines.filter(line => test.test(line.value)).map(line => line.value)), roomsOn = values => new Set([...values].map(value => placeKey(readPlace(value, known).room)).filter(Boolean));
+  const onFloor = test => new Set(lines.filter(line => !line.at && test.test(line.value)).map(line => line.value)), roomsOn = values => new Set([...values].map(value => placeKey(readPlace(value, known).room)).filter(Boolean));
   const ground = onFloor(/\bground[\s-]+(?:floor|level)\b/iu), first = ground.size ? onFloor(/\b(?:first|1st)[\s-]+(?:floor|storey)\b/iu) : new Set();
   const grounds = first.size ? roomsOn(ground) : null, up = !!grounds && ![...roomsOn(first)].some(room => grounds.has(room));
-  const buildings = [];
-  let inside = null, place = { status: 'none', text: '', index: null };
+  const buildings = [], log = [];
+  let inside = null, beside = null, place = { status: 'none', text: '', index: null };
   const findBuilding = (name, savedBuilding) => {
     const id = savedBuilding?.id;
     let found = id ? buildings.find(item => item.savedId === id) : null;
     found ??= buildings.find(item => placeKey(item.name) === placeKey(name));
     found ??= byName(buildings.filter(item => !item.savedId || !id), name);
     if (!found) {
-      found = { key: id ? `saved:${id}` : `story:${placeKey(name)}`, name, savedId: id || '', rooms: [], first: null, last: null };
+      found = { key: id ? `saved:${id}` : `story:${placeKey(name)}`, name, savedId: id || '', rooms: [], told: [], first: null, last: null };
       buildings.push(found);
     } else if (id && !found.savedId) { found.savedId = id; found.key = `saved:${id}`; found.name = savedBuilding.name; }
     return found;
   };
   for (const line of lines) {
-    const read = readPlace(line.value, known), floor = readFloor(line.value, up) ?? (read.below ? -1 : null);
+    // A room on record from an earlier chat is told by its names, and needs no reading (at).
+    const read = line.at ? { status: 'inside', text: line.value, building: line.at.building, room: line.at.room, savedBuilding: byName(known, line.at.building), others: [] } : readPlace(line.value, known), floor = line.at ? line.at.level ?? null : readFloor(line.value, up) ?? (read.below ? -1 : null);
     let building = null, inferred = false;
+    // The open air beside a building: that building is named, or the story just left it.
+    const own = line.at && isOutsideName(line.at.room), near = own ? line.at.building : read.status === 'outside' ? read.near || (read.single && ITS_OWN.test(read.text) ? (inside ?? beside)?.name ?? '' : '') : '';
+    if (near) {
+      const known = buildings.length;
+      beside = findBuilding(near, null);
+      if (buildings.length > known) beside.unseen = true;
+      const out = outsideOf(beside);
+      out.first ??= line.index; out.last = line.index; settingOf(beside, line.value);
+      inside = null; place = { ...read, status: 'outside', room: '', near: beside.name, beside, index: line.index };
+      log.push({ index: line.index, building: beside, room: out });
+      continue;
+    }
     if (read.status === 'inside') building = findBuilding(read.building, read.savedBuilding);
     // "Common room, Copper Lantern" is in the Copper Lantern inn of an earlier line.
     else if (read.others.length) building = read.others.map(name => buildings.find(item => !item.around?.has(placeKey(name)) && [placeKey(item.name), placeKey(item.name).replace(/\s+\S+$/u, '')].includes(placeKey(name)))).find(Boolean) ?? null;
@@ -400,8 +443,13 @@ export function trackPlaces({ history = [], location = '', latest = null } = {},
     // "Town Hall" or "Royal Library" on its own, with no building before it, is the building.
     else if (read.status === 'room' && read.single && read.either) { building = findBuilding(read.room, null); read.room = ''; }
     if (building && read.status === 'inside') for (const name of read.around ?? []) (building.around ??= new Set()).add(name);
+    beside = building;
     if (building) {
+      delete building.unseen; settingOf(building, line.value);
       building.first ??= line.index; building.last = line.index;
+      // What the line says of the building's floors, also when it names no room there.
+      const storeys = line.at ? null : storeysIn(line.value);
+      for (const said of [floor, storeys && { storeys }]) if (said && said !== 1 && !building.told.some(item => JSON.stringify(item) === JSON.stringify(said))) building.told.push(said);
       // A shed is its own only room.
       if (!read.room && isOneRoom(building.name)) { const drawn = building.savedId ? known.find(item => item.id === building.savedId)?.rooms : null; if (!drawn) read.room = building.name; else if (drawn.length === 1) read.room = drawn[0].name; }
       if (read.room) {
@@ -416,19 +464,22 @@ export function trackPlaces({ history = [], location = '', latest = null } = {},
       inside = read.status === 'room' && read.single ? inside : null;
       place = { ...read, index: line.index };
     }
+    log.push({ index: line.index, building: place.building || null, room: place.status === 'inside' ? place.room : null });
   }
-  for (const building of buildings) {
-    const levels = assignFloors(building.name, building.rooms.map(room => ({ name: room.name, floor: toldFloor(room) })));
-    building.rooms.forEach((room, index) => { room.level = levels[index]; });
-  }
+  for (const building of buildings) setFloors(building);
   // The floor the story is on, when it says so or its room is known.
   if (place.status === 'inside') {
     const highest = Math.max(2, ...place.building.rooms.map(room => room.level));
-    place.level = place.room?.level ?? (Number.isInteger(place.floor) ? place.floor : { up: 2, top: highest, down: 1 }[place.floor] ?? null);
+    place.level = place.room?.level ?? (isFlat(place.building.name) && !place.building.told.length ? 1 : Number.isInteger(place.floor) ? place.floor : { up: 2, top: highest, down: 1 }[place.floor] ?? null);
   }
-  return { place, buildings: buildings.slice(-BUILDING_LIMITS.locations), firstIsAbove: up };
+  return { place, buildings: buildings.slice(-BUILDING_LIMITS.locations), firstIsAbove: up, log };
 }
 
+// What else its lines say of where a building is: "Arlam village", "the capital".
+function settingOf(building, value) {
+  const own = placeKey(building.name);
+  for (const part of String(value).split(/[,;|()/]|\s[-–—]\s/u).map(placeKey)) if (part && part !== own && !own.includes(part) && !part.includes(own) && (building.setting?.size ?? 0) < 24 && !building.rooms.some(room => placeKey(room.name) === part)) (building.setting ??= new Set()).add(part);
+}
 // The saved building for a tracked one, if it still exists.
 export function savedFor(building, saved = []) {
   if (!building) return null;
@@ -450,59 +501,21 @@ export function savedRoomFor(location, room) {
 }
 
 // ---- Sketching a building the story has not saved -----------------------------
-// The whole building from the start: each floor has the rooms its kind of
-// building usually has (building-floors.js), on both sides of a hallway, and
-// they stay unexplored until the story goes in. A room the story visits takes
-// the place meant for it, so the plan keeps its shape as you explore. Floors
-// are joined by stairs that stand in the same place on each. Rooms the story
-// has seen get windows and furniture. The same story always gives the same plan.
-const HALL = 5, STAIRS = 4, DOOR = 2, PER_BAND = 8;
+// The whole building from the start: each floor has the rooms its kind of building usually has
+// (building-floors.js), where its kind of plan puts them (building-plans.js), and they stay
+// unexplored until the story goes in. A room the story visits takes the place meant for it, so the
+// plan keeps its shape as you explore. Floors are joined by stairs that stand in the same place on
+// each. Rooms the story has seen get windows and furniture. The same story always gives the same plan.
+const DOOR = 1.8, round = value => Math.round(value * 20) / 20, r2 = value => Math.round(value * 100) / 100;
 const SKETCH_ROOM_LIMIT = BUILDING_LIMITS.rooms - 6;
 const UNEXPLORED = 'Unexplored room';
 
-// One floor's rooms around its hallways: { rooms, halls, width, height }. Past
-// eight rooms more hallways are stacked and joined by one along the west side.
-function bandLayout(specs, scale) {
-  const bands = [];
-  for (let index = 0; index < specs.length; index += PER_BAND) bands.push(specs.slice(index, index + PER_BAND));
-  if (!bands.length) bands.push([]);
-  const spine = bands.length > 1 ? HALL : 0, high = spec => Math.max(5, Math.round(spec.height * scale));
-  // A closet or a bathroom as deep as the hall beside it stays narrow, so it is not as big as one.
-  const small = spec => spec.type === 'storage' || spec.type === 'bath', wide = (spec, deep) => { const w = Math.max(5, Math.round(spec.width * scale)); return small(spec) ? Math.min(w, Math.max(6, Math.round(w * high(spec) * 1.25 / deep))) : w; };
-  const rooms = [], halls = [];
-  let y = 0, width = 0;
-  bands.forEach(band => {
-    const list = band.filter(spec => !spec.extra);
-    const top = list.filter((_, index) => index % 2 === 0), bottom = list.filter((_, index) => index % 2 === 1);
-    const depth = side => side.length ? Math.max(...side.map(high)) : 0, sum = side => side.reduce((total, spec) => total + wide(spec, depth(side)), 0);
-    const length = Math.max(12, sum(top), sum(bottom));
-    // The shorter side's rooms widen a little; past that the hallway runs on
-    // beside open ground, unless only a sliver would be left.
-    const place = (side, y0, deep, row) => {
-      const kept = side.filter(small).reduce((total, spec) => total + wide(spec, deep), 0), stretch = Math.min(1.3, (length - kept) / Math.max(1, sum(side) - kept));
-      let x = spine;
-      side.forEach((spec, index) => {
-        let w = small(spec) ? wide(spec, deep) : Math.round(wide(spec, deep) * stretch);
-        if (index === side.length - 1 && spine + length - (x + w) < 4) w = spine + length - x;
-        rooms.push({ spec, x, y: y0, width: w, height: deep, row });
-        x += w;
-      });
-      return x;
-    };
-    const hallY = y + depth(top), rows = [{ row: 'top', y: y, deep: depth(top), end: place(top, y, depth(top), 'top') }, { row: 'bottom', y: hallY + HALL, deep: depth(bottom), end: place(bottom, hallY + HALL, depth(bottom), 'bottom') }];
-    // A room the building was not expected to have goes at the end of a side, so the others stay where they are.
-    for (const spec of band.filter(item => item.extra)) {
-      const side = rows.filter(item => item.deep).sort((a, b) => a.end - b.end)[0], w = Math.max(6, small(spec) ? wide(spec, side.deep) : Math.round(wide(spec, side.deep) * high(spec) / side.deep));
-      rooms.push({ spec, x: side.end, y: side.y, width: w, height: side.deep, row: side.row });
-      side.end += w;
-    }
-    const long = Math.max(spine + length, ...rows.map(item => item.end));
-    halls.push({ x: spine, y: hallY, width: long - spine, height: HALL });
-    y = hallY + HALL + depth(bottom);
-    width = Math.max(width, long);
-  });
-  if (spine) halls.push({ x: 0, y: halls[0].y, width: HALL, height: halls.at(-1).y + HALL - halls[0].y, spine: true });
-  return { width, height: y, rooms, halls };
+// A room's size and look: what the story said of it (record), or its own guess.
+function lookOf(name, building, record, kind = '') {
+  const look = roomLook(nameIn(building, name), building, kind);
+  if (!record) return look;
+  const windows = [...new Set((record.windows ?? []).flatMap(item => /\b(?:left|west)/i.test(item.place) && !/\b(?:far|near|north|south|back)\b/i.test(item.place) ? ['left'] : /\b(?:right|east)/i.test(item.place) && !/\b(?:far|near|north|south|back)\b/i.test(item.place) ? ['right'] : []))];
+  return { ...look, ...(record.size ? { width: record.size[0] * 2, height: record.size[1] * 2, told: true, shape: undefined } : {}), ...(record.shape ? { shape: record.shape } : {}), record, ...(windows.length ? { windows } : {}) };
 }
 
 const uniqueName = (name, taken) => {
@@ -512,31 +525,83 @@ const uniqueName = (name, taken) => {
   return label;
 };
 
-// Doors, windows and furniture for rooms already placed, within the limits.
-function fitOut(location, roomIds) {
+// Pictures, plants, lamps and small things for what the story leaves open.
+const DRESSING = 18;
+export function dressed(location, room, record, pieces, limit) {
+  if (limit <= 0 || room.unexplored || room.kind === 'hall' && roomType(room.name, room.kind) === 'stairs') return [];
+  return decorate(location, room, pieces, { record, limit });
+}
+// Doors, windows and furniture for rooms already placed, within the limits. records: what the
+// story said of them, by room id; the rest is a guess, with a few things of each room's own.
+export function fitOut(location, roomIds, records = new Map()) {
   const rooms = location.rooms.filter(room => roomIds.has(room.id) && !room.unexplored);
-  let opening = location.openings.length, piece = location.furniture.length;
   const nextId = (prefix, list) => { let n = list.length + 1; while (list.some(item => item.id === `${prefix}_${n}`)) n++; return `${prefix}_${n}`; };
   for (const room of rooms) {
-    // Rooms that already have a window keep the ones they have; there are none underground.
-    if (levelOf(room) < 0 || location.openings.some(item => item.type === 'window' && item.roomId === room.id)) continue;
+    const record = records.get(room.id), told = record && openAs(location, room, record, BUILDING_LIMITS.openings);
+    const hidden = SECRET.test(location.openings.find(item => item.roomId === room.id && item.type === 'door')?.note ?? '');
+    // Rooms that already have a window keep the ones they have; there are none underground or in a secret room.
+    if (told || hidden || levelOf(room) < 0 || location.openings.some(item => item.type === 'window' && item.roomId === room.id)) continue;
+    const boards = boardWalls(location, room, record);
     for (const window of windowsFor(location, room, { hall: room.kind === 'hall' })) {
-      if (opening >= BUILDING_LIMITS.openings) break;
-      location.openings.push({ id: nextId('window', location.openings), roomId: room.id, ...window }); opening++;
+      if (boards.has(window.wall)) continue;
+      if (location.openings.length >= BUILDING_LIMITS.openings) break;
+      if (isOnWall(room, window)) location.openings.push({ id: nextId('window', location.openings), roomId: room.id, ...window });
     }
   }
+  // A shape that is only a guess gives way where another room's door leads into what it cuts off.
+  for (const room of rooms) if (room.shape && !records.get(room.id)?.shape && openingsAround(location, room).some(item => item.type === 'door' && !isOnWall(room, item, .01))) delete room.shape;
   rooms.forEach((room, index) => {
     // Busy rooms may take more than an even share; every room keeps some.
-    const spare = BUILDING_LIMITS.furniture - piece, share = Math.min(18, spare, Math.max(2, Math.floor(spare / (rooms.length - index) * 1.4)));
-    for (const item of furnishRoom(location, room, share)) {
-      location.furniture.push({ id: nextId('item', location.furniture), roomId: room.id, ...item }); piece++;
+    const record = records.get(room.id), spare = BUILDING_LIMITS.furniture - location.furniture.length, share = Math.min(isDescribed(record) ? 60 : 24, spare, Math.max(2, Math.floor(spare / (rooms.length - index) * 1.4)));
+    let pieces = [];
+    // A record with a size and not one thing in it says nothing of the furniture, unless it says the room is empty.
+    if (!isDescribed(record) || !record.items.length && !/\b(?:empty|emptied|bare|unfurnished|nothing|stripped|cleared|vacant|abandoned|void)\b/iu.test(`${record.state ?? ''} ${record.story ?? ''}`)) {
+      pieces = furnishRoom(location, room, share);
+      // What the story named stands in for the guess of the same kind: no second hearth beside it.
+      for (const { type } of record?.items.length ? furnishAs(location, room, record.items, share, []).furniture : []) { const guess = pieces.findIndex(item => item.type === type); if (guess >= 0) pieces.splice(guess, 1); }
     }
+    if (record?.items.length) pieces.push(...furnishAs(location, room, record.items, Math.max(0, share - pieces.length), pieces).furniture);
+    // Rugs first so they are drawn under everything else.
+    for (const item of [...pieces.filter(one => one.type === 'rug'), ...pieces.filter(one => one.type !== 'rug')]) location.furniture.push({ id: nextId('item', location.furniture), roomId: room.id, ...item });
+  });
+  // Every room has its furniture; what is left of the limit goes to the look of them.
+  rooms.forEach((room, index) => {
+    const share = Math.min(DRESSING, Math.floor((BUILDING_LIMITS.furniture - location.furniture.length) / (rooms.length - index))), mine = location.furniture.filter(item => item.roomId === room.id);
+    const more = dressed(location, room, records.get(room.id), mine, share), first = location.furniture.indexOf(mine[0]);
+    for (const item of more) { const piece = { id: nextId('item', location.furniture), roomId: room.id, ...item }; if (item.type === 'rug' && first >= 0) location.furniture.splice(first, 0, piece); else location.furniture.push(piece); }
   });
 }
-const doorTo = (room, wall) => {
-  const along = wall === 'north' || wall === 'south' ? room.width : room.height, width = Math.min(DOOR, along - 1);
-  return { type: 'door', wall, width, offset: along >= 6 ? 1.5 : Math.max(0, (along - width) / 2) };
+// A door in a room's wall. spans: where that wall meets what the door leads to; the whole wall if not said.
+const doorTo = (room, wall, spans = wallSpans(room, wall), most = DOOR) => {
+  const [from, to] = spans.reduce((best, span) => span[1] - span[0] > best[1] - best[0] + .01 ? span : best), long = to - from, width = Math.min(most, long - .4), whole = from < .01 && long >= 6 && !cutsOf(room).length;
+  return { type: 'door', wall, width: round(width), offset: round(whole ? 1.5 : from + Math.max(.2, (long - width) / 2)) };
 };
+// Where a room's wall meets any of these rooms. At the corner of two hallways a door is in one of them.
+const meetings = (room, others, wall) => {
+  const spans = others.flatMap(other => meeting(room, other, wall)), wide = spans.filter(([from, to]) => to - from >= DOOR + .4);
+  return wide.length ? wide : spans.length ? [[Math.min(...spans.map(span => span[0])), Math.max(...spans.map(span => span[1]))]] : wallSpans(room, wall);
+};
+// Stretches of a room's wall with nothing before them for a few steps: where a front door can be.
+function openGround(location, room, wall) {
+  const flat = wall === 'north' || wall === 'south', base = flat ? room.x : room.y, line = wall === 'north' ? room.y : wall === 'south' ? room.y + room.height : wall === 'west' ? room.x : room.x + room.width;
+  const outside = outsideStretches(location, room, wall), step = wall === 'north' || wall === 'west' ? -3 : 0;
+  return wallSpans(room, wall).flatMap(([low, high]) => outside.map(([from, to]) => [Math.max(low, from), Math.min(high, to)])).filter(([from, to]) => to - from >= DOOR + .4 && !location.rooms.some(other => {
+    if (other.id === room.id || levelOf(other) !== levelOf(room)) return false;
+    const [a, long, c, deep] = flat ? [other.x, other.width, other.y, other.height] : [other.y, other.height, other.x, other.width];
+    return a < base + to - .01 && a + long > base + from + .01 && c < line + step + 3 - .01 && c + deep > line + step + .01;
+  }));
+}
+// The front door: into the entrance hall or the room everything opens into, else at the end of a
+// hallway. halls: that floor's hallways, the first one first.
+function frontDoor(location, first, halls) {
+  const ends = halls.flatMap(hall => (hall.width >= hall.height ? ['west', 'east', 'south', 'north'] : ['south', 'north', 'west', 'east']).map((wall, at) => ({ room: hall, wall, at: at > 1 ? 1 : 0 }))).sort((a, b) => a.at - b.at);
+  const near = first ? [...first.walls, 'south', 'west', 'east', 'north'].map(wall => ({ room: first.room, wall })) : [], others = location.rooms.filter(room => levelOf(room) === 1 && roomType(room.name, room.kind) !== 'stairs').flatMap(room => ['south', 'west', 'east', 'north'].map(wall => ({ room, wall })));
+  for (const { room, wall } of [...near, ...ends, ...others]) {
+    const [span] = openGround(location, room, wall).sort((a, b) => b[1] - b[0] - a[1] + a[0]);
+    if (span) return { id: 'entrance', roomId: room.id, type: 'door', wall, width: DOOR, offset: round((span[0] + span[1] - DOOR) / 2) };
+  }
+  return null;
+}
 
 // The free place that suits a room: one meant for its kind, then a plain one,
 // then the nearest in size.
@@ -545,48 +610,101 @@ function placeFor(slots, size) {
   const open = slots.filter(slot => !slot.name && (slot.type !== 'entrance' || size.type === 'entrance')), area = slot => Math.abs(slot.width * slot.height - size.width * size.height);
   return open.find(slot => slot.type === size.type) ?? open.find(slot => slot.type === 'room') ?? open.sort((a, b) => area(a) - area(b))[0] ?? null;
 }
-// Each floor of the building: { level, slots, halls, stairs }, where a slot
+// The room a secret one is entered from, or undefined for any other room: the one whose secret door
+// leads to it, one that its own secret door leads to, else the one the story was in before.
+const isSecret = door => SECRET.test(`${door.place} ${door.note ?? ''}`), toldSecret = room => (room.record?.doors ?? []).filter(isSecret), speaksOf = (door, room) => placeKey(`${door.place} ${door.note ?? ''}`).includes(placeKey(room.name));
+const isNear = door => /\bnear\b/iu.test(door.place) || !/\b(?:far|left|right)\b/iu.test(door.place);
+// The secret door a room is entered by: the one in its near wall. A room without a near door has it in the wall of the
+// room it leads to, if that one was there first or only this one is called hidden.
+function wayIn(rooms, room) {
+  const doors = room.record?.doors ?? [], secret = toldSecret(room);
+  return secret.find(isNear) ?? (doors.some(isNear) ? undefined : secret.find(door => rooms.some(other => other !== room && speaksOf(door, other) && (SECRET.test(room.name) && !SECRET.test(other.name) || doors.every(isSecret) && rooms.indexOf(other) < rooms.indexOf(room)))));
+}
+export function secretBeside(rooms, room) {
+  const near = rooms.filter(other => other !== room && other.level === room.level && roomType(other.name) !== 'stairs'), from = near.find(other => toldSecret(other).some(door => door !== wayIn(rooms, other) && speaksOf(door, room)));
+  if (from || !SECRET.test(room.name) && !wayIn(rooms, room)) return from;
+  return near.find(other => toldSecret(room).some(door => speaksOf(door, other))) ?? near.filter(other => rooms.indexOf(other) < rooms.indexOf(room)).at(-1);
+}
+// Each floor of the building: { level, slots, halls, stairs, secret }, where a slot
 // with a name is a room the story has seen.
-function floorsOf(name, visited) {
+function floorsOf(name, visited, told = []) {
   // What else a floor may hold: nothing in a shed or a hut beyond what the story named.
   const more = (level, room, type) => isOneRoom(name) ? [type] : moreRooms(level, room);
-  const floors = new Map(), floor = (level, types) => {
-    if (!floors.has(level)) floors.set(level, { level, slots: (types ?? moreRooms(level)).map(typeSize), halls: [], stairs: '' });
+  const sort = kindName(name, visited), floors = new Map(), floor = (level, types) => {
+    // Rooms nobody has seen differ a little in size too, except where they are all alike.
+    const slot = (type, index) => { const size = typeSize(type), seed = hashOf(`${placeKey(name)}/${level}/${index}`), vary = bits => isUniform(sort, level) ? 1 : .88 + ((seed >>> bits) % 6) * .06; return { ...size, width: Math.round(size.width * vary(3)), height: Math.round(size.height * vary(9)) }; };
+    if (!floors.has(level)) { const slots = (types ?? moreRooms(level)).map(slot); floors.set(level, { level, slots, usual: slots.length, halls: [], stairs: '', secret: [] }); }
     return floors.get(level);
   };
-  for (const [level, types] of blueprintFor(name, visited)) floor(level, types);
+  const planOf = (at, hall = at.halls.length > 0) => planKind(sort, at.level, at.usual, { name, hall, shape: at.way?.shape, count: at.slots.length });
+  const levels = floorsOn(name, visited, told), usual = blueprintFor(name, visited, levels), attics = new Set(visited.filter(room => room.level > 1 && /\b(?:attic|garret)\b/iu.test(room.name)).map(room => room.level));
+  for (const [level, types] of usual) if (levels.includes(level) && !attics.has(level)) floor(level, types);
   floor(1);
   visited.forEach((room, order) => {
-    const size = roomSize(nameIn(name, room.name)), at = floor(room.level, more(room.level, room.name, size.type));
-    if (size.type === 'hallway' && at.halls.length < hallCount(at.slots)) { at.halls.push(room.name); return; }
+    const size = lookOf(room.name, name, room.record), at = floor(room.level, more(room.level, room.name, size.type)), beside = secretBeside(visited, room);
+    // A secret room has no place among the others: it is found behind one of them. Two that lead to each other are not both hidden.
+    if (beside && !(at.secret.some(item => item.room === beside && item.beside === room))) { at.secret.push({ room, beside, size, order }); return; }
+    if (size.type === 'hallway' && at.halls.length < hallCount(planOf(at, true), at.slots.length)) { at.halls.push(room.name); if (room.record && !at.way) { const { size: told, shape } = room.record; at.way = { ...(told ? { deep: Math.min(16, Math.max(3, Math.min(...told) * 2)), long: Math.min(90, Math.max(...told) * 2) } : {}), ...(shape ? { shape: shape.kind } : {}) }; } return; }
     if (size.type === 'stairs' && !at.stairs) { at.stairs = room.name; return; }
     let slot = placeFor(at.slots, size);
     // A chapel does not fit a closet's place, nor a pantry a kitchen's: that takes one more room.
-    const fits = slot && (slot.type === size.type || slot.width * slot.height >= size.width * size.height * .6 && slot.width * slot.height <= size.width * size.height * 2);
+    const fits = slot && (slot.type === size.type || size.told || slot.width * slot.height >= size.width * size.height * .6 && slot.width * slot.height <= size.width * size.height * 2);
     if (slot && !fits && at.slots.length < PER_BAND) at.slots.push(slot = { ...typeSize(size.type), extra: true });
     if (!slot) { at.slots.push(...[size.type, ...more(room.level, room.name, size.type).slice(1)].map(typeSize)); slot = placeFor(at.slots, size); }
-    Object.assign(slot, { name: room.name, order });
+    // The place in the building is the slot's; how big it is and how it looks are the room's own.
+    Object.assign(slot, size, { type: slot.type, name: room.name, order });
   });
+  for (const level of levels) floor(level, isOneRoom(name) ? ['room'] : undefined);
+  for (const at of floors.values()) at.kind = planOf(at);
+  // A floor above stands on the hallways of the ground floor, also with fewer rooms, unless the story has its own way there.
+  const base = floors.get(1)?.kind;
+  for (const at of floors.values()) if (at.level > 1 && !['hub', 'straight', undefined].includes(base) && !at.way?.shape && !isUniform(sort, at.level) && at.slots.length <= PER_BAND * 2 && at.halls.length <= hallCount(base, at.slots.length)) at.kind = base;
   return [...floors.values()].sort((a, b) => a.level - b.level);
 }
-const hallCount = slots => { const bands = Math.max(1, Math.ceil(slots.length / PER_BAND)); return bands > 1 ? bands + 1 : 1; };
 
+// A room's shape and floor on the plan, once it is known which way it faces.
+const looks = ({ shape, record }, far) => { const turned = shapeFacing(shape, far), floor = record?.floor ? floorTold(record.floor) : ''; return { ...(turned ? { shape: turned } : {}), ...(floor ? { floor } : {}), ...(floor === 'carpet' && colorTold(record.floor) ? { tone: colorTold(record.floor) } : {}), ...(toldStamp(record) ? { told: toldStamp(record) } : {}) }; };
 // A shed or a hut: one room with its door to the open, and no hallway.
 function sketchRoom(building, id) {
-  const name = clip(building.rooms[0]?.name || building.name), { width, height } = roomSize(name === clip(building.name) ? 'room' : nameIn(building.name, name));
-  const room = { id: 'room_1_1', name, x: 0, y: 0, width, height };
+  const name = clip(building.rooms[0]?.name || building.name), record = building.rooms[0]?.record, { width, height, shape } = lookOf(name === clip(building.name) ? 'room' : name, building.name, record);
+  const room = { id: 'room_1_1', name, x: 0, y: 0, width, height, ...looks({ shape, record }, 'north') };
   const location = { id, name: clip(building.name), description: 'Sketched from the story. Save it to change sizes, doors and furniture.', width, height, revision: 1, rooms: [room], openings: [{ id: 'entrance', roomId: room.id, ...doorTo(room, 'south') }], furniture: [] };
-  fitOut(location, new Set([room.id]));
+  fitOut(location, new Set([room.id]), new Map(record ? [[room.id, record]] : []));
   try { return normalizeBuildingLocations([location], { strict: true })[0]; }
   catch { return normalizeBuildingLocations([{ ...location, furniture: [] }], { strict: false })[0]; }
+}
+// Puts the secret rooms the story has found behind the rooms they are entered from, on the side the
+// story says, else at the far wall. The other rooms stay as they are.
+const SECRET_DOOR = 1.4;
+function hideRooms(location, found, records, doors) {
+  const room = 40, move = (x, y) => { for (const item of location.rooms) { item.x = r2(item.x + x); item.y = r2(item.y + y); } };
+  move(room, room); location.width += room; location.height += room;
+  const placed = new Map(), limit = { width: location.width + room, height: location.height + room };
+  // One behind another secret room waits for that one.
+  for (const { room: own, beside, size, level, order } of [...found].sort((a, b) => Number(found.some(item => item.room === a.beside)) - Number(found.some(item => item.room === b.beside)) || a.order - b.order)) {
+    const view = floorOf({ ...location, openings: [...location.openings, ...doors] }, level), host = placed.get(beside) ?? view.rooms.find(item => !item.unexplored && item.name === beside.name);
+    const told = toldSecret(beside).find(door => speaksOf(door, own)) ?? toldSecret(own).find(door => !isNear(door) && speaksOf(door, beside)) ?? toldSecret(beside)[0], far = host ? farWall(view, host) : 'north', side = /\b(left|right|far|near)\b/iu.exec(told?.place ?? '')?.[1].toLowerCase();
+    const walls = [...new Set([...(side ? [side] : []), 'far', 'left', 'right', 'near'])].map(one => wallFacing(far, one));
+    const spot = host && besideRoom(view, size, [host], walls, limit) || besideRoom(view, size, null, undefined, limit);
+    if (!spot) continue;
+    location.width = view.width; location.height = view.height;
+    const wall = ['north', 'east', 'south', 'west'].find(one => meeting(spot.rect, spot.hall, one).length), base = location.rooms.filter(item => /^secret_/u.test(item.id)).length + 1;
+    const one = { id: `secret_${base}`, name: own.name, ...spot.rect, ...looks({ shape: size.shape, record: own.record }, OPPOSITE[wall]), ...onLevel(level) };
+    if (own.record) records.set(one.id, own.record);
+    placed.set(own, one); location.rooms.splice(order, 0, one);
+    doors.push({ id: `door_${one.id}`, roomId: one.id, ...doorTo(one, wall, meetings(one, [spot.hall], wall), SECRET_DOOR), note: SECRET.test(told?.note ?? '') ? told.note.slice(0, 120) : 'Secret door' });
+  }
+  const left = Math.min(...location.rooms.map(item => item.x)), top = Math.min(...location.rooms.map(item => item.y));
+  move(-left, -top);
+  location.width = r2(Math.max(...location.rooms.map(item => item.x + item.width))); location.height = r2(Math.max(...location.rooms.map(item => item.y + item.height)));
 }
 export function sketchBuilding(building, id = 'story_sketch') {
   if (isOneRoom(building.name) && building.rooms.length < 2 && !building.rooms.some(room => room.level && room.level !== 1)) return sketchRoom(building, id);
   const given = building.rooms.slice(-SKETCH_ROOM_LIMIT), levels = assignFloors(building.name, given);
-  let visited = given.map((room, index) => ({ name: clip(room.name), level: levels[index] })), floors;
+  let visited = given.map((room, index) => ({ name: clip(room.name), level: levels[index], ...(room.record ? { record: room.record } : {}) })), floors;
   for (;;) {
-    floors = floorsOf(building.name, visited);
-    const total = () => floors.reduce((sum, floor) => sum + floor.slots.length + hallCount(floor.slots) + (floors.length > 1 ? 1 : 0), 0);
+    floors = floorsOf(building.name, visited, building.told);
+    const total = () => floors.reduce((sum, floor) => sum + floor.slots.length + floor.secret.length + hallCount(floor.kind === 'hub' ? 'turn' : floor.kind, floor.slots.length) + (floors.length > 1 ? 1 : 0), 0);
     // Too many for one plan: unexplored rooms go first, from the floors furthest from the ground.
     while (total() > BUILDING_LIMITS.rooms) {
       const floor = [...floors].sort((a, b) => Math.abs(b.level) - Math.abs(a.level)).find(item => item.slots.some(slot => !slot.name));
@@ -596,40 +714,72 @@ export function sketchBuilding(building, id = 'story_sketch') {
     if (total() <= BUILDING_LIMITS.rooms || !visited.length) break;
     visited = visited.slice(1);
   }
-  const many = floors.length > 1, shift = many ? STAIRS : 0;
-  let plans, width, height;
+  const many = floors.length > 1, flip = !!(hashOf(`${placeKey(building.name)}/flip`) >>> 5 & 1);
+  let plans, width, height, west, north;
   for (let scale = 1; scale >= .4 - 1e-9; scale -= .1) {
-    plans = floors.map(floor => ({ floor, ...bandLayout(floor.slots, scale) }));
+    plans = floors.map(floor => ({ floor, ...planFloor(floor.kind, floor.slots, { scale, way: floor.way, flip }) }));
+    // Floors above ground of one kind of plan share one frame: their hallways turn at the same places, and their walls stand on each other.
+    const alike = plans.filter(plan => plan.floor.level > 0 && plan.frame && plan.kind === plans.find(one => one.floor.level === 1)?.kind && plan.kind === plan.floor.kind);
+    if (alike.length > 1) {
+      const most = key => Math.max(0, ...alike.map(plan => plan.frame[key] ?? 0)), like = { x: most('x'), y: most('y'), end: most('end'), turned: alike.find(plan => plan.floor.level === 1).frame.turned };
+      plans = plans.map(plan => alike.includes(plan) ? { floor: plan.floor, ...planFloor(plan.kind, plan.floor.slots, { scale, way: plan.floor.way, flip, like }) } : plan);
+    }
     // Every floor's first hallway, and so the stairs, stand in the same place.
-    const anchor = Math.max(...plans.map(plan => plan.halls[0].y));
-    for (const plan of plans) plan.down = anchor - plan.halls[0].y;
-    width = shift + Math.max(...plans.map(plan => plan.width)); height = Math.max(...plans.map(plan => plan.down + plan.height));
+    west = Math.max(many ? STAIRS : 0, ...plans.map(plan => -plan.left)); north = Math.max(...plans.map(plan => -plan.top));
+    width = west + Math.max(...plans.map(plan => plan.right)); height = north + Math.max(...plans.map(plan => plan.bottom));
     if (width <= BUILDING_LIMITS.dimension && height <= BUILDING_LIMITS.dimension) break;
   }
   const location = {
     id, name: clip(building.name), description: 'Sketched from the rooms the story has visited. Save it to change sizes, doors and furniture.',
     width: Math.min(BUILDING_LIMITS.dimension, width), height: Math.min(BUILDING_LIMITS.dimension, height), revision: 1, rooms: [], openings: [], furniture: [],
   };
-  const seen = [], unseen = [], ways = [];
+  const seen = [], unseen = [], ways = [], doors = [], behind = new Map(), records = new Map(), front = { first: null, halls: [] };
   for (const plan of plans) {
-    const { floor, down } = plan, level = floor.level === 1 ? {} : { level: floor.level }, tag = floor.level < 0 ? `b${-floor.level}` : floor.level;
+    const { floor } = plan, level = floor.level === 1 ? {} : { level: floor.level }, tag = floor.level < 0 ? `b${-floor.level}` : floor.level;
     const explored = floor.halls.length > 0 || !!floor.stairs || floor.slots.some(slot => slot.name), taken = new Set([...floor.halls, ...floor.slots.map(slot => slot.name || '')].map(placeKey));
-    plan.rooms.forEach(({ spec, row, ...box }, index) => {
-      const room = { id: `room_${tag}_${index + 1}`, name: spec.name || UNEXPLORED, x: box.x + shift, y: box.y + down, width: box.width, height: box.height, ...level, ...(spec.name ? {} : { unexplored: true }) };
+    const place = box => ({ x: r2(box.x + west), y: r2(box.y + north), width: box.width, height: box.height });
+    const halls = plan.halls.map((hall, index) => ({ id: `hall_${tag}_${index + 1}`, name: floor.halls[index] || uniqueName(hall.name, taken), kind: 'hall', ...place(hall), ...level, ...(explored ? {} : { unexplored: true }) }));
+    const rooms = plan.rooms.map(({ spec, door, hub, ...box }) => {
+      const room = { id: `room_${tag}_${floor.slots.indexOf(spec) + 1}`, name: spec.name || UNEXPLORED, ...place(box), ...(spec.name ? looks(spec, OPPOSITE[door]) : {}), ...level, ...(spec.name ? {} : { unexplored: true }) };
+      if (spec.record) records.set(room.id, spec.record);
       (spec.name ? seen : unseen).push({ room, order: spec.order });
-      location.openings.push({ id: `door_${tag}_${index + 1}`, roomId: room.id, ...doorTo(room, row === 'top' ? 'south' : 'north') });
-      // The front door: into the entrance hall when the building has one on its near side.
-      if (floor.level === 1 && spec.type === 'entrance' && row === 'bottom' && !location.openings.some(item => item.id === 'entrance')) location.openings.push({ id: 'entrance', roomId: room.id, type: 'door', wall: 'south', width: DOOR, offset: Math.round((room.width - DOOR)) / 2 });
+      return { room, spec, door, hub };
     });
-    plan.halls.forEach((hall, index) => ways.push({ id: `hall_${tag}_${index + 1}`, name: floor.halls[index] || uniqueName(hall.spine ? 'Main hall' : 'Hallway', taken), kind: 'hall', x: hall.x + shift, y: hall.y + down, width: hall.width, height: hall.height, ...level, ...(explored ? {} : { unexplored: true }) }));
-    if (many) ways.push({ id: `stairs_${tag}`, name: floor.stairs || 'Stairs', kind: 'hall', x: 0, y: plan.halls[0].y + down, width: STAIRS, height: HALL, ...level });
+    const hub = rooms.find(item => item.hub)?.room;
+    for (const { room, spec, door } of rooms) {
+      if (room === hub) continue;
+      doors.push({ id: `door_${room.id.slice(5)}`, roomId: room.id, ...doorTo(room, door, meetings(room, hub ? [hub] : halls, door)) });
+      behind.set(room.id, door);
+      // The front door goes where the story has it, into the entrance hall when the building has one, or into a taproom.
+      const rank = floor.level !== 1 ? 0 : fromStreet(spec.record) ? 3 : spec.type === 'entrance' || roomType(spec.name ?? '') === 'entrance' ? 2 : spec.type === 'tavern' ? 1 : 0;
+      if (rank > (front.first?.rank ?? 0)) front.first = { room, spec, rank, walls: [OPPOSITE[door]] };
+    }
+    if (hub && floor.level === 1 && (front.first?.rank ?? 0) < 2) front.first = { room: hub, rank: 1, walls: ['south'] };
+    if (floor.level === 1) front.halls = halls;
+    floor.halls.forEach((name, index) => { const record = visited.find(room => room.name === name && room.level === floor.level)?.record; if (record && halls[index]) { records.set(halls[index].id, record); const { floor: ground, tone, told } = looks({ record }, 'north'); Object.assign(halls[index], ground ? { floor: ground } : {}, tone ? { tone } : {}, told ? { told } : {}); } });
+    ways.push(...halls);
+    if (many) {
+      const stairs = { id: `stairs_${tag}`, name: floor.stairs || 'Stairs', kind: 'hall', x: west - STAIRS, y: north, width: STAIRS, height: HALL, ...level };
+      ways.push(stairs);
+      if (hub) doors.push({ id: `door_stairs_${tag}`, roomId: stairs.id, ...doorTo(stairs, 'east', meeting(stairs, hub, 'east')) });
+    }
   }
   location.rooms = [...seen.sort((a, b) => a.order - b.order), ...unseen].map(item => item.room).concat(ways);
-  if (!location.openings.some(item => item.id === 'entrance')) {
-    const hall = ways.find(room => levelOf(room) === 1 && room.id.startsWith('hall_')), wall = many ? 'east' : 'west';
-    location.openings.push({ id: 'entrance', roomId: hall.id, ...doorTo(hall, wall), offset: (HALL - DOOR) / 2 });
+  const found = floors.flatMap(floor => floor.secret.map(item => ({ ...item, level: floor.level })));
+  if (found.length) hideRooms(location, found, records, doors);
+  const entrance = frontDoor(location, front.first, front.halls);
+  const { first } = front, inner = behind.get(first?.room.id);
+  // A room told from its street door faces away from that one, not from the hallway's.
+  const turned = first?.rank === 3 && entrance?.roomId === first.room.id && entrance.wall === OPPOSITE[inner];
+  if (turned && first.room.shape) {
+    first.room.shape = shapeFacing(first.spec.shape, inner);
+    const door = doors.find(item => item.roomId === first.room.id), spans = meetings(first.room, front.halls, inner);
+    Object.assign(door, doorTo(first.room, inner, spans));
   }
-  fitOut(location, new Set(location.rooms.map(room => room.id)));
+  // A room with several doors faces away from the first.
+  location.openings = [...(entrance && first?.room.id === entrance.roomId && (turned || !inner) ? [entrance] : []), ...doors];
+  if (entrance && !location.openings.includes(entrance)) location.openings.push(entrance);
+  fitOut(location, new Set(location.rooms.map(room => room.id)), records);
   try { return normalizeBuildingLocations([location], { strict: true })[0]; }
   catch { return normalizeBuildingLocations([{ ...location, furniture: [] }], { strict: false })[0]; }
 }
@@ -669,17 +819,40 @@ function besideHall(location, size) {
   }
   return null;
 }
-// Makes the floor longer: a hallway with open ground at its east end grows, and
-// the new room goes beside the new length.
+// Makes the floor longer: a hallway with open ground past its right or lower end grows, and the new
+// room goes beside the new length.
 function extendHall(location, size) {
-  for (const hall of location.rooms.filter(room => room.kind === 'hall' && room.width >= room.height && roomType(room.name, 'hall') === 'hallway')) {
-    const end = hall.x + hall.width, wide = { ...location, width: Math.max(location.width, end + size.width) };
-    if (wide.width > BUILDING_LIMITS.dimension || !free(wide, { x: end, y: hall.y, width: size.width, height: hall.height })) continue;
+  for (const hall of location.rooms.filter(room => room.kind === 'hall' && roomType(room.name, 'hall') === 'hallway')) {
+    const flat = hall.width >= hall.height, end = flat ? hall.x + hall.width : hall.y + hall.height, more = size.width;
+    const big = flat ? { ...location, width: Math.max(location.width, end + more) } : { ...location, height: Math.max(location.height, end + more) };
+    const box = (along, across, long, deep) => flat ? { x: along, y: across, width: long, height: deep } : { x: across, y: along, width: deep, height: long };
+    if (big.width > BUILDING_LIMITS.dimension || big.height > BUILDING_LIMITS.dimension || !free(big, box(end, flat ? hall.y : hall.x, more, flat ? hall.height : hall.width))) continue;
     for (const side of [-1, 1]) {
-      const deep = sideDepth(location, hall, side, size.height), rect = { x: end, y: side < 0 ? hall.y - deep : hall.y + hall.height, width: size.width, height: deep };
-      if (!free(wide, rect)) continue;
-      location.width = wide.width; hall.width += size.width;
+      const deep = sideDepth(location, hall, side, size.height), near = flat ? hall.y : hall.x, rect = box(end, side < 0 ? near - deep : near + (flat ? hall.height : hall.width), more, deep);
+      if (!free(big, rect)) continue;
+      location.width = big.width; location.height = big.height; if (flat) hall.width += more; else hall.height += more;
       return { rect, hall };
+    }
+  }
+  return null;
+}
+// Against a wall of another room, the one with the front door first; `walls` says which wall.
+function besideRoom(location, size, rooms = null, walls = ['north', 'east', 'south', 'west'], limit = { width: BUILDING_LIMITS.dimension, height: BUILDING_LIMITS.dimension }) {
+  const front = room => location.openings.some(item => item.id === 'entrance' && item.roomId === room.id) ? 0 : 1;
+  const hosts = rooms ?? location.rooms.filter(room => room.kind !== 'hall' && !room.unexplored).sort((a, b) => front(a) - front(b) || b.width * b.height - a.width * a.height);
+  for (const host of hosts) for (const wall of walls) {
+    const flat = wall === 'north' || wall === 'south', doors = openingsAround(location, host).filter(item => item.wall === wall && item.type === 'door');
+    for (const [from, to] of wallSpans(host, wall)) for (const [w, h] of [[size.width, size.height], [Math.min(size.width, 7), Math.min(size.height, 7)], [5, 5]]) {
+      const [long, deep] = flat ? [w, h] : [h, w], room = Math.min(3, to - from);
+      // In the middle of that wall first, then to either side.
+      const spots = Array.from({ length: Math.max(1, Math.floor((to - from + long - 2 * room) * 2) + 1) }, (_, n) => from + room - long + n / 2).sort((a, b) => Math.abs(a + long / 2 - (from + to) / 2) - Math.abs(b + long / 2 - (from + to) / 2));
+      for (const at of spots) {
+        const rect = flat ? { x: r2(host.x + at), y: r2(wall === 'north' ? host.y - deep : host.y + host.height), width: long, height: deep } : { x: r2(wall === 'west' ? host.x - deep : host.x + host.width), y: r2(host.y + at), width: deep, height: long };
+        const big = { ...location, width: Math.max(location.width, rect.x + rect.width), height: Math.max(location.height, rect.y + rect.height) };
+        if (big.width > limit.width || big.height > limit.height || !free(big, rect) || doors.some(item => item.offset < at + long && item.offset + item.width > at)) continue;
+        location.width = big.width; location.height = big.height;
+        return { rect, hall: host };
+      }
     }
   }
   return null;
@@ -710,8 +883,8 @@ function sharedWall(room, other, least) {
   return null;
 }
 
-function addDoor(location, room, meet) {
-  const along = meet.to - meet.from, width = Math.round(Math.min(DOOR, along - .4) * 20) / 20;
+function addDoor(location, room, meet, note = '') {
+  const along = meet.to - meet.from, width = Math.round(Math.min(note ? SECRET_DOOR : DOOR, along - .4) * 20) / 20;
   // Clear of what already stands on either side of the wall, where there is such a place.
   const first = Math.floor((meet.from + Math.min(1.5, (along - width) / 2)) * 20) / 20, level = floorOf(location, levelOf(room)).rooms;
   const pieces = location.furniture.filter(item => item.type !== 'rug' && item.type !== 'stairs').map(item => { const owner = level.find(other => other.id === item.roomId); return owner && { x: owner.x + item.x, y: owner.y + item.y, width: item.width, height: item.height }; }).filter(Boolean);
@@ -721,10 +894,10 @@ function addDoor(location, room, meet) {
   if (!clear(first)) for (let at = meet.from + .2; at + width <= meet.to - .2 + 1e-8; at += .25) if (clear(at)) { offset = Math.round(at * 20) / 20; break; }
   let id = `door_${room.id}`.slice(0, 74), n = 1;
   while (location.openings.some(item => item.id === id)) id = `${`door_${room.id}`.slice(0, 74)}_${++n}`;
-  location.openings.push({ id, roomId: room.id, type: 'door', wall: meet.wall, width, offset });
+  location.openings.push({ id, roomId: room.id, type: 'door', wall: meet.wall, width, offset, ...(note ? { note } : {}) });
 }
 
-const PLAIN_HALL = /^(hallway|main hall|stairs)( \d+)?$/iu;
+const PLAIN_HALL = new RegExp(`^(?:${[...HALL_NAMES, 'Main hall', 'Stairs'].join('|')})(?: \\d+)?$`, 'iu');
 // The rooms of one floor, with the building's size: what the helpers above see
 // when they look for space. They change the size of this copy and its hallways.
 const floorOf = (location, level) => ({ ...location, rooms: location.rooms.filter(room => levelOf(room) === level) });
@@ -753,21 +926,23 @@ function startFloor(next, level) {
   }
   const spare = BUILDING_LIMITS.rooms - next.rooms.length - 2;
   if (spare < 1) throw new TypeError(`${next.name} already has as many rooms as a plan can hold (${BUILDING_LIMITS.rooms}).`);
-  const plan = bandLayout((blueprintFor(next.name, next.rooms).get(level) ?? moreRooms(level)).slice(0, Math.min(spare, PER_BAND)).map(typeSize), 1);
+  const slots = (blueprintFor(next.name, next.rooms, [level]).get(level) ?? moreRooms(level)).slice(0, Math.min(spare, PER_BAND)).map(typeSize), sort = planKind(kindName(next.name, next.rooms), level, slots.length, { name: next.name, hall: true });
+  let plan = planFloor(['turn', 'branch'].includes(sort) ? sort : 'straight', slots);
+  if (plan.left < 0) plan = planFloor('straight', slots);
   // Keep the stairs in place: a floor that reaches further north moves the whole plan down.
-  const down = Math.max(0, plan.halls[0].y - bay.y), x = bay.x + STAIRS, y = bay.y + down - plan.halls[0].y, moved = next.height + down;
-  const fits = x + plan.width <= BUILDING_LIMITS.dimension && Math.max(moved, y + plan.height) <= BUILDING_LIMITS.dimension;
-  const rooms = fits ? plan.rooms : [], hall = fits ? { ...plan.halls[0], x, y: plan.halls[0].y + y } : { x, y: bay.y, width: 12, height: HALL };
-  if (hall.x + hall.width > BUILDING_LIMITS.dimension) throw new TypeError(`${next.name} has no space beside its stairs for another floor.`);
+  const down = Math.max(0, -plan.top - bay.y), x = bay.x + STAIRS, y = bay.y + down, moved = next.height + down;
+  const fits = next.rooms.length + 1 + plan.halls.length + plan.rooms.length <= BUILDING_LIMITS.rooms && x + plan.right <= BUILDING_LIMITS.dimension && Math.max(moved, y + plan.bottom) <= BUILDING_LIMITS.dimension;
+  const { rooms, halls, right, bottom } = fits ? plan : { rooms: [], halls: [{ name: 'Hallway', x: 0, y: 0, width: 12, height: HALL }], right: 12, bottom: HALL }, top = fits ? y : bay.y;
+  if (x + right > BUILDING_LIMITS.dimension) throw new TypeError(`${next.name} has no space beside its stairs for another floor.`);
   if (fits && down) for (const room of next.rooms) room.y += down;
-  next.width = Math.max(next.width, hall.x + hall.width, fits ? x + plan.width : 0); next.height = Math.max(fits ? moved : next.height, hall.y + HALL, fits ? y + plan.height : 0);
-  const stairs = { id: freshId('stairs', next.rooms), name: 'Stairs', kind: 'hall', x: bay.x, y: hall.y, width: STAIRS, height: HALL, ...onLevel(level) };
+  next.width = Math.max(next.width, x + right); next.height = Math.max(fits ? moved : next.height, top + bottom);
+  const stairs = { id: freshId('stairs', next.rooms), name: 'Stairs', kind: 'hall', x: bay.x, y: top, width: STAIRS, height: HALL, ...onLevel(level) }, ways = [];
   next.rooms.push(stairs);
-  next.rooms.push({ id: freshId('hall', next.rooms), name: 'Hallway', kind: 'hall', x: hall.x, y: hall.y, width: hall.width, height: HALL, ...onLevel(level), unexplored: true });
-  for (const { row, ...box } of rooms) {
-    const room = { id: freshId('room', next.rooms), name: UNEXPLORED, x: x + box.x, y: y + box.y, width: box.width, height: box.height, ...onLevel(level), unexplored: true };
+  for (const { name, ...hall } of halls) { const way = { id: freshId('hall', next.rooms), name, kind: 'hall', x: r2(x + hall.x), y: r2(top + hall.y), width: hall.width, height: hall.height, ...onLevel(level), unexplored: true }; ways.push(way); next.rooms.push(way); }
+  for (const { door, x: left, y: up, width, height } of rooms) {
+    const room = { id: freshId('room', next.rooms), name: UNEXPLORED, x: r2(x + left), y: r2(top + up), width, height, ...onLevel(level), unexplored: true };
     next.rooms.push(room);
-    if (next.openings.length < BUILDING_LIMITS.openings) next.openings.push({ id: freshId('door', next.openings), roomId: room.id, ...doorTo(room, row === 'top' ? 'south' : 'north') });
+    if (next.openings.length < BUILDING_LIMITS.openings) next.openings.push({ id: freshId('door', next.openings), roomId: room.id, ...doorTo(room, door, meetings(room, ways, door)) });
   }
   fitOut(next, new Set([stairs.id]));
 }
@@ -784,18 +959,20 @@ function brickUp(next, room) {
 // One more room for a building, on the floor the story puts it. It takes the
 // place of a room not explored yet, or goes beside a hallway, past the end of
 // one, or on any free floor. It gets a door, windows and furniture.
-export function addRoomTo(location, name, level = null) {
+export function addRoomTo(location, name, level = null, from = '') {
   const label = clip(display(name)), size = roomSize(nameIn(location.name, label)), next = structuredClone(location);
-  const at = Number.isInteger(level) && level ? level : assignFloors(location.name, [{ name: label }])[0];
+  const at = Number.isInteger(level) && level ? level : assignFloors(location.name, [{ name: label }], levelsOf(next))[0];
   if (!levelsOf(next).includes(at)) startFloor(next, at);
-  const way = size.type === 'hallway' || size.type === 'stairs';
+  const way = !from && (size.type === 'hallway' || size.type === 'stairs');
   const mine = next.rooms.filter(room => levelOf(room) === at), area = room => Math.abs(room.width * room.height - size.width * size.height);
   // The story has now been on this floor, so its hallways are known too.
   const reveal = new Set(mine.filter(room => room.kind === 'hall' && room.unexplored).map(room => room.id));
   for (const room of mine) if (reveal.has(room.id)) delete room.unexplored;
   // The room behind the front door is kept for an entrance hall.
   const front = room => (size.type === 'entrance') !== next.openings.some(item => item.id === 'entrance' && item.roomId === room.id) ? 1 : 0;
-  const known = way
+  // A secret room is behind the one it is entered from, never one of those everybody could walk into.
+  const host = from && !way ? mine.find(room => !room.unexplored && placeKey(room.name) === placeKey(clip(from))) : null;
+  const known = host ? null : way
     ? mine.find(room => room.kind === 'hall' && PLAIN_HALL.test(room.name) && roomType(room.name, 'hall') === size.type)
     : mine.filter(room => room.unexplored && room.kind !== 'hall').sort((a, b) => front(a) - front(b) || area(a) - area(b))[0];
   if (known) {
@@ -805,31 +982,39 @@ export function addRoomTo(location, name, level = null) {
     return next;
   }
   if (next.rooms.length >= BUILDING_LIMITS.rooms) throw new TypeError(`${location.name} already has ${BUILDING_LIMITS.rooms} rooms, the most a plan can hold.`);
-  const view = floorOf(next, at), spot = besideHall(view, size) || extendHall(view, size) || anywhere(view, size);
+  const view = floorOf(next, at), spot = host && besideRoom(view, size, [host]) || besideHall(view, size) || extendHall(view, size) || besideRoom(view, size) || anywhere(view, size);
   if (!spot) throw new TypeError(`${location.name} has no room left on its plan. Make a room smaller in the editor first.`);
   next.width = view.width; next.height = view.height;
-  const room = { id: freshId('room', next.rooms), name: label, ...spot.rect, ...(size.type === 'hallway' ? { kind: 'hall' } : {}), ...onLevel(at) };
+  const room = { id: freshId('room', next.rooms), name: label, ...spot.rect, ...(way && size.type === 'hallway' ? { kind: 'hall' } : {}), ...onLevel(at) };
   brickUp(next, room);
   next.rooms.push(room);
   const link = meets(next, room, [...(spot.hall ? [spot.hall] : []), ...hallsFirst(next.rooms)], 2.4);
-  if (link && room.kind !== 'hall' && next.openings.length < BUILDING_LIMITS.openings) addDoor(next, room, link.meet);
+  if (link && room.kind !== 'hall' && next.openings.length < BUILDING_LIMITS.openings) addDoor(next, room, link.meet, host && spot.hall === host ? 'Secret door' : '');
   fitOut(next, new Set([...reveal, room.id]));
   next.revision = (location.revision || 1) + 1;
   return next;
 }
 
+// The floors of a saved plan that were only a guess: the story never told of them, and nobody made
+// or named a room there.
+export function guessedFloors(location, building) {
+  const have = floorsOn(building.name, building.rooms, building.told), elsewhere = room => building.rooms.some(item => placeKey(clip(item.name)) === placeKey(room.name) && item.level !== levelOf(room));
+  return levelsOf(location).filter(level => level !== 1 && !have.includes(level) && location.rooms.filter(room => levelOf(room) === level).every(room => !room.own && (room.unexplored || room.kind === 'hall' && PLAIN_HALL.test(room.name) || elsewhere(room))));
+}
+
 // A saved plan drawn afresh as a whole building: the rooms it names, then
 // `more` ({ name, level }, or names) it lacks. A plan without floors takes them
-// from `more`, or from the kind of room.
+// from `more`, or from the kind of room; so does a room nobody set by hand.
 export function redrawBuilding(location, more = []) {
   const flat = levelsOf(location).length < 2, extra = more.map(room => typeof room === 'string' ? { name: room } : room);
   const same = (a, b) => placeKey(clip(a.name)) === placeKey(clip(b.name));
+  const used = new Set(), floorNow = (room, told) => { const now = told && !used.has(told) ? told.level : null; if (told) used.add(told); return flat ? told?.level : room.own ? levelOf(room) : now ?? levelOf(room); };
   const rooms = location.rooms.filter(room => !room.unexplored && (room.kind !== 'hall' || !PLAIN_HALL.test(room.name)))
-    .map(room => ({ name: room.name, level: flat ? extra.find(item => same(item, room))?.level : levelOf(room) }));
-  for (const room of extra) if (!rooms.some(item => same(item, room) && (item.level == null || room.level == null || item.level === room.level || !REPEATED.has(roomType(room.name))))) rooms.push({ name: room.name, level: room.level });
+    .map(room => { const told = extra.find(item => same(item, room) && (flat || item.level == null || item.level === levelOf(room))) ?? extra.find(item => same(item, room)); return { name: room.name, level: floorNow(room, told), ...(told?.record ? { record: told.record } : {}) }; });
+  for (const room of extra) if (!rooms.some(item => same(item, room) && (item.level == null || room.level == null || item.level === room.level || !REPEATED.has(roomType(room.name))))) rooms.push({ name: room.name, level: room.level, ...(room.record ? { record: room.record } : {}) });
   if (rooms.length > SKETCH_ROOM_LIMIT) throw new TypeError(`Redrawing leaves space for hallways, so it holds up to ${SKETCH_ROOM_LIMIT} rooms. Remove a few rooms first.`);
   const next = sketchBuilding({ name: location.name, rooms }, location.id);
-  return { ...next, description: location.description, revision: (location.revision || 1) + 1 };
+  return { ...next, description: location.description, revision: (location.revision || 1) + 1, edited: false };
 }
 // Furnishes the rooms of a saved plan that have nothing in them, and gives
 // doorless ones a door where they touch a hallway or another room.

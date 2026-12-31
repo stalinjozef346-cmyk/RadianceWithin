@@ -1,26 +1,37 @@
 import { badge, esc, bdi, field, icon } from './ui.js';
-import { BUILDING_LIMITS, FURNITURE_TYPES, FLOOR_TYPES, ROOM_KINDS, normalizeBuildingLocations, normalizeBuildingScene, getBuildingLocations, getBuildingScene, getActiveBuilding, nameFloors, createBuildingLocation, makeLocationPack, readLocationPack, mergeLocationPack, levelName, levelOf, levelsOf, LEVEL_RANGE, settleOccupants, findFreeSpot, checkNewOpeningConflicts, PERSON_SPACING, placeFurniture, resizeFurniture, turnFurniture, slideOpening } from './building-model.js';
+import { BUILDING_LIMITS, FURNITURE_TYPES, FLOOR_TYPES, ROOM_KINDS, normalizeBuildingLocations, normalizeBuildingScene, getBuildingLocations, getBuildingScene, getActiveBuilding, nameFloors, createBuildingLocation, makeLocationPack, readLocationPack, mergeLocationPack, levelName, levelOf, levelsOf, LEVEL_RANGE, settleOccupants, settleShapes, findFreeSpot, checkNewOpeningConflicts, PERSON_SPACING, placeFurniture, resizeFurniture, turnFurniture, slideOpening } from './building-model.js';
 import { renderBuildingDiagram, markerLabels, markerInk, zoomLimit, ZOOM_OUT_FLOOR, FIT_ZOOM_FLOOR } from './building-diagram.js';
-import { trackPlaces, savedFor, savedRoomFor, sketchBuilding, sketchRoomId, addRoomTo, redrawBuilding, furnishEmptyRooms, placeKey } from './building-track.js';
-import { placePeople } from './building-people.js';
+import { savedFor, savedRoomFor, sketchBuilding, addRoomTo, secretBeside, redrawBuilding, furnishEmptyRooms, guessedFloors, placeKey } from './building-track.js';
+import { trackRooms } from './rooms-track.js';
+import { STARTED, markOwn } from './building-keep.js';
+import { asFound, keptRooms, shapeWords, sizeWords } from './rooms-model.js';
+import { SHAPE_LABELS } from './building-shapes.js';
+import { calledAs, isPart } from './building-plans.js';
+import { peopleColors, placePeople } from './building-people.js';
+import { facingInside, facingOutside } from './building-facing.js';
+import { pinsOf } from './building-pins.js';
+import { OUT_THERE, REACH_OUT, placeOutside } from './building-grounds.js';
 import { roomType } from './building-furnish.js';
 import { worldPlaces } from './world-panels.js';
 import { speakerColors } from './speaker-colors.js';
 
 // Local layout editing and scene previews; story interpretation belongs to the host adapter.
+// On the plan that follows the story: your room large (the default), or the whole building.
+// What the plan shows: the room ('room') or the whole building in its ground ('whole').
+let indoorView = 'room', openView = 'whole';
 const selectedRooms = new Map(), zooms = new Map(), floors = new Map(), editing = new Set();
 let epoch = 0, contextVersion = 0, importRequest = 0;
 let savedLayoutEditor = false, drag = null, suppressClickUntil = 0;
 export function invalidateBuildingTransientState() {
   epoch++; contextVersion++; importRequest++;
-  savedLayoutEditor = false; browsing = ''; picks.clear();
+  savedLayoutEditor = false; indoorView = 'room'; openView = 'whole'; browsing = ''; picks.clear();
   selectedRooms.clear(); zooms.clear(); floors.clear(); editing.clear(); panel = null; nameFloors(false);
 }
 const clone = value => structuredClone(value);
 const outside = () => ({ mode: 'outside', locationId: '', roomId: '', occupants: [] });
 const button = (text, action, attrs = '', cls = 'btn btn-sm') => `<button type="button" class="${esc(cls)}" data-action="layout:${esc(action)}" ${attrs}>${text}</button>`;
 const input = (name, value = '', attrs = '') => `<input name="${esc(name)}" value="${esc(value)}" ${attrs}>`;
-const numberInput = (name, value, min = 0, max = 100) => input(name, value, `type="number" min="${min}" max="${max}" step="0.1" inputmode="decimal" required`);
+const numberInput = (name, value, min = 0, max = BUILDING_LIMITS.dimension) => input(name, value, `type="number" min="${min}" max="${max}" step="0.1" inputmode="decimal" required`);
 const select = (name, options, value = '') => `<span class="select-wrap"><select name="${esc(name)}">${options.map(item => `<option value="${esc(item.id)}" ${item.id === value ? 'selected' : ''}>${esc(item.label)}</option>`).join('')}</select>${icon('down')}</span>`;
 const cancel = '<button type="button" class="btn" data-action="close-modal">Cancel</button>';
 const data = (location, record = null) => `data-location-id="${esc(location.id)}"${record ? ` data-id="${esc(record.id)}"` : ''}`;
@@ -48,8 +59,8 @@ const selectedRoom = (location, scene) => roomFor(location, selectedRooms.get(lo
 const wallOptions = [{ id: 'north', label: 'Top wall' }, { id: 'east', label: 'Right wall' }, { id: 'south', label: 'Bottom wall' }, { id: 'west', label: 'Left wall' }];
 const wallLabel = wall => wallOptions.find(item => item.id === wall)?.label || wall;
 function roomCount(location) {
-  // The stairs' own corner of a hallway is neither a room nor a hallway.
-  const halls = location.rooms.filter(room => room.kind === 'hall' && roomType(room.name, 'hall') === 'hallway').length, places = location.rooms.filter(room => room.kind !== 'hall');
+  // The stairs' own corner of a hallway is neither a room nor a hallway, and past a corner it is the same hallway.
+  const halls = location.rooms.filter(room => room.kind === 'hall' && !isPart(room) && roomType(room.name, 'hall') === 'hallway').length, places = location.rooms.filter(room => room.kind !== 'hall');
   const rooms = places.length, seen = places.filter(room => !room.unexplored).length, levels = levelsOf(location).length;
   const count = seen < rooms ? `${seen} of ${rooms} rooms explored` : rooms || !halls ? `${rooms} ${rooms === 1 ? 'room' : 'rooms'}` : '';
   return [count, halls && seen === rooms ? `${halls} ${halls === 1 ? 'hallway' : 'hallways'}` : '', levels > 1 ? `${levels} floors` : ''].filter(Boolean).join(', ');
@@ -82,24 +93,34 @@ function renderKeepingPosition(api, ratio = 1) {
 }
 // After each render: a plan taller than its panel opens on the room you are in.
 // The same room again keeps the place you scrolled to.
-let planView = { key: '', left: 0, top: 0 };
+// In a window of quite another width (beside the chat, then large) that place means nothing.
+let scrolledTo = { key: '', left: 0, top: 0, width: 0 }, watching = null;
+const otherWidth = region => Math.abs(region.clientWidth / (scrolledTo.width || region.clientWidth || 1) - 1) > .3;
 // Why a place has no floor plan although the story is not in the open air.
 const NOT_PLACED = {
   room: 'The location names a room but not its building, so it can’t be placed on a plan yet.',
   elsewhere: 'No building is recognized in this location, so there is no floor plan to show.',
 };
 export function showCurrentRoom(root) {
-  const region = root?.querySelector?.(':is(.bl-workspace, .bl-panel) .bd-scroll-region'), room = region?.querySelector('.bd-room-control.is-current');
+  const region = root?.querySelector?.(':is(.bl-workspace, .bl-panel) .bd-scroll-region'), wide = !!region?.closest('.is-grounds');
+  // The building in its ground opens with the building in the middle, unless you are out of sight then.
+  const you = region?.querySelector('.bd-person.is-user'), room = region && (region.querySelector('.bd-room-control.is-current') ?? (wide ? you : null)), house = wide ? [...region.querySelectorAll('.bd-room-control')] : [];
   if (!region) return;
-  const key = JSON.stringify([region.getAttribute('aria-label'), room?.dataset.roomId || '']), again = planView.key === key;
-  if (again) { region.scrollLeft = planView.left; region.scrollTop = planView.top; }
-  else if (room) {
-    const frame = region.getBoundingClientRect(), box = room.getBoundingClientRect();
-    if (box.bottom > frame.bottom || box.top < frame.top) region.scrollTop += box.top + box.height / 2 - frame.top - region.clientHeight / 2;
-    if (box.right > frame.right || box.left < frame.left) region.scrollLeft += box.left + box.width / 2 - frame.left - region.clientWidth / 2;
-  }
-  planView = { key, left: region.scrollLeft, top: region.scrollTop };
-  region.addEventListener('scroll', () => { if (planView.key === key && region.isConnected) planView = { key, left: region.scrollLeft, top: region.scrollTop }; }, { passive: true });
+  const key = JSON.stringify([region.getAttribute('aria-label'), room?.dataset.roomId || '', wide]);
+  const show = (items, always) => {
+    if (!items.length) return;
+    const frame = region.getBoundingClientRect(), boxes = items.map(item => item.getBoundingClientRect()), left = Math.min(...boxes.map(box => box.left)), top = Math.min(...boxes.map(box => box.top)), right = Math.max(...boxes.map(box => box.right)), bottom = Math.max(...boxes.map(box => box.bottom));
+    if (always || bottom > frame.bottom || top < frame.top) region.scrollTop += (top + bottom) / 2 - frame.top - region.clientHeight / 2;
+    if (always || right > frame.right || left < frame.left) region.scrollLeft += (left + right) / 2 - frame.left - region.clientWidth / 2;
+  };
+  const center = () => { show(house, true); show([wide && you || room].filter(Boolean)); }, keep = () => { scrolledTo = { key, left: region.scrollLeft, top: region.scrollTop, width: region.clientWidth }; };
+  if (scrolledTo.key === key && !otherWidth(region)) { region.scrollLeft = scrolledTo.left; region.scrollTop = scrolledTo.top; }
+  else center();
+  keep();
+  watching?.disconnect(); watching = null;
+  const Watch = region.ownerDocument?.defaultView?.ResizeObserver;
+  if (Watch) { watching = new Watch(() => { if (region.isConnected && region.clientWidth && scrolledTo.key === key && otherWidth(region)) { center(); keep(); } }); watching.observe(region); }
+  region.addEventListener('scroll', () => { if (scrolledTo.key === key && region.isConnected && !otherWidth(region)) keep(); }, { passive: true });
 }
 function finish(api, message = '', close = true) {
   if (close) api.closeModal();
@@ -125,6 +146,8 @@ function checkedForm(api, el, type, needsLocation = true) {
 // Returns the people who had to move (an empty list when nobody did), or false.
 function commitLocation(api, location, next) {
   if (!activeLocation(api, location.id)) return false;
+  // What was changed by hand stays as it is when the story refreshes the plan.
+  next = markOwn(location, settleShapes(location, next));
   next.revision = location.revision + 1;
   const locations = normalizeBuildingLocations(getBuildingLocations(api.state).map(item => item.id === location.id ? next : item), { strict: true });
   const saved = locations.find(item => item.id === location.id);
@@ -172,7 +195,7 @@ function renderRoomDetails(location, room, scene, editMode) {
   const people = scene.occupants.filter(person => person.roomId === room.id).length;
   const attrs = `${data(location)} data-room-id="${esc(room.id)}"`;
   return `<section class="bl-inspector-section bl-room-details"><header class="bl-section-heading"><div><span class="bl-eyebrow">${isCurrent ? 'Your current room' : 'Selected room'}</span><h2>${esc(room.name)}</h2></div>${editMode ? button(icon('pen'), 'room-edit', `${attrs} data-id="${esc(room.id)}" aria-label="Edit ${esc(room.name)}"`, 'bl-square-button') : ''}</header>
-    <div class="bl-room-stats"><span>${room.width} × ${room.height}<small>grid units</small></span><span>${furniture.length}<small>furnishings</small></span><span>${openings.length}<small>openings</small></span><span>${people}<small>${people === 1 ? 'person' : 'people'}</small></span></div>
+    <div class="bl-room-stats"><span>${meters(room.width)} × ${meters(room.height)}<small>meters</small></span><span>${furniture.length}<small>furnishings</small></span><span>${openings.length}<small>openings</small></span><span>${people}<small>${people === 1 ? 'person' : 'people'}</small></span></div>
     ${!isCurrent ? button(icon('pin') + ' Move me here', 'room-current', attrs, 'btn btn-sm bl-current-action') : `<div class="bl-here-label">${icon('pin')}You are here</div>`}
     ${editMode ? `<div class="bl-room-tools">${button(icon('plus') + ' Furniture', 'furniture-new', attrs)}${button(icon('plus') + ' Door / window', 'opening-new', attrs)}</div><details class="bl-room-contents" open><summary>In this room <span>${furniture.length + openings.length}</span></summary><div class="bl-item-list">${furniture.map(item => button(`<span>${esc(item.name || furnitureLabel(item.type))}<small>${esc(furnitureLabel(item.type))}</small></span>${icon('pen')}`, 'furniture-edit', data(location, item), 'bl-item-row')).join('')}${openings.map(item => button(`<span>${item.type === 'door' ? 'Door' : 'Window'}<small>${esc(wallLabel(item.wall))}</small></span>${icon('pen')}`, 'opening-edit', data(location, item), 'bl-item-row')).join('') || '<p class="bl-empty-copy">Add furniture, doors or windows to shape this room.</p>'}</div></details>` : '<p class="bl-room-instruction">Select a room on the plan to explore it. Use Edit layout to make changes.</p>'}
   </section>`;
@@ -187,7 +210,7 @@ function renderManualBuildingLayout(state) {
     <div class="bl-workbench"><section class="bl-plan-panel" aria-label="Building floor plan"><header class="bl-plan-toolbar"><div><span class="bl-eyebrow">Floor plan</span><h2>${esc(currentRoom?.name || 'Add your first room')} ${currentRoom ? '<span>· You are here</span>' : ''}</h2></div><div class="bl-plan-actions"><div class="bl-zoom" role="group" aria-label="Floor plan zoom">${button(icon('minus'), 'zoom-out', `${data(location)} aria-label="Zoom out" ${zoom <= ZOOM_OUT_FLOOR ? 'disabled' : ''}`, 'bl-square-button')}${button(Math.round(zoom * 100) + '%', 'zoom-reset', `${data(location)} aria-label="Reset plan zoom"`, 'bl-zoom-value')}${button(icon('plus'), 'zoom-in', `${data(location)} aria-label="Zoom in" ${zoom >= zoomLimit(location) ? 'disabled' : ''}`, 'bl-square-button')}${button('Fit', 'zoom-fit', `${data(location)} aria-label="Fit the whole plan in view" title="Fit the whole plan in view"`, 'bl-zoom-value bl-zoom-fit')}</div>${button(icon(editMode ? 'check' : 'pen') + (editMode ? 'Done editing' : 'Edit layout'), 'edit-mode', `${data(location)} aria-pressed="${editMode}"`, `btn btn-sm ${editMode ? 'btn-primary' : ''}`)}</div></header>
     ${editMode ? `<div class="bl-edit-toolbar"><span>${icon('pen')}Select a room or object to edit</span><div>${button(icon('plus') + ' Room', 'room-new', data(location), 'btn btn-sm btn-subtle')}${button(icon('home') + ' Furnish empty rooms', 'furnish-empty', data(location), 'btn btn-sm btn-subtle')}${button(icon('sliders') + ' Building', 'location-edit', data(location), 'btn btn-sm btn-subtle')}</div></div>` : ''}
     ${floorPicker(location, level, currentRoom ? levelOf(currentRoom) : null)}${renderBuildingDiagram(location, scene, { selectedRoomId: room?.id || '', editing: editMode, zoom, idPrefix: 'building-' + location.id, level })}
-    <footer class="bl-plan-caption"><span>${roomCount(location)} · ${location.width} × ${location.height} grid units</span><span>${icon('save')}Saved layout</span></footer></section><aside class="bl-inspector" aria-label="People and selected room">${renderPeople(location, scene)}${renderRoomDetails(location, room, scene, editMode)}</aside></div>
+    <footer class="bl-plan-caption"><span>${roomCount(location)} · ${meters(location.width)} × ${meters(location.height)} m</span><span>${icon('save')}Saved layout</span></footer></section><aside class="bl-inspector" aria-label="People and selected room">${renderPeople(location, scene)}${renderRoomDetails(location, room, scene, editMode)}</aside></div>
     <footer class="bl-footer">${note}<span>${icon('archive')}Layouts stay with your saved locations</span></footer></div>`;
 }
 // ---------------------------------------------------------------- story --
@@ -200,34 +223,38 @@ function colorLookup(state) {
   try { story = state.host?.colors?.story ?? []; } catch { story = []; }
   return speakerColors(state.values, story);
 }
-const idFor = key => 'sketch_' + [...key].reduce((hash, char) => (Math.imul(hash, 31) + char.codePointAt(0)) >>> 0, 7).toString(36);
 function trackStory(state) {
-  let world;
-  try { world = worldPlaces(state); } catch { world = { tracking: false, requested: false, locationOff: false, location: '', latest: null, history: [], cast: [], user: '' }; }
-  // While the World State is off it says nothing about where the story is.
-  if (!world.tracking) world = { ...world, location: '', latest: null, history: [], cast: [] };
-  const saved = normalizeBuildingLocations(state.values?.['buildingLayout.locations'] ?? []);
-  const { place, buildings, firstIsAbove } = trackPlaces(world, saved);
-  nameFloors(firstIsAbove);
-  const plan = building => {
-    if (!building) return null;
-    const location = savedFor(building, saved);
-    if (location) return { location, saved: true, roomOf: room => savedRoomFor(location, room)?.id || '' };
-    const sketch = sketchBuilding(building, idFor(building.key));
-    return { location: sketch, saved: false, roomOf: room => sketchRoomId(sketch, room) };
-  };
-  const stamp = JSON.stringify([place.text || '', place.index ?? null, buildings.map(item => [item.key, item.rooms.map(room => room.level).join('')]), saved.map(item => [item.id, item.revision])]);
-  return { world, saved, place, buildings, plan, stamp };
+  let world, told = null;
+  try { world = worldPlaces(state); } catch { world = null; }
+  try { told = state.host?.rooms?.replies ?? null; } catch { told = null; }
+  const story = trackRooms(state.values, world, told), { place, buildings, saved } = story;
+  nameFloors(story.firstIsAbove);
+  const stamp = JSON.stringify([place.text || '', place.index ?? null, buildings.map(item => [item.key, item.rooms.map(room => `${room.level}/${room.record?.at ?? ''}`).join()]), saved.map(item => [item.id, item.revision])]);
+  return { ...story, stamp };
+}
+// What the replies said of each room, written into the records of a copy that leaves this chat.
+export function takeInRooms(state) {
+  try {
+    const rooms = keptRooms(trackStory(state).records);
+    if (!rooms.length) return;
+    // The replies that go along too are not told once more on top of it.
+    const told = (state.host?.rooms?.replies ?? []).map(reply => reply.key);
+    state.values['buildingLayout.rooms'] = rooms;
+    state.values['buildingLayout.absorbed'] = [...new Set([...state.values['buildingLayout.absorbed'] ?? [], ...told])].slice(-20000);
+  } catch { /* the rooms on record go along as they are */ }
 }
 let browsing = '';
 const picks = new Map();
 const placeStamp = story => JSON.stringify([story.place.text || '', story.place.index ?? null]);
 const trackButton = (text, action, story, attrs = '', cls = 'btn btn-sm') => button(text, action, `data-story="${esc(story.stamp)}" ${attrs}`, cls);
-function zoomControls(location) {
-  const zoom = zooms.get(location.id) || 1;
-  return `<div class="bl-zoom" role="group" aria-label="Floor plan zoom">${button(icon('minus'), 'zoom-out', `${data(location)} aria-label="Zoom out" ${zoom <= ZOOM_OUT_FLOOR ? 'disabled' : ''}`, 'bl-square-button')}${button(Math.round(zoom * 100) + '%', 'zoom-reset', `${data(location)} aria-label="Reset plan zoom"`, 'bl-zoom-value')}${button(icon('plus'), 'zoom-in', `${data(location)} aria-label="Zoom in" ${zoom >= zoomLimit(location) ? 'disabled' : ''}`, 'bl-square-button')}${button('Fit', 'zoom-fit', `${data(location)} aria-label="Fit the whole plan in view" title="Fit the whole plan in view"`, 'bl-zoom-value bl-zoom-fit')}</div>`;
+// The room view has a zoom of its own.
+// kind: 'room', 'grounds' for the building in its ground, or nothing for a plan without any.
+const ROOM_ZOOM = 2, zoomKey = (location, kind) => kind ? `${location.id}/${kind}` : location.id, mostZoom = (location, kind) => kind === 'room' ? ROOM_ZOOM : kind === 'grounds' ? zoomLimit({ width: location.width + REACH_OUT * 2 }) : zoomLimit(location);
+function zoomControls(location, kind = '', small = false) {
+  const zoom = zooms.get(zoomKey(location, kind)) || 1;
+  return `<div class="bl-zoom" role="group" aria-label="Floor plan zoom">${button(icon('minus'), 'zoom-out', `${data(location)} aria-label="Zoom out" ${zoom <= ZOOM_OUT_FLOOR ? 'disabled' : ''}`, 'bl-square-button')}${button(Math.round(zoom * 100) + '%', 'zoom-reset', `${data(location)} aria-label="Reset plan zoom"`, 'bl-zoom-value')}${button(icon('plus'), 'zoom-in', `${data(location)} aria-label="Zoom in" ${zoom >= mostZoom(location, kind) ? 'disabled' : ''}`, 'bl-square-button')}${small ? '' : button('Fit', 'zoom-fit', `${data(location)} aria-label="Fit the whole plan in view" title="Fit the whole plan in view"`, 'bl-zoom-value bl-zoom-fit')}</div>`;
 }
-const replyLabel = index => Number.isSafeInteger(index) ? `reply ${index + 1}` : 'the World State';
+const replyLabel = index => index < 0 ? 'an earlier chat' : Number.isSafeInteger(index) ? `reply ${index + 1}` : 'the World State';
 // in: { drawn, left, away } from placePeople, and the plan with your room on it. People who
 // are not in your room are listed on their own, with where they are.
 function peopleSection(world, { drawn = [], left = [], away = [] } = {}, location = null, roomId = '') {
@@ -239,7 +266,7 @@ function peopleSection(world, { drawn = [], left = [], away = [] } = {}, locatio
     return `<li class="bl-track-person">${marker(person, texts.get(person.id) || '?')}<span class="bl-person-copy"><strong>${esc(you ? 'You' : person.name)}</strong>${where || note ? `<small>${esc([where.replace(/[\s.,;]+$/u, note ? '' : '$&'), note].filter(Boolean).join(', '))}</small>` : ''}</span></li>`;
   };
   // A position that does not name the room as the plan does is followed by the plan's name for it.
-  const roomNote = person => { const room = roomFor(location, person.roomId), where = notes.get(placeKey(person.name)) || ''; return !room || placeKey(where).includes(placeKey(room.name)) ? '' : levelOf(room) !== levelOf(roomFor(location, roomId)) ? `${room.name}, ${levelName(levelOf(room))}` : room.name; };
+  const roomNote = person => { const room = roomFor(location, person.roomId), where = notes.get(placeKey(person.name)) || ''; return !room || placeKey(where).includes(placeKey(room.name)) ? '' : levelOf(room) !== levelOf(roomFor(location, roomId)) ? `${calledAs(location, room)}, ${levelName(levelOf(room))}` : calledAs(location, room); };
   const crowded = left.length ? `<p class="bl-section-help">${esc(listNames(left.map(person => person.name)))} ${left.length === 1 ? 'is' : 'are'} here too; the room is too small on the plan to draw ${left.length === 1 ? 'them' : 'everyone'}.</p>` : '';
   const apart = others.length + away.length ? `<div class="bl-people-away"><span class="bl-eyebrow">Not in this room</span><ul class="bl-person-list">${others.map(person => row(person, roomNote(person))).join('')}${away.map(person => row(person, person.note)).join('')}</ul></div>` : '';
   return `<section class="bl-inspector-section bl-people"><header class="bl-section-heading"><div><span class="bl-eyebrow">In the scene</span><h2>${here.length} ${here.length === 1 ? 'person' : 'people'}${apart ? ' here' : ''}</h2></div></header><p class="bl-section-help">From the World State: you and everyone it lists as present.</p><ul class="bl-person-list">${here.map(person => row(person)).join('')}</ul>${crowded}${apart}</section>`;
@@ -257,34 +284,90 @@ function roomsSection(story, building, plan, currentId, selectedId, compact = fa
   return `<section class="bl-inspector-section"><header class="bl-section-heading"><div><span class="bl-eyebrow">Rooms the story visited</span><h2>${building.rooms.length} in ${bdi(building.name)}</h2></div></header>${rows.length ? `<div class="bl-item-list">${rows.join('')}</div>` : '<p class="bl-empty-copy">No room has been named here yet.</p>'}</section>`;
 }
 function otherBuildings(story, except = '') {
-  const others = story.buildings.filter(item => item.key !== except).reverse();
+  const others = story.buildings.filter(item => item.key !== except && !item.unseen).reverse();
   if (!others.length) return '';
   return `<section class="bl-inspector-section"><header class="bl-section-heading"><div><span class="bl-eyebrow">Other buildings in this story</span><h2>${others.length}</h2></div></header><div class="bl-item-list">${others.map(item => trackButton(`<span>${esc(item.name)}<small>${item.rooms.length} ${item.rooms.length === 1 ? 'room' : 'rooms'} · last in ${esc(replyLabel(item.last))}${story.plan(item).saved ? ' · saved plan' : ''}</small></span>${icon('chevron')}`, 'track-view', story, `data-building="${esc(item.key)}"`, 'bl-item-row')).join('')}</div></section>`;
 }
+// The plan's own unit is half a meter.
+const meters = units => Math.round(units * 5) / 10;
+const viewToggle = (location, shown) => `<div class="bl-view" role="group" aria-label="What the plan shows">${[['room', 'This room'], ['whole', 'Whole building']].map(([view, label]) => button(label, `view-${view}`, `${data(location)} aria-pressed="${view === shown}"`, 'bl-view-option')).join('')}</div>`;
+// What makes a room itself: its story and its state as the replies tell them, its size, and what stands in it.
+function roomAbout(location, room, told, compact) {
+  const record = asFound(told);
+  const pieces = location.furniture.filter(item => item.roomId === room.id), groups = new Map();
+  for (const item of pieces) {
+    const name = item.name || furnitureLabel(item.type), whose = item.by ? `${item.left ? 'left' : 'brought'} by ${item.by}` : '', key = `${name}/${whose}`;
+    groups.set(key, { name, whose, count: (groups.get(key)?.count ?? 0) + 1 });
+  }
+  const list = [...groups.values()].map(({ name, whose, count }) => `<li>${esc(count > 1 ? `${name} ×${count}` : name)}${whose ? `<small>${esc(whose)}</small>` : ''}</li>`).join('');
+  const size = [record?.size ? sizeWords(record.size).replace(' x ', ' × ') : `${meters(room.width)} × ${meters(room.height)} m`, SHAPE_WORDS(room, record), record?.floor ? record.floor : ''].filter(Boolean).join(' · ');
+  const said = ['story', 'state'].filter(name => record?.[name]).map(name => `<p class="bl-room-${name}"><span>${name === 'story' ? 'Its story' : 'Now'}</span>${esc(record[name])}</p>`).join('');
+  const things = list ? compact ? `<details class="bl-room-things"><summary>${pieces.length} ${pieces.length === 1 ? 'thing' : 'things'} here</summary><ul>${list}</ul></details>` : `<ul class="bl-room-things">${list}</ul>` : '';
+  if (compact) return `<div class="bl-room-about">${said}<p class="bl-room-size">${esc(size)}</p>${things}</div>`;
+  return `<section class="bl-inspector-section bl-room-about"><header class="bl-section-heading"><div><span class="bl-eyebrow">About this room</span><h2>${esc(room.name)}</h2></div></header>${said}<p class="bl-room-size">${esc(size)}</p>${things}${record ? '' : `<p class="bl-section-help">The story has not described this room yet, so its size and furniture are a guess.</p>`}</section>`;
+}
+// What the story says of the ground outside, and what is there.
+function groundAbout(building, ground, compact) {
+  const record = asFound(building.outside?.record), names = [...new Set([...ground.ways, ...ground.rings, ...ground.pieces].map(item => item.name).filter(Boolean))];
+  const said = ['story', 'state'].filter(name => record?.[name]).map(name => `<p class="bl-room-${name}"><span>${name === 'story' ? 'Its story' : 'Now'}</span>${esc(record[name])}</p>`).join(''), list = names.map(name => `<li>${esc(name)}</li>`).join(''), size = `About 25 m around ${building.name}`;
+  if (compact) return `<div class="bl-room-about">${said}<p class="bl-room-size">${esc(size)}</p><details class="bl-room-things"><summary>${names.length} ${names.length === 1 ? 'thing' : 'things'} here</summary><ul>${list}</ul></details></div>`;
+  return `<section class="bl-inspector-section bl-room-about"><header class="bl-section-heading"><div><span class="bl-eyebrow">Outside</span><h2>${esc(building.name)}</h2></div></header>${said}<p class="bl-room-size">${esc(size)}</p><ul class="bl-room-things">${list}</ul>${ground.told ? '' : '<p class="bl-section-help">The story has not described the outside yet, so this is a guess.</p>'}</section>`;
+}
+// "Rose garden, Roswaal Mansion" is the rose garden.
+const outdoorName = place => { const near = placeKey(place.near), part = String(place.text ?? '').split(/[,;|()]/u).map(item => item.trim()).find(item => item && !placeKey(item).includes(near) && !/^\d|\bfloor$/iu.test(item)); return part ?? `Outside ${place.near}`; };
+// You and whoever is out there, each where their position says. among: only these people.
+function outdoorPeople(view, ground, among = null) {
+  const world = view.world, colors = peopleColors(world.cast, colorLookup(view.state)), cast = world.cast.map((person, index) => ({ id: `person_${index + 1}`, name: person.name, kind: 'known', color: colors[index], position: person.position })).filter(person => !among || among.has(placeKey(person.name)) && OUT_THERE.test(person.position));
+  return placeOutside(ground, among ? cast : [{ id: 'self', name: world.user || '{user}', kind: 'user', color: '#6EA8F5', position: world.userPosition }, ...cast], among ? '' : view.story.place.text);
+}
+// The building outside of which the story is, when its ground can be shown.
+const openAt = story => story.place.status === 'outside' && story.place.beside && story.grounds(story.place.beside) ? story.place.beside : null;
+function pickView(view, story, plan) {
+  if (!browsing && openAt(story)) openView = view; else indoorView = view;
+  if (view !== 'room' || !plan) return;
+  // "This room" is one you can look into, on its own floor: a room nobody has seen gives way to yours.
+  const { location } = plan, at = placeStamp(story), pick = picks.get(location.id), chosen = pick?.at === at ? roomFor(location, pick.roomId) : null;
+  if (chosen?.unexplored) picks.delete(location.id);
+  const room = chosen && !chosen.unexplored ? chosen : browsing || openAt(story) ? null : roomFor(location, plan.roomOf(story.place.room));
+  if (room) floors.set(location.id, { level: levelOf(room), at });
+}
+const SHAPE_WORDS = (room, record) => room.shape ? record?.shape ? shapeWords(record.shape) : SHAPE_LABELS.find(item => item.id === room.shape.kind)?.label ?? '' : '';
 // compact: the World State pop-up's version, with nothing to save or edit.
-function planPanel(view, building, room, { here = true, compact = false } = {}) {
-  const plan = view.story.plan(building), location = plan.location, currentId = here ? plan.roomOf(room) : '';
+function planPanel(view, building, room, { here = true, compact = false, open = false } = {}) {
+  const plan = view.story.plan(building), location = plan.location, currentId = here && !open ? plan.roomOf(room) : '', ground = view.story.grounds(building);
   // A room you picked stays picked until the story moves on.
   const pick = picks.get(location.id), selected = pick?.at === placeStamp(view.story) ? pick.roomId : '', selectedId = roomFor(location, selected) ? selected : currentId;
   let scene = { mode: 'inside', locationId: location.id, roomId: currentId || location.rooms[0].id, occupants: [] }, placed = {};
   if (currentId) placed = placePeople(location, currentId, view.world.cast, colorLookup(view.state), { name: view.world.user, position: view.world.userPosition, was: view.world.userWas });
   if (placed.scene) scene = placed.scene;
-  const currentLevel = currentId ? levelOf(roomFor(location, currentId)) : here ? view.story.place.level ?? null : null, level = shownLevel(location, currentLevel ?? 1, placeStamp(view.story));
-  const diagram = renderBuildingDiagram(location, scene, { selectedRoomId: selectedId, zoom: zooms.get(location.id) || 1, idPrefix: 'story-' + location.id, moveHere: false, here: !!currentId, level, everyone: [...placed.drawn ?? [], ...placed.left ?? [], ...placed.away ?? []] });
-  const missing = here && room && !currentId;
-  if (compact) return { location, level, currentLevel, diagram, missing, people: here ? peopleSection(view.world, placed, currentId ? location : null, currentId) : '', rooms: roomsSection(view.story, building, plan, currentId, selectedId, true), selected: selectedId && selectedId !== currentId ? roomFor(location, selectedId) : null, saved: plan.saved };
+  // Out of doors nobody is in a room; indoors, whoever is outside is drawn there.
+  const outdoors = !ground || !here ? [] : open ? outdoorPeople(view, ground) : (placed.away ?? []).length ? outdoorPeople(view, ground, new Set(placed.away.map(person => placeKey(person.name)))) : [];
+  // Which way they look, from the same words. Only drawn, never saved.
+  const positions = new Map([['self', view.world.userPosition], ...view.world.cast.map((person, index) => [`person_${index + 1}`, person.position])]);
+  const faces = new Map([...facingInside(location, scene.occupants, positions, view.world.user), ...outdoors.length ? facingOutside(ground, outdoors, positions, view.world.user) : []]);
+  const currentLevel = open ? 1 : currentId ? levelOf(roomFor(location, currentId)) : here ? view.story.place.level ?? null : null, level = shownLevel(location, currentLevel ?? 1, placeStamp(view.story));
+  // Close up: the room you picked, or the one you are in.
+  const target = roomFor(location, selectedId), mode = (open ? openView : indoorView) === 'room' && !!target && !target.unexplored && levelOf(target) === level ? 'room' : 'whole', close = mode === 'room';
+  // The whole building stands in 25 meters of its ground; a cellar has none.
+  const wide = !close && !!ground && level > 0, kind = close ? 'room' : wide ? 'grounds' : '';
+  const diagram = renderBuildingDiagram(location, scene, { selectedRoomId: selectedId, focus: close ? selectedId : '', zoom: zooms.get(zoomKey(location, kind)) || 1, idPrefix: 'story-' + location.id, moveHere: false, here: !!currentId, level, everyone: open ? outdoors : [...placed.drawn ?? [], ...placed.left ?? [], ...placed.away ?? []], pins: currentId ? pinsOf(location, currentId, room?.record) : [], faces, ...(wide ? { grounds: ground, outdoors } : {}) });
+  const missing = here && !open && room && !currentId, picker = floorPicker(location, level, open ? null : currentLevel);
+  const about = open && !close ? groundAbout(building, ground, compact) : target && !target.unexplored ? roomAbout(location, target, building.rooms.find(item => plan.roomOf(item) === target.id)?.record, compact) : '', toggle = currentId || target && !target.unexplored ? viewToggle(location, mode) : '';
+  const people = here ? open ? peopleSection(view.world, { drawn: outdoors }) : peopleSection(view.world, placed, currentId ? location : null, currentId) : '';
+  if (compact) return { zoom: wide ? zoomControls(location, kind, true) : '', location, level, currentLevel, diagram, missing, about, toggle, picker, people, rooms: roomsSection(view.story, building, plan, currentId, selectedId, true), selected: selectedId && selectedId !== currentId ? roomFor(location, selectedId) : null, saved: plan.saved };
   const unsaved = plan.saved ? building.rooms.filter(item => !plan.roomOf(item)) : [];
   const callout = missing ? `<div class="bl-track-callout">${icon('info')}<span><strong>${esc(room.name)}</strong> is where the story is, but it isn’t on your saved plan of ${esc(location.name)} yet.</span>${trackButton(icon('plus') + `Add ${esc(room.name)}`, 'track-add-room', view.story, `data-building="${esc(building.key)}" data-room="${esc(room.key)}"`, 'btn btn-sm btn-primary')}${unsaved.length > 1 ? trackButton(`Add all ${unsaved.length} missing rooms`, 'track-add-all', view.story, `data-building="${esc(building.key)}"`, 'btn btn-sm') : ''}</div>` : '';
   const bare = plan.saved && !missing && !location.furniture.length && !location.openings.length && !location.rooms.some(item => item.kind === 'hall');
   const flat = plan.saved && !missing && levelsOf(location).length < 2 && building.rooms.some(item => item.level !== 1);
-  const plain = bare || flat ? `<div class="bl-track-callout">${icon('info')}<span>${bare ? 'This saved plan has no hallways, doors or furniture yet.' : 'This saved plan has one floor, but the story has been on more.'}</span>${trackButton('Redraw it', 'track-redraw', view.story, `data-building="${esc(building.key)}"`, 'btn btn-sm btn-primary')}</div>` : '';
-  const title = here && currentLevel !== null && level !== currentLevel ? `${levelName(level)} <span>· You are ${currentLevel < 0 ? 'in the basement' : `on the ${levelName(currentLevel).toLowerCase()}`}</span>` : here ? (room ? `${esc(room.name)} <span>· You are here</span>` : `${esc(location.name)} <span>· Room not named</span>`) : esc(location.name);
-  const eyebrow = plan.saved ? 'Your saved floor plan' : 'Sketch from the story';
-  const kind = plan.saved ? `${icon('save')}Saved layout` : `${icon('info')}A sketch: rooms appear as the story visits them. The rest of the building is a guess until you save and edit it.`;
+  const guessed = plan.saved && !missing && !bare && !flat && guessedFloors(location, building).length > 0;
+  const plain = bare || flat || guessed ? `<div class="bl-track-callout">${icon('info')}<span>${bare ? 'This saved plan has no hallways, doors or furniture yet.' : guessed ? 'This saved plan has a floor the story never mentioned. Redrawn, it goes without it.' : 'This saved plan has one floor, but the story has been on more.'}</span>${trackButton('Redraw it', 'track-redraw', view.story, `data-building="${esc(building.key)}"`, 'btn btn-sm btn-primary')}</div>` : '';
+  const title = open ? `${esc(outdoorName(view.story.place))} <span>· You are here</span>` : here && currentLevel !== null && level !== currentLevel ? `${levelName(level)} <span>· You are ${currentLevel < 0 ? 'in the basement' : `on the ${levelName(currentLevel).toLowerCase()}`}</span>` : here ? (room ? `${esc(room.name)} <span>· You are here</span>` : `${esc(location.name)} <span>· Room not named</span>`) : esc(location.name);
+  const eyebrow = open ? (ground.told ? 'As the story tells it' : 'Sketch from the story') : plan.saved ? 'Your saved floor plan' : 'Sketch from the story';
+  const kindNote = open ? `${icon('info')}${ground.told ? 'The ground around the building, as the replies describe it.' : 'A guess from the kind of place, until a reply describes it.'}` : plan.saved ? `${icon('save')}Saved layout` : `${icon('info')}A sketch: rooms appear as the story visits them. The rest of the building is a guess until you save and edit it.`;
   const selectedRoom = selectedId && selectedId !== currentId ? roomFor(location, selectedId) : null;
   const visit = selectedRoom ? building.rooms.find(item => plan.roomOf(item) === selectedRoom.id) : null;
   const inspect = selectedRoom ? `<section class="bl-inspector-section"><span class="bl-eyebrow">Selected room</span><h2>${esc(selectedRoom.unexplored ? 'Not explored yet' : selectedRoom.name)}</h2><p class="bl-section-help">${selectedRoom.unexplored ? 'The story has not been in here. It appears once it does.' : visit ? `The story was here ${visit.visits === 1 ? 'once' : `${visit.visits} times`}, last in ${esc(replyLabel(visit.last))}.` : selectedRoom.kind === 'hall' ? 'It joins the rooms on this floor.' : 'The story has not been here yet.'}</p></section>` : '';
-  return `<div class="bl-workbench"><section class="bl-plan-panel" aria-label="Floor plan of ${esc(location.name)}"><header class="bl-plan-toolbar"><div><span class="bl-eyebrow">${eyebrow}</span><h2>${title}</h2></div><div class="bl-plan-actions">${zoomControls(location)}</div></header>${callout}${plain}${floorPicker(location, level, currentLevel)}${diagram}<footer class="bl-plan-caption"><span>${roomCount(location)} · ${location.width} × ${location.height} grid units</span><span>${kind}</span></footer></section><aside class="bl-inspector" aria-label="People and rooms">${here ? peopleSection(view.world, placed, currentId ? location : null, currentId) : ''}${inspect}${roomsSection(view.story, building, plan, currentId, selectedId)}${here ? otherBuildings(view.story, building.key) : ''}</aside></div>`;
+  return `<div class="bl-workbench"><section class="bl-plan-panel" aria-label="Floor plan of ${esc(location.name)}"><header class="bl-plan-toolbar"><div><span class="bl-eyebrow">${eyebrow}</span><h2>${title}</h2></div><div class="bl-plan-actions">${toggle}${zoomControls(location, kind)}</div></header>${callout}${plain}${picker}${diagram}<footer class="bl-plan-caption"><span>${wide ? `${meters(ground.width)} × ${meters(ground.height)} m` : `${roomCount(location)} · ${meters(location.width)} × ${meters(location.height)} m`}</span><span>${kindNote}</span></footer></section><aside class="bl-inspector" aria-label="People and rooms">${people}${inspect}${about}${roomsSection(view.story, building, plan, currentId, selectedId)}${here ? otherBuildings(view.story, building.key) : ''}</aside></div>`;
 }
 function storyMessage(art, eyebrow, title, text, extra = '') {
   return `<section class="bl-outside bl-track-empty"><div class="bl-outside-art" aria-hidden="true">${icon(art)}</div><span class="bl-eyebrow">${esc(eyebrow)}</span><h2>${esc(title)}</h2><p>${text}</p>${extra}</section>`;
@@ -313,6 +396,10 @@ function trackedBuildingView(state) {
     heading = `<span class="bl-eyebrow">Where the story is now</span><strong>${place.room ? `${bdi(place.room.name)} · ` : ''}${bdi(place.building.name)}</strong>${source}`;
     actions = saveOrEdit(place.building);
     body = planPanel(view, place.building, place.room);
+  } else if (openAt(story)) {
+    heading = `<span class="bl-eyebrow">Where the story is now</span><strong>${bdi(outdoorName(place))} · ${bdi(place.beside.name)}</strong>${source}`;
+    actions = place.beside.rooms.length ? saveOrEdit(place.beside) : '';
+    body = planPanel(view, place.beside, null, { open: true });
   } else {
     const titles = { none: 'No location yet', outside: place.near ? `Outside ${place.near}` : 'Outdoors', room: place.room || 'A room', elsewhere: place.text || 'Somewhere else' };
     heading = `<span class="bl-eyebrow">Where the story is now</span><strong>${esc(titles[place.status] || place.text)}</strong>${source}`;
@@ -334,29 +421,35 @@ export function renderBuildingPanel(state) {
   const story = trackStory(state), { world, place } = story, foot = '<button type="button" class="btn btn-sm btn-subtle" data-nav="layout">' + icon('home') + 'Open Building Layout</button>';
   const note = (title, text) => `<div class="bl-panel is-away"><div class="bl-panel-note"><span aria-hidden="true">${icon(place.status === 'outside' ? 'sun' : 'compass')}</span><h3>${esc(title)}</h3><p>${esc(text)}</p></div><footer class="rp-panel-foot"><span></span>${foot}</footer></div>`;
   if (!world.tracking || !world.requested || world.locationOff) return note('The story’s location isn’t tracked', 'Turn on the World State and its Location to see the floor plan here.');
-  if (place.status !== 'inside') return note(place.status === 'outside' ? (place.near ? `Outside ${place.near}` : 'Outdoors') : place.status === 'none' ? 'No location yet' : place.room || place.text || 'Somewhere else', place.status === 'none' ? 'A floor plan appears once a reply says which building the story is in.' : NOT_PLACED[place.status] || 'A floor plan appears when the story goes inside a building.');
+  const open = openAt(story), building = open ?? place.building;
+  if (place.status !== 'inside' && !open) return note(place.status === 'outside' ? (place.near ? `Outside ${place.near}` : 'Outdoors') : place.status === 'none' ? 'No location yet' : place.room || place.text || 'Somewhere else', place.status === 'none' ? 'A floor plan appears once a reply says which building the story is in.' : NOT_PLACED[place.status] || 'A floor plan appears when the story goes inside a building.');
   const colors = colorLookup(state), at = placeStamp(story);
-  const key = JSON.stringify([story.stamp, at, world.cast, world.cast.map(person => colors(person.name)), world.user, world.userPosition, world.userWas, place.building.rooms.map(room => [room.name, room.visits, room.last]), [...picks], [...floors]]);
+  const key = JSON.stringify([story.stamp, at, world.cast, world.cast.map(person => colors(person.name)), world.user, world.userPosition, world.userWas, building.rooms.map(room => [room.name, room.visits, room.last]), [...picks], [...floors], [...zooms], indoorView, openView, building.rooms.map(room => room.record ?? 0), building.outside?.record ?? 0, [...building.setting ?? []], world.sky ?? '', story.saved.map(item => [item.id, item.revision])]);
   if (panel?.key === key) return panel.html;
-  const plan = planPanel({ story, world, state }, place.building, place.room, { compact: true }), { location, level, currentLevel, selected } = plan;
-  const where = place.room ? place.room.name : place.building.name, floor = levelsOf(location).length > 1 && currentLevel !== null ? levelName(currentLevel) : '';
-  const about = selected ? `<p class="bl-panel-picked"><strong>${esc(selected.unexplored ? 'Not explored yet.' : selected.name + '.')}</strong> ${selected.unexplored ? 'It appears once the story goes in.' : esc(furnitureNote(location, selected))}</p>` : '';
+  const plan = planPanel({ story, world, state }, building, open ? null : place.room, { compact: true, open: !!open }), { location, currentLevel, selected } = plan;
+  const where = open ? outdoorName(place) : place.room ? place.room.name : building.name, floor = !open && levelsOf(location).length > 1 && currentLevel !== null ? levelName(currentLevel) : '';
+  const about = selected ? `<p class="bl-panel-picked"><strong>${esc(selected.unexplored ? 'Not explored yet.' : selected.name + '.')}</strong> ${selected.unexplored ? 'It appears once the story goes in.' : ''}</p>` : '';
   const missing = plan.missing ? `<p class="bl-panel-picked">${esc(place.room.name)} isn’t on your saved plan yet. Add it on the Building Layout page.</p>` : '';
-  const html = `<div class="bl-panel"><section class="bl-panel-plan" aria-label="Floor plan of ${esc(location.name)}"><header><div><h3>${esc(where)}</h3><p>${[place.room ? bdi(place.building.name) : '', esc(floor)].filter(Boolean).join(' · ')}</p></div>${floorPicker(location, level, currentLevel)}</header>${plan.diagram}${about}${missing}</section><aside class="bl-panel-side" aria-label="People and rooms">${plan.people}${plan.rooms}</aside><footer class="rp-panel-foot"><span>${esc(roomCount(location))}. ${plan.saved ? 'Your saved plan.' : 'Rooms appear as the story visits them; the rest is a guess.'}</span>${foot}</footer></div>`;
+  const html = `<div class="bl-panel"><section class="bl-panel-plan" aria-label="Floor plan of ${esc(location.name)}"><header><div><h3>${esc(where)}</h3><p>${[open || place.room ? bdi(building.name) : '', esc(floor)].filter(Boolean).join(' · ')}</p></div><div class="bl-panel-tools">${plan.toggle}${plan.picker}${plan.zoom}</div></header>${plan.diagram}${about}${missing}${plan.about}</section><aside class="bl-panel-side" aria-label="People and rooms">${plan.people}${plan.rooms}</aside><footer class="rp-panel-foot"><span>${esc(roomCount(location))}. ${plan.saved ? 'Your saved plan.' : 'Rooms appear as the story visits them; the rest is a guess.'}</span>${foot}</footer></div>`;
   panel = { key, html };
   return html;
 }
-const furnitureNote = (location, room) => {
-  const names = [...new Set(location.furniture.filter(item => item.roomId === room.id && item.type !== 'rug').map(item => (item.name || furnitureLabel(item.type)).toLowerCase()))].slice(0, 6);
-  return names.length ? `Here: ${listNames(names)}.` : room.kind === 'hall' ? 'It joins the rooms on this floor.' : 'Nothing is drawn in it yet.';
-};
 // A click in that tab: picks a room or a floor and returns true, or false when
 // it is something for the Building Layout page.
 export function handleBuildingPanel(name, el, state) {
   const action = name.slice(7);
-  if (action !== 'room-select' && action !== 'floor') return false;
-  const story = trackStory(state), plan = story.place.status === 'inside' ? story.plan(story.place.building) : null;
+  const view = action.startsWith('view-') ? action.slice(5) : '';
+  if (!view && action !== 'room-select' && action !== 'floor' && !ZOOMS.includes(action)) return false;
+  const story = trackStory(state), plan = story.place.status === 'inside' ? story.plan(story.place.building) : openAt(story) ? story.plan(story.place.beside) : null;
   if (!plan || plan.location.id !== el.dataset.locationId) return true;
+  if (view) { pickView(view, story, plan); return true; }
+  if (ZOOMS.includes(action)) {
+    const key = zoomKey(plan.location, 'grounds'), before = zooms.get(key) || 1, after = nextZoom(action, before, mostZoom(plan.location, 'grounds')), region = el.closest?.('.bl-panel')?.querySelector('.bd-scroll-region');
+    zooms.set(key, after);
+    // The middle of what you see stays in the middle.
+    if (region) for (const [side, size] of [['left', region.clientWidth], ['top', region.clientHeight]]) scrolledTo[side] = (scrolledTo[side] + size / 2) * after / before - size / 2;
+    return true;
+  }
   const at = placeStamp(story), room = roomFor(plan.location, el.dataset.roomId || el.dataset.id), level = action === 'floor' ? Number(el.dataset.level) : room && levelOf(room);
   if (action === 'room-select' && room) { const was = picks.get(plan.location.id); picks.set(plan.location.id, { roomId: was?.at === at && was.roomId === room.id ? '' : room.id, at }); }
   if (levelsOf(plan.location).includes(level)) floors.set(plan.location.id, { level, at });
@@ -371,10 +464,10 @@ export function renderBuildingLayout(state) {
 
 function openLibrary(api) {
   const locations = getBuildingLocations(api.state), active = getActiveBuilding(api.state);
-  api.modal({ title: 'Saved locations', body: `<p class="bl-modal-intro">Return to the same floor plan, or take your locations into a new chat.</p><div class="bl-location-list" data-layout-library>${locations.map(location => `<article class="bl-location-card"><span class="bl-location-card-icon">${icon('home')}</span><div><h3>${esc(location.name)}${active?.id === location.id ? badge('Inside') : ''}</h3><p>${roomCount(location)} · ${location.width} × ${location.height} grid units</p>${location.description ? `<small>${esc(location.description)}</small>` : ''}<div class="bl-library-actions">${button(active?.id === location.id ? 'Return to plan' : 'Enter building', 'enter', data(location), 'btn btn-sm btn-primary')}${button(icon('download') + ' Export', 'export-one', data(location), 'btn btn-sm btn-subtle')}${button(icon('trash'), 'location-remove', `${data(location)} aria-label="Remove ${esc(location.name)}"`, 'bl-square-button bl-danger')}</div></div></article>`).join('') || `<div class="bl-library-empty">${icon('home')}<h3>No saved locations yet</h3><p>Create a building when you enter it, or import a location from an earlier chat.</p></div>`}</div><p class="bl-library-note">Location files keep the rooms and furniture. Current people are not carried into another chat.</p>`, footer: `${button(icon('upload') + ' Import locations', 'import', '', 'btn bl-modal-secondary')}${button(icon('plus') + ' New building', 'location-new', '', 'btn btn-primary')}<button class="btn" data-action="close-modal">Done</button>` });
+  api.modal({ title: 'Saved locations', body: `<p class="bl-modal-intro">Return to the same floor plan, or take your locations into a new chat.</p><div class="bl-location-list" data-layout-library>${locations.map(location => `<article class="bl-location-card"><span class="bl-location-card-icon">${icon('home')}</span><div><h3>${esc(location.name)}${active?.id === location.id ? badge('Inside') : ''}</h3><p>${roomCount(location)} · ${meters(location.width)} × ${meters(location.height)} m</p>${location.description ? `<small>${esc(location.description)}</small>` : ''}<div class="bl-library-actions">${button(active?.id === location.id ? 'Return to plan' : 'Enter building', 'enter', data(location), 'btn btn-sm btn-primary')}${button(icon('download') + ' Export', 'export-one', data(location), 'btn btn-sm btn-subtle')}${button(icon('trash'), 'location-remove', `${data(location)} aria-label="Remove ${esc(location.name)}"`, 'bl-square-button bl-danger')}</div></div></article>`).join('') || `<div class="bl-library-empty">${icon('home')}<h3>No saved locations yet</h3><p>Create a building when you enter it, or import a location from an earlier chat.</p></div>`}</div><p class="bl-library-note">Location files keep the rooms and furniture. Current people are not carried into another chat.</p>`, footer: `${button(icon('upload') + ' Import locations', 'import', '', 'btn bl-modal-secondary')}${button(icon('plus') + ' New building', 'location-new', '', 'btn btn-primary')}<button class="btn" data-action="close-modal">Done</button>` });
 }
 function openLocationEditor(api, location = null) {
-  api.modal({ title: location ? 'Edit building' : 'Enter a new building', body: `<div class="bl-editor" data-layout-form="location" data-guard-changes ${stamp(location)}>${field('Building name', input('name', location?.name || '', 'maxlength="80" required placeholder="e.g. Willow House"'))}${field('Description (optional)', `<textarea name="description" rows="2" maxlength="800" placeholder="A short note to recognize this place">${esc(location?.description || '')}</textarea>`)}<div class="form-grid">${field('Plan width', numberInput('width', location?.width || 24, 2))}${field('Plan height', numberInput('height', location?.height || 18, 2))}</div><p class="bl-editor-help">Schematic grid units. Rooms must fit inside these bounds. ${location ? 'Your rooms and furnishings stay in place.' : 'Start with one room, then shape the layout with the editor.'}</p></div>`, footer: cancel + button(location ? 'Save building' : 'Create & enter', 'location-save', '', 'btn btn-primary') });
+  api.modal({ title: location ? 'Edit building' : 'Enter a new building', body: `<div class="bl-editor" data-layout-form="location" data-guard-changes ${stamp(location)}>${field('Building name', input('name', location?.name || '', 'maxlength="80" required placeholder="e.g. Willow House"'))}${field('Description (optional)', `<textarea name="description" rows="2" maxlength="800" placeholder="A short note to recognize this place">${esc(location?.description || '')}</textarea>`)}<div class="form-grid">${field('Plan width', numberInput('width', location?.width || 24, 2))}${field('Plan height', numberInput('height', location?.height || 18, 2))}</div><p class="bl-editor-help">Sizes are in half meters: 10 is 5 m. Rooms must fit inside these bounds. ${location ? 'Your rooms and furnishings stay in place.' : 'Start with one room, then shape the layout with the editor.'}</p></div>`, footer: cancel + button(location ? 'Save building' : 'Create & enter', 'location-save', '', 'btn btn-primary') });
 }
 function freeRoomSpace(location, level) {
   const fits = (x, y, width, height) => !location.rooms.some(room => levelOf(room) === level && x < room.x + room.width && x + width > room.x && y < room.y + room.height && y + height > room.y);
@@ -384,6 +477,11 @@ function freeRoomSpace(location, level) {
   }
   return null;
 }
+const SIDE_WORDS = { nw: 'top left corner', ne: 'top right corner', sw: 'bottom left corner', se: 'bottom right corner', north: 'top wall', east: 'right wall', south: 'bottom wall', west: 'left wall' };
+const CORNERS = ['ne', 'nw', 'se', 'sw'], SIDES = ['north', 'east', 'south', 'west'];
+const SHAPE_AT = { l: at => `${at} cut away`, u: at => `open to the ${at}`, t: at => `stem to the ${at}`, z: at => `${at} and the one across cut away`, triangle: (at, corner) => corner ? `${at} cut away` : `point at the ${at}` };
+const SHAPE_CHOICES = SHAPE_LABELS.flatMap(({ id, label }) => ({ l: CORNERS, z: ['ne', 'nw'], u: SIDES, t: SIDES, alcove: SIDES, bay: SIDES, triangle: [...SIDES, ...CORNERS] }[id] ?? ['']).map(at => ({ id: at ? `${id}/${at}` : id, label: at ? `${label}, ${SHAPE_AT[id]?.(SIDE_WORDS[at], CORNERS.includes(at)) ?? SIDE_WORDS[at]}` : label })));
+const shapeChoice = shape => shape ? shape.at && SHAPE_CHOICES.some(item => item.id === `${shape.kind}/${shape.at}`) ? `${shape.kind}/${shape.at}` : SHAPE_CHOICES.find(item => item.id === shape.kind || item.id.startsWith(`${shape.kind}/`))?.id ?? 'rectangle' : 'rectangle';
 function openRoomEditor(api, location, room = null) {
   const at = room ? levelOf(room) : shownLevel(location, levelOf(selectedRoom(location, getBuildingScene(api.state)))), space = room ? null : freeRoomSpace(location, at);
   // Every floor the plan has, and one more either way.
@@ -391,20 +489,21 @@ function openRoomEditor(api, location, room = null) {
   const levelChoices = [...new Set([step(levels[0], -1), ...levels, step(levels.at(-1), 1), at])].filter(level => level >= LEVEL_RANGE.lowest && level <= LEVEL_RANGE.highest).sort((a, b) => a - b).map(level => ({ id: String(level), label: levelName(level) }));
   if (!room && !space) { api.toast('There is no free space for another room on this floor. Make the building larger under Building, or make a room smaller.', { error: true }); return; }
   const source = room || { id: '', name: '', ...space };
-  api.modal({ title: room ? `Edit ${room.name}` : 'Add a room', body: `<div class="bl-editor" data-layout-form="room" data-guard-changes ${stamp(location)} data-id="${esc(source.id)}">${field('Room name', input('name', source.name, 'maxlength="80" required placeholder="e.g. Living room"'))}<div class="bl-coordinate-guide">${icon('compass')}Positions start at the top-left of the building.</div><div class="form-grid">${field('Left position (X)', numberInput('x', source.x, 0, location.width))}${field('Top position (Y)', numberInput('y', source.y, 0, location.height))}${field('Room width', numberInput('width', source.width, 1, location.width))}${field('Room height', numberInput('height', source.height, 1, location.height))}${field('Kind', select('kind', ROOM_KINDS, source.kind || 'room'))}${field('Floor', select('level', levelChoices, String(at)))}${field('Flooring', select('floor', [{ id: 'auto', label: 'Suits the room' }, ...FLOOR_TYPES], source.floor || 'auto'))}${field('Seen in the story', select('explored', [{ id: 'yes', label: 'Yes' }, { id: 'no', label: 'Not yet' }], source.unexplored ? 'no' : 'yes'))}</div><p class="bl-editor-help">Hallways open into each other with no wall between. Rooms on one floor may share walls but cannot overlap. A room not seen yet is drawn under mist with a question mark. Move or resize furniture and openings first if they would no longer fit.${room && location.rooms.length === 1 ? ' Keep at least one room; rename or resize this room to reshape the building.' : ''}</p></div>`, footer: `${room && location.rooms.length > 1 ? button('Remove room', 'room-remove', data(location, room), 'btn btn-danger bl-modal-secondary') : ''}${cancel}${button(room ? 'Save room' : 'Add room', 'room-save', '', 'btn btn-primary')}` });
+  api.modal({ title: room ? `Edit ${room.name}` : 'Add a room', body: `<div class="bl-editor" data-layout-form="room" data-guard-changes ${stamp(location)} data-id="${esc(source.id)}">${field('Room name', input('name', source.name, 'maxlength="80" required placeholder="e.g. Living room"'))}<div class="bl-coordinate-guide">${icon('compass')}Positions start at the top-left of the building.</div><div class="form-grid">${field('Left position (X)', numberInput('x', source.x, 0, location.width))}${field('Top position (Y)', numberInput('y', source.y, 0, location.height))}${field('Room width', numberInput('width', source.width, 1, location.width))}${field('Room height', numberInput('height', source.height, 1, location.height))}${field('Kind', select('kind', ROOM_KINDS, source.kind || 'room'))}${field('Floor', select('level', levelChoices, String(at)))}${field('Shape', select('shape', SHAPE_CHOICES, shapeChoice(source.shape)))}${field('Flooring', select('floor', [{ id: 'auto', label: 'Suits the room' }, ...FLOOR_TYPES], source.floor || 'auto'))}${field('Seen in the story', select('explored', [{ id: 'yes', label: 'Yes' }, { id: 'no', label: 'Not yet' }], source.unexplored ? 'no' : 'yes'))}</div><p class="bl-editor-help">Sizes are in half meters: 10 is 5 m. Hallways open into each other with no wall between. Rooms on one floor may share walls but cannot overlap. A room not seen yet is drawn under mist with a question mark. Move or resize furniture and openings first if they would no longer fit.${room && location.rooms.length === 1 ? ' Keep at least one room; rename or resize this room to reshape the building.' : ''}</p></div>`, footer: `${room && location.rooms.length > 1 ? button('Remove room', 'room-remove', data(location, room), 'btn btn-danger bl-modal-secondary') : ''}${cancel}${button(room ? 'Save room' : 'Add room', 'room-save', '', 'btn btn-primary')}` });
 }
+const TYPE_CHOICES = [...FURNITURE_TYPES].sort((a, b) => a.label.localeCompare(b.label, 'en'));
 function openFurnitureEditor(api, location, item = null, roomId = '') {
   const room = roomFor(location, item?.roomId || roomId) || selectedRoom(location, getBuildingScene(api.state));
   if (!room) { api.toast('Add a room before placing furniture.'); return; }
   const source = item || { id: '', name: '', type: 'table', roomId: room.id, x: 1, y: 1, width: Math.min(2, room.width), height: Math.min(2, room.height), rotation: 0 };
   if (!item) { source.x = Math.max(0, (room.width - source.width) / 2); source.y = Math.max(0, (room.height - source.height) / 2); }
-  api.modal({ title: item ? 'Edit furnishing' : 'Add furniture', body: `<div class="bl-editor" data-layout-form="furniture" data-guard-changes ${stamp(location)} data-id="${esc(source.id)}"><div class="form-grid">${field('Furniture type', select('type', FURNITURE_TYPES, source.type))}${field('Room', select('roomId', roomOptions(location), source.roomId))}</div>${field('Label (optional)', input('name', source.name, 'maxlength="80" placeholder="e.g. Reading chair"'))}<div class="bl-coordinate-guide">${icon('compass')}Positions are measured from this room’s top-left.</div><div class="form-grid">${field('Left position (X)', numberInput('x', source.x))}${field('Top position (Y)', numberInput('y', source.y))}${field('Width', numberInput('width', source.width, .2))}${field('Depth', numberInput('height', source.height, .2))}${field('Facing', select('rotation', [0, 90, 180, 270].map(angle => ({ id: String(angle), label: `${angle}°` })), String(source.rotation)))}</div><p class="bl-editor-help">Furniture must fit inside its room. Facing rotates the symbol within the chosen footprint.</p></div>`, footer: `${item ? button('Remove furnishing', 'furniture-remove', data(location, item), 'btn btn-danger bl-modal-secondary') : ''}${cancel}${button(item ? 'Save furnishing' : 'Add furnishing', 'furniture-save', '', 'btn btn-primary')}` });
+  api.modal({ title: item ? 'Edit furnishing' : 'Add furniture', body: `<div class="bl-editor" data-layout-form="furniture" data-guard-changes ${stamp(location)} data-id="${esc(source.id)}"><div class="form-grid">${field('Furniture type', select('type', TYPE_CHOICES, source.type))}${field('Room', select('roomId', roomOptions(location), source.roomId))}</div>${field('Label (optional)', input('name', source.name, 'maxlength="80" placeholder="e.g. Reading chair"'))}<div class="bl-coordinate-guide">${icon('compass')}Positions are measured from this room’s top-left.</div><div class="form-grid">${field('Left position (X)', numberInput('x', source.x))}${field('Top position (Y)', numberInput('y', source.y))}${field('Width', numberInput('width', source.width, .2))}${field('Depth', numberInput('height', source.height, .2))}${field('Facing', select('rotation', [0, 90, 180, 270].map(angle => ({ id: String(angle), label: `${angle}°` })), String(source.rotation)))}</div><p class="bl-editor-help">Sizes are in half meters: 2 is 1 m. Furniture must fit inside its room. Facing rotates the symbol within the chosen footprint.</p></div>`, footer: `${item ? button('Remove furnishing', 'furniture-remove', data(location, item), 'btn btn-danger bl-modal-secondary') : ''}${cancel}${button(item ? 'Save furnishing' : 'Add furnishing', 'furniture-save', '', 'btn btn-primary')}` });
 }
 function openOpeningEditor(api, location, item = null, roomId = '') {
   const room = roomFor(location, item?.roomId || roomId) || selectedRoom(location, getBuildingScene(api.state));
   if (!room) { api.toast('Add a room before placing a door or window.'); return; }
   const source = item || { id: '', roomId: room.id, type: 'door', wall: 'north', width: Math.min(1.5, room.width), offset: Math.max(0, (room.width - Math.min(1.5, room.width)) / 2) };
-  api.modal({ title: item ? 'Edit door or window' : 'Add a door or window', body: `<div class="bl-editor" data-layout-form="opening" data-guard-changes ${stamp(location)} data-id="${esc(source.id)}"><div class="form-grid">${field('Opening', select('type', [{ id: 'door', label: 'Door' }, { id: 'window', label: 'Window' }], source.type))}${field('Room', select('roomId', roomOptions(location), source.roomId))}${field('Wall', select('wall', wallOptions, source.wall))}${field('Offset along wall', numberInput('offset', source.offset))}${field('Opening width', numberInput('width', source.width, .2))}</div><p class="bl-editor-help">Offsets start at the left of top/bottom walls, or the top of left/right walls. Add a shared opening once; it cuts through the adjoining wall.</p></div>`, footer: `${item ? button('Remove opening', 'opening-remove', data(location, item), 'btn btn-danger bl-modal-secondary') : ''}${cancel}${button(item ? 'Save opening' : 'Add opening', 'opening-save', '', 'btn btn-primary')}` });
+  api.modal({ title: item ? 'Edit door or window' : 'Add a door or window', body: `<div class="bl-editor" data-layout-form="opening" data-guard-changes ${stamp(location)} data-id="${esc(source.id)}"><div class="form-grid">${field('Opening', select('type', [{ id: 'door', label: 'Door' }, { id: 'window', label: 'Window' }], source.type))}${field('Room', select('roomId', roomOptions(location), source.roomId))}${field('Wall', select('wall', wallOptions, source.wall))}${field('Offset along wall', numberInput('offset', source.offset))}${field('Opening width', numberInput('width', source.width, .2))}</div><p class="bl-editor-help">Sizes are in half meters: 2 is 1 m. Offsets start at the left of top/bottom walls, or the top of left/right walls. Add a shared opening once; it cuts through the adjoining wall.</p></div>`, footer: `${item ? button('Remove opening', 'opening-remove', data(location, item), 'btn btn-danger bl-modal-secondary') : ''}${cancel}${button(item ? 'Save opening' : 'Add opening', 'opening-save', '', 'btn btn-primary')}` });
 }
 function openPersonEditor(api, location, person = null) {
   const scene = getBuildingScene(api.state), room = roomFor(location, person?.roomId || scene.roomId) || location.rooms[0];
@@ -458,17 +557,20 @@ function pickFloor(api, location, el, at = '') {
   focusLater(`.bl-floors [data-level="${level}"]`);
 }
 const ZOOMS = ['zoom-in', 'zoom-out', 'zoom-reset', 'zoom-fit'];
-function zoomPlan(api, action, location) {
-  // 15% steps up to 150%; bigger buildings that can zoom further step by a quarter.
-  const before = zooms.get(location.id) || 1, limit = zoomLimit(location);
-  let after = action === 'zoom-reset' ? 1 : action === 'zoom-in' ? (before < 1.5 ? before + .15 : before * 1.25) : (before > 1.5 ? Math.max(1.5, before / 1.25) : before - .15);
-  after = Math.round(Math.max(action === 'zoom-out' ? Math.min(ZOOM_OUT_FLOOR, before) : FIT_ZOOM_FLOOR, Math.min(limit, after)) * 100) / 100;
+// 15% steps up to 150%; bigger buildings that can zoom further step by a quarter.
+function nextZoom(action, before, limit) {
+  const after = action === 'zoom-reset' ? 1 : action === 'zoom-in' ? (before < 1.5 ? before + .15 : before * 1.25) : (before > 1.5 ? Math.max(1.5, before / 1.25) : before - .15);
+  return Math.round(Math.max(action === 'zoom-out' ? Math.min(ZOOM_OUT_FLOOR, before) : FIT_ZOOM_FLOOR, Math.min(limit, after)) * 100) / 100;
+}
+function zoomPlan(api, action, location, kind = '') {
+  const key = zoomKey(location, kind), before = zooms.get(key) || 1;
+  let after = nextZoom(action, before, mostZoom(location, kind));
   if (action === 'zoom-fit') {
     const region = globalThis.document?.querySelector?.('.bl-workspace .bd-scroll-region'), view = region?.querySelector('svg')?.getAttribute('viewBox')?.split(' ').map(Number);
     const space = region ? parseFloat(getComputedStyle(region).maxHeight) || globalThis.innerHeight * .72 : 0;
     after = region && view?.[2] ? Math.max(FIT_ZOOM_FLOOR, Math.min(1, Math.floor(space / (region.clientWidth * view[3] / view[2]) * 100) / 100)) : 1;
   }
-  zooms.set(location.id, after); renderKeepingPosition(api, after / before);
+  zooms.set(key, after); renderKeepingPosition(api, after / before);
   if (globalThis.document?.querySelector?.(`.bl-zoom [data-action="layout:${action}"]`)?.disabled) focusLater(`.bl-zoom [data-action="layout:${action === 'zoom-in' ? 'zoom-out' : 'zoom-in'}"]`);
 }
 // What the page offers while it follows the story. A button drawn for an
@@ -477,8 +579,9 @@ function storyAction(action, el, api) {
   const story = trackStory(api.state);
   const shown = (() => {
     const browsed = browsing && story.buildings.find(item => item.key === browsing);
-    return browsed || (story.place.status === 'inside' ? story.place.building : null);
+    return browsed || (story.place.status === 'inside' ? story.place.building : openAt(story));
   })();
+  if (action.startsWith('view-')) { pickView(action.slice(5), story, shown && story.plan(shown)); renderKeepingPosition(api); focusLater(`.bl-view [data-action="layout:${action}"]`); return true; }
   if (ZOOMS.includes(action) || action === 'room-select' || action === 'floor') {
     const plan = story.plan(shown);
     if (!plan || plan.location.id !== el.dataset.locationId) { api.render(); return true; }
@@ -491,7 +594,7 @@ function storyAction(action, el, api) {
         renderKeepingPosition(api);
       }
     } else if (action === 'floor') pickFloor(api, plan.location, el, placeStamp(story));
-    else zoomPlan(api, action, plan.location);
+    else zoomPlan(api, action, plan.location, ['room', 'grounds'].find(kind => globalThis.document?.querySelector?.(`.bl-workspace .bd-building-diagram.is-${kind}`)) ?? '');
     return true;
   }
   if (!action.startsWith('track-')) return true;
@@ -500,7 +603,9 @@ function storyAction(action, el, api) {
   const building = story.buildings.find(item => item.key === el.dataset.building);
   if (!building) { api.render(); return true; }
   if (action === 'track-view') { browsing = building.key === story.place.building?.key && story.place.status === 'inside' ? '' : building.key; api.render(); return true; }
-  const saved = getBuildingLocations(api.state), existing = savedFor(building, saved);
+  const saved = getBuildingLocations(api.state), stored = savedFor(building, saved);
+  // What the page shows: the saved plan with what the story said since.
+  const existing = stored && (story.plan(building)?.location ?? stored);
   const keep = (locations, message) => {
     api.state.values['buildingLayout.locations'] = normalizeBuildingLocations(locations, { strict: true });
     api.state.values['buildingLayout.scene'] = normalizeBuildingScene(getBuildingScene(api.state), api.state.values['buildingLayout.locations']);
@@ -509,8 +614,8 @@ function storyAction(action, el, api) {
   if (action === 'track-save') {
     if (existing) { api.render(); return true; }
     if (saved.length >= BUILDING_LIMITS.locations) throw new TypeError(`You can keep up to ${BUILDING_LIMITS.locations} saved buildings. Remove one under Edit saved layouts first.`);
-    const sketch = sketchBuilding(building, unique('building', saved));
-    sketch.description = 'Started from the rooms the story visited. Edit it to match the building.';
+    const sketch = { ...sketchBuilding(building, unique('building', saved)), edited: false };
+    sketch.description = `${STARTED} Edit it to match the building.`;
     keep([...saved, sketch], `${sketch.name} is saved. Use Edit this layout to move and resize its rooms.`);
     return true;
   }
@@ -520,7 +625,7 @@ function storyAction(action, el, api) {
       api.modal({ title: `Redraw ${existing.name}?`, body: `<p>This draws <strong>${esc(existing.name)}</strong> again with hallways, doors, windows and furniture. Its rooms stay; their sizes and positions change, and anything you placed is replaced.</p>`, footer: cancel + trackButton('Redraw', 'track-redraw-confirm', story, `data-building="${esc(building.key)}"`, 'btn btn-primary') });
       return true;
     }
-    const next = redrawBuilding(existing, building.rooms.map(room => ({ name: room.name, level: room.level })));
+    const next = redrawBuilding(existing, building.rooms);
     api.closeModal();
     keep(saved.map(item => item.id === existing.id ? next : item), `${existing.name} is redrawn.`);
     return true;
@@ -529,6 +634,7 @@ function storyAction(action, el, api) {
     const room = story.place.status === 'inside' && story.place.building === building ? savedRoomFor(existing, story.place.room) : null;
     const start = room || existing.rooms[0];
     const user = { id: 'self', name: '{user}', kind: 'user', color: '#6EA8F5', roomId: start.id, x: start.width / 2, y: start.height / 2 };
+    if (JSON.stringify(existing) !== JSON.stringify(stored)) { saved.splice(saved.indexOf(stored), 1, structuredClone(existing)); api.state.values['buildingLayout.locations'] = normalizeBuildingLocations(saved, { strict: true }); }
     const scene = normalizeBuildingScene({ mode: 'inside', locationId: existing.id, roomId: start.id, occupants: [user] }, saved);
     api.state.values['buildingLayout.scene'] = settleOccupants(existing, scene, { [user.id]: { avoidFurniture: true } }).scene;
     savedLayoutEditor = true; editing.add(existing.id); selectedRooms.set(existing.id, start.id); contextVersion++; importRequest++;
@@ -539,7 +645,7 @@ function storyAction(action, el, api) {
     if (!rooms.length) { api.render(); return true; }
     if (existing.rooms.length + rooms.length > BUILDING_LIMITS.rooms) throw new TypeError(`A saved building can hold ${BUILDING_LIMITS.rooms} rooms. Remove a room from ${existing.name} first.`);
     let next = existing;
-    for (const room of rooms) next = addRoomTo(next, room.name, room.level);
+    for (const room of rooms) next = addRoomTo(next, room.name, room.level, secretBeside(building.rooms, room)?.name);
     keep(saved.map(item => item.id === existing.id ? next : item), rooms.length === 1 ? `${rooms[0].name} added to ${existing.name}. Move or resize it under Edit this layout.` : `${rooms.length} rooms added to ${existing.name}. Move or resize them under Edit this layout.`);
     return true;
   }
@@ -633,7 +739,9 @@ export async function handleBuildingAction(name, el, api) {
     else if (action === 'room-save') {
       const checked = checkedForm(api, el, 'room'); if (!checked.location) return true;
       const form = checked.form, next = clone(checked.location), id = form.dataset.id || unique('room', next.rooms);
-      const record = { id, name: read(form, 'name'), x: numeric(form, 'x'), y: numeric(form, 'y'), width: numeric(form, 'width'), height: numeric(form, 'height'), kind: read(form, 'kind') || 'room', floor: read(form, 'floor') || 'auto', level: Number(read(form, 'level')) || 1, ...(read(form, 'explored') === 'no' ? { unexplored: true } : {}) };
+      const was = next.rooms.find(item => item.id === id), [kind, at] = (read(form, 'shape') || 'rectangle').split('/');
+      const kept = Object.fromEntries(Object.entries(was ?? {}).filter(([name]) => ['own', 'told', 'gone', 'tone'].includes(name)));
+      const record = { ...kept, ...(kind === 'rectangle' ? {} : { shape: { kind, ...(at ? { at } : {}) } }), id, name: read(form, 'name'), x: numeric(form, 'x'), y: numeric(form, 'y'), width: numeric(form, 'width'), height: numeric(form, 'height'), kind: read(form, 'kind') || 'room', floor: read(form, 'floor') || 'auto', level: Number(read(form, 'level')) || 1, ...(read(form, 'explored') === 'no' ? { unexplored: true } : {}) };
       if (form.dataset.id && !next.rooms.some(item => item.id === id)) throw new TypeError('That room was removed.');
       next.rooms = form.dataset.id ? next.rooms.map(item => item.id === id ? record : item) : [...next.rooms, record];
       const moved = commitLocation(api, checked.location, next); if (moved) { selectedRooms.set(location.id, id); floors.delete(location.id); finish(api, 'Room saved.' + movedNote(moved)); }
@@ -659,7 +767,7 @@ export async function handleBuildingAction(name, el, api) {
       const { form } = checked, next = clone(checked.location), id = form.dataset.id || unique('furniture', next.furniture);
       if (form.dataset.id && !next.furniture.some(item => item.id === id)) throw new TypeError('That furnishing was removed.');
       const record = { id, name: read(form, 'name') || furnitureLabel(read(form, 'type')), roomId: read(form, 'roomId'), type: read(form, 'type'), x: numeric(form, 'x'), y: numeric(form, 'y'), width: numeric(form, 'width'), height: numeric(form, 'height'), rotation: numeric(form, 'rotation') };
-      next.furniture = form.dataset.id ? next.furniture.map(item => item.id === id ? record : item) : [...next.furniture, record];
+      next.furniture = form.dataset.id ? next.furniture.map(item => item.id === id ? { ...item, ...record } : item) : [...next.furniture, record];
       const moved = commitLocation(api, checked.location, next); if (moved) { selectedRooms.set(location.id, record.roomId); finish(api, 'Furniture saved.' + movedNote(moved)); }
     } else if (action === 'opening-new') openOpeningEditor(api, location, null, el.dataset.roomId);
     else if (action === 'opening-edit') { if (Date.now() < suppressClickUntil) return true; const item = location.openings.find(item => item.id === el.dataset.id); if (item) openOpeningEditor(api, location, item); }
@@ -667,7 +775,8 @@ export async function handleBuildingAction(name, el, api) {
       const checked = checkedForm(api, el, 'opening'); if (!checked.location) return true;
       const { form } = checked, next = clone(checked.location), id = form.dataset.id || unique('opening', next.openings);
       if (form.dataset.id && !next.openings.some(item => item.id === id)) throw new TypeError('That opening was removed.');
-      const record = { id, roomId: read(form, 'roomId'), type: read(form, 'type'), wall: read(form, 'wall'), offset: numeric(form, 'offset'), width: numeric(form, 'width') };
+      const record = { id, roomId: read(form, 'roomId'), type: read(form, 'type'), wall: read(form, 'wall'), offset: numeric(form, 'offset'), width: numeric(form, 'width') }, was = next.openings.find(item => item.id === id);
+      if (was?.note && was.type === record.type) record.note = was.note;
       next.openings = form.dataset.id ? next.openings.map(item => item.id === id ? record : item) : [...next.openings, record];
       const moved = commitLocation(api, checked.location, next); if (moved) { selectedRooms.set(location.id, record.roomId); finish(api, 'Opening saved.' + movedNote(moved)); }
     } else if (action === 'person-new') openPersonEditor(api, location);

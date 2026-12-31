@@ -55,6 +55,21 @@ body[data-view="layout"] .page-heading-layout p{font-size:1rem;line-height:1.65;
 .bl-person-marker.is-pair{font-size:.75rem;letter-spacing:0}
 .bl-person-row.is-highlighted{background:#f0c98e14;border-color:#f0c98e66}
 .bl-zoom-fit{padding:0 8px}
+.bl-view{display:inline-flex;flex-wrap:wrap;max-width:100%;box-sizing:border-box;gap:2px;border:1px solid #abc2d526;background:#071c2b4d;border-radius:8px;padding:2px}
+.bl-view-option{color:#b8cdd9;font-size:.8125rem;line-height:1.5;min-height:29px;padding:4px 11px;border-radius:6px}
+.bl-view-option:hover{background:#d2dfec0f}
+.bl-view-option[aria-pressed="true"]{background:#d8b88726;color:#f6e3bd;font-weight:600}
+.bl-view-option:focus-visible{outline:2px solid #efd49b;outline-offset:2px}
+.bl-room-about p{margin:0 0 9px;font-size:.875rem;line-height:1.6;color:#c4d5de}
+.bl-room-about p>span{display:block;color:#d8b887;font-size:.75rem;line-height:1.6}
+.bl-room-about .bl-room-size{color:#a9bfce;font-size:.8125rem}
+ul.bl-room-things,.bl-room-things ul{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:5px}
+.bl-room-things li{border:1px solid #dce6ef1f;border-radius:6px;padding:2px 8px;font-size:.8125rem;line-height:1.6;color:#d5e1e8}
+.bl-room-things li+li{margin-top:0}
+.bl-room-things li small{margin-left:6px;color:#d8b887;font-size:.75rem}
+.bl-room-things summary{cursor:pointer;color:#a9bfce;font-size:.8125rem;line-height:1.6}
+.bl-room-things summary:focus-visible{outline:2px solid #efd49b;outline-offset:2px}
+.bl-room-things[open] summary{margin-bottom:7px}
 .bl-person-copy{display:block;min-width:0;flex:1}
 .bl-person-copy strong{display:block;font-size:.9375rem;font-weight:600;color:#e0e8ec;line-height:1.4;overflow-wrap:anywhere}
 .bl-person-copy small{display:block;font-size:.8125rem;color:#91aebf;line-height:1.5;margin-top:2px;overflow-wrap:anywhere}
@@ -214,12 +229,17 @@ body[data-view="layout"] .page-heading-layout p{font-size:1rem;line-height:1.65;
 .bl-panel .bl-floor{min-height:32px;padding:4px 11px;font-size:.8125rem}
 .bl-panel .bd-scroll-region{max-height:none;background:#0d1922}
 .bl-panel .bd-floorplan{max-height:min(56vh,620px)}
+/* The building in its ground is drawn to the panel's width and scrolled, so its names can be read. */
+.bl-panel .is-grounds .bd-scroll-region{max-height:min(56vh,620px)}
+.bl-panel .is-grounds .bd-floorplan{max-height:none}
 .bl-panel-side .bl-person-list{max-height:none}
 .bl-panel .bd-plan-key{padding:11px 14px;gap:7px 18px}
 .bl-panel .bd-plan-key>span{font-size:.8125rem}
 .bl-panel .bd-plan-help{display:none}
 .bl-panel-picked{padding:10px 14px;border-top:1px solid #dce6ef18;font-size:.875rem;line-height:1.55;color:#c4d5de}
 .bl-panel-picked strong{color:#f0d79e}
+.bl-panel-tools{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.bl-panel .bl-room-about{padding:11px 14px 6px;border-top:1px solid #dce6ef18}
 .bl-panel-side{min-width:0;border:1px solid #dce6ef22;border-radius:10px;background:#0c1a26}
 .bl-panel-side .bl-inspector-section{padding:13px 14px}
 .bl-panel-side .bl-inspector-section+.bl-inspector-section{border-left:0;border-top:1px solid #dce6ef18}

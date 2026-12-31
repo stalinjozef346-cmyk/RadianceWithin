@@ -5,8 +5,10 @@ import assert from 'node:assert/strict';
 import { sketchBuilding, addRoomTo, redrawBuilding, furnishEmptyRooms, sketchRoomId } from '../extension/ui/building-track.js';
 import { placePeople, otherRoom } from '../extension/ui/building-people.js';
 import { roomType, floorFor, openingsAround, furnishRoom } from '../extension/ui/building-furnish.js';
+import { pieceOf } from '../extension/ui/building-pieces.js';
 import { FURNITURE_TYPES, FLOOR_TYPES, normalizeBuildingLocations, levelOf, levelsOf, levelName } from '../extension/ui/building-model.js';
 import { readFloor, assignFloors, blueprintFor } from '../extension/ui/building-floors.js';
+import { isPart } from '../extension/ui/building-plans.js';
 import { furnitureArt, furnitureBody, floorPattern } from '../extension/ui/building-art.js';
 import { renderBuildingDiagram } from '../extension/ui/building-diagram.js';
 
@@ -19,10 +21,10 @@ const meet = (a, b, slack = 0) => a.x < b.right - slack && a.right > b.x + slack
 
 function checkPlan(location) {
   assert.deepEqual(normalizeBuildingLocations([location], { strict: true })[0], location, 'valid saved geometry');
-  const solid = location.furniture.filter(item => item.type !== 'rug');
+  const solid = location.furniture.filter(item => !pieceOf(item.type).flat && !['hang', 'top'].includes(pieceOf(item.type).where));
   for (const [index, a] of solid.entries()) for (const b of solid.slice(index + 1)) {
     if (a.roomId !== b.roomId) continue;
-    const pair = [a.type, b.type], tucked = pair.includes('chair') && (pair.includes('table') || pair.includes('desk'));
+    const pair = [a.type, b.type], tucked = (pair.includes('chair') || pair.includes('stool')) && (pair.includes('table') || pair.includes('desk'));
     assert.ok(!meet(rect(location, a), rect(location, b), tucked ? .25 : 0), `${a.name} and ${b.name} overlap in ${location.rooms.find(room => room.id === a.roomId).name}`);
   }
   for (const room of location.rooms) {
@@ -84,7 +86,7 @@ test('a hallway the story names is the hallway drawn, and the same story draws t
   const location = plan('Roswaal Mansion', ['Guest Room', 'East Corridor', 'Kitchen']);
   const hall = roomOf(location, 'East Corridor');
   assert.equal(hall.kind, 'hall');
-  assert.equal(location.rooms.filter(room => room.kind === 'hall' && levelOf(room) === levelOf(hall) && roomType(room.name, 'hall') !== 'stairs').length, 1);
+  assert.equal(location.rooms.filter(room => room.kind === 'hall' && levelOf(room) === levelOf(hall) && roomType(room.name, 'hall') !== 'stairs' && !isPart(room)).length, 1);
   assert.equal(sketchRoomId(location, { name: 'East Corridor' }), hall.id);
   assert.deepEqual(location, plan('Roswaal Mansion', ['Guest Room', 'East Corridor', 'Kitchen']));
   checkPlan(plan('Roswaal Mansion', ['Hallway']));
@@ -139,7 +141,7 @@ test('people stand on the floor, not on furniture or against the back wall', () 
     assert.equal(left.length, 0);
     for (const person of drawn) {
       if (name !== 'Landing') assert.ok(person.y >= 1.4, `${person.name} is clear of the wall in ${name}`);
-      for (const item of location.furniture.filter(entry => entry.roomId === roomId && entry.type !== 'rug' && !(name === 'Landing' && entry.type === 'stairs'))) assert.ok(person.x < item.x || person.x > item.x + item.width || person.y < item.y || person.y > item.y + item.height, `${person.name} stands on the ${item.name} in ${name}`);
+      for (const item of location.furniture.filter(entry => entry.roomId === roomId && !['rug', 'debris'].includes(entry.type) && !(name === 'Landing' && entry.type === 'stairs'))) assert.ok(person.x < item.x || person.x > item.x + item.width || person.y < item.y || person.y > item.y + item.height, `${person.name} stands on the ${item.name} in ${name}`);
     }
   }
 });
@@ -233,7 +235,7 @@ test('people stand where the World State puts them', () => {
   const you = at('you', [], 'Sitting upright in the guest bed');
   assert.ok(you.x > bed.x && you.x < bed.x + bed.width && you.y > bed.y && you.y < bed.y + bed.height, 'in the bed');
   const door = openingsAround(location, room).find(item => item.type === 'door'), rem = at('Rem', [{ name: 'Rem', position: 'Standing by the door, facing the bed' }], '');
-  assert.ok(Math.hypot(rem.x - (door.offset + door.width / 2), rem.y - room.height) < 3, 'by the door');
+  assert.ok(Math.hypot(rem.x - (door.offset + door.width / 2), rem.y - (door.wall === 'north' ? 0 : room.height)) < 3, 'by the door');
   // Someone the World State says is in another room is drawn there; you never are.
   const ram = at('Ram', [{ name: 'Ram', position: 'Reading in the Forbidden Library' }], 'Thinking of the Forbidden Library');
   assert.equal(ram.roomId, roomOf(location, 'Forbidden Library').id);
@@ -246,7 +248,7 @@ test('people stand where the World State puts them', () => {
   // Guests sit on the chairs, the ones beside each other next to each other.
   const home = plan('Roswaal Mansion', ['Dining Room']), dining = roomOf(home, 'Dining Room'), chairs = home.furniture.filter(item => item.roomId === dining.id && item.type === 'chair');
   const seated = placePeople(home, dining.id, [{ name: 'Emilia', position: 'Seated beside Subaru halfway down the dining table' }, { name: 'Rem', position: 'Standing by the dining table' }], () => '', { name: 'Subaru', position: 'Seated beside Emilia at the long dining table' }).drawn;
-  const onChair = person => chairs.some(item => Math.abs(item.x + item.width / 2 - person.x) < .01 && Math.abs(item.y + item.height / 2 - person.y) < .01);
+  const onChair = person => chairs.some(item => Math.abs(item.x + item.width / 2 - person.x) < .7 && Math.abs(item.y + item.height / 2 - person.y) < .7);
   assert.deepEqual(seated.map(onChair), [true, true, false]);
   assert.ok(Math.hypot(seated[0].x - seated[1].x, seated[0].y - seated[1].y) < 3.5);
 });

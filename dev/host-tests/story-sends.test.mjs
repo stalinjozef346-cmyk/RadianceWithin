@@ -16,6 +16,7 @@ import { attachFamily } from '../extension/native-family.js';
 import { attachReputation } from '../extension/native-reputation.js';
 import { attachRivals } from '../extension/native-rivals.js';
 import { attachRelations } from '../extension/native-relations.js';
+import { attachRooms } from '../extension/native-rooms.js';
 import { attachSeeds } from '../extension/native-seeds.js';
 import { attachNotebook } from '../extension/native-notebook.js';
 import { attachLanguage } from '../extension/native-language.js';
@@ -25,7 +26,7 @@ import { attachDialoguePrompt } from '../extension/native-dialogue.js';
 import { attachScene } from '../extension/native-scene.js';
 
 const ATTACH = [attachWorld, attachBonds, attachAbilities, attachBody, attachQuests, attachFamily, attachReputation, attachRivals, attachRelations,
-  attachSeeds, attachNotebook, attachLanguage, attachSounds, attachWriting, attachDialoguePrompt, attachScene];
+  attachSeeds, attachRooms, attachNotebook, attachLanguage, attachSounds, attachWriting, attachDialoguePrompt, attachScene];
 const NAMES = ['GENERATION_STARTED', 'GENERATION_STOPPED', 'GENERATION_ENDED', 'CHAT_COMPLETION_SETTINGS_READY', 'CHAT_CHANGED', 'CHAT_LOADED', 'CHAT_DELETED', 'GROUP_CHAT_DELETED', 'CHAT_RENAMED', 'PERSONA_CHANGED'];
 const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
 const HABIT = '*She raises an eyebrow.* "Wait, the gate?" *Her breath hitches.*';

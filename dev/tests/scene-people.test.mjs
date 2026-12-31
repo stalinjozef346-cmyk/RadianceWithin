@@ -63,8 +63,8 @@ test('whoever the reply does not speak of stays behind when the story moves', ()
 });
 
 test('the same place in other words moves nobody', () => {
-  for (const [a, b] of [['Copper Lantern Inn', 'Common room, Copper Lantern Inn'], ['Common room, Copper Lantern Inn, Royal Capital', 'Common room by the hearth, The Copper Lantern Inn'], ['Tavern', 'tavern.']]) assert.equal(samePlace(a, b), true, `${a} / ${b}`);
-  for (const [a, b] of [['Common room, Copper Lantern Inn', 'Cellar, Copper Lantern Inn'], ['Copper Lantern Inn', 'Street outside the Copper Lantern Inn'], ['Bedroom, Inn', 'Master bedroom, Roswaal Mansion']]) assert.equal(samePlace(a, b), false, `${a} / ${b}`);
+  for (const [a, b] of [['Copper Lantern Inn', 'Common room, Copper Lantern Inn'], ['Common room, Copper Lantern Inn, Royal Capital', 'Common room by the hearth, The Copper Lantern Inn'], ['Tavern', 'tavern.'], ['Alley, behind the Copper Lantern Inn', 'Alley, near the market'], ['Behind the bar', 'Behind the bar, Copper Lantern Inn']]) assert.equal(samePlace(a, b), true, `${a} / ${b}`);
+  for (const [a, b] of [['Common room, Copper Lantern Inn', 'Cellar, Copper Lantern Inn'], ['Copper Lantern Inn', 'Street outside the Copper Lantern Inn'], ['Bedroom, Inn', 'Master bedroom, Roswaal Mansion'], ["Roswaal's Study, Roswaal Mansion", "Hidden Chamber, Roswaal Mansion, behind Roswaal's Study"]]) assert.equal(samePlace(a, b), false, `${a} / ${b}`);
   const view = world(chatOf(reply('One.', 'Loc: Copper Lantern Inn\nHalden.Position: by the door'), reply('You sit.', 'Loc: Common room, Copper Lantern Inn')));
   assert.deepEqual([here(view), view.cast[0].position], [['Halden'], 'by the door']);
 });

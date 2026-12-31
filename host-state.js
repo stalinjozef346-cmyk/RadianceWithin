@@ -39,7 +39,7 @@ function validateState(value) {
 export function openWorkspace({key, storage, rawStorage = storage, isCurrent, hasChat = true, sharing, setSharing, dock, setDock, summaries, setSummaries, nextChat, continueChat, parseForFrame = JSON.parse, readPresetName, readPresetMode, readReleaseStatus,
   readStoryUpdates, requestStoryUpdate,
   lookupFamilyCards,
-  currentSpeaker, inspectDialogue, didSave, queuePublicContext, publicContextStatus, readNotebook, readWorldState, readWorldChanges, readBonds, readAbilities, readReputation, readRivals, readFamily, readRelations, readSeeds, readBody, readQuests, readColors, readBlocks, readWriting, useRelease, presetEdited, readActiveLore, dev, freshState, closeWorkspace}) {
+  currentSpeaker, inspectDialogue, didSave, queuePublicContext, publicContextStatus, readNotebook, readWorldState, readWorldChanges, readBonds, readAbilities, readReputation, readRivals, readFamily, readRelations, readSeeds, readRooms, readBody, readQuests, readColors, readBlocks, readWriting, useRelease, presetEdited, readActiveLore, dev, freshState, closeWorkspace}) {
   let previous;
   let read = false;
   let damaged = false;
@@ -143,6 +143,10 @@ export function openWorkspace({key, storage, rawStorage = storage, isCurrent, ha
     readRelations() {
       assertCurrent();
       return parseForFrame(JSON.stringify(readRelations?.() ?? null));
+    },
+    readRooms() {
+      assertCurrent();
+      return parseForFrame(JSON.stringify(readRooms?.() ?? null));
     },
     readSeeds() {
       assertCurrent();

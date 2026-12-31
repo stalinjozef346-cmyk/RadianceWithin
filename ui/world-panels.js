@@ -138,9 +138,11 @@ export function worldPlaces(state) {
   const latest = history.at(-1)?.value === view.scene.location ? history.at(-1).index : null, was = off.has('position') || off.has('location') ? () => ({}) : earlierPositions(replies, view.scene.location);
   return {
     tracking: state.nativeMode === true && tracking(state), requested: order(state).includes('world'), locationOff: off.has('location'),
-    location: off.has('location') ? '' : view.scene.location || '', latest, history,
+    location: off.has('location') ? '' : view.scene.location || '', latest, history, sky: ['weather', 'season'].filter(part => !off.has(part)).map(part => view.scene[part] || '').join(' ').trim(),
     // What a part that is switched off last held says nothing about now.
     cast: off.has('cast') ? [] : presentOf(view).map(person => ({ name: person.name, position: off.has('position') ? '' : person.position || '', ...was(who => sameName(who, person.name), person.position) })),
+    // People the story knows who are not in the scene.
+    away: off.has('cast') ? [] : view.cast.filter(person => !person.present).map(person => person.name),
     user: userName(state), userPosition: off.has('player') || off.has('position') ? '' : view.player?.position || '', userWas: off.has('player') ? [] : was(who => isPlayerName(who, [userName(state), ...(Array.isArray(state.host?.worldState?.aliases) ? state.host.worldState.aliases : [])].filter(Boolean)), view.player?.position).was ?? [],
   };
 }

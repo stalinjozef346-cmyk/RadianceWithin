@@ -1058,7 +1058,11 @@ const FLOOR = /\b(?:floor|storey|story|level)\b/i;
 const RIDE = /\b(?:carriage|coach|wagon|cart|car|van|taxi|train|bus|ship|boat|airship|ferry|plane)\b/i;
 const placeWords = text => words(text).filter(word => !PLACE_FILLER.has(word));
 const holds = (a, b) => b.length > 0 && b.every(word => a.includes(word));
-export function samePlace(a, b) {
+// "Hidden Chamber, behind the Study" is not the Study.
+const BESIDE = /^\s*(?:just\s+)?(?:behind|beside|next to|near|off|adjacent to|adjoining|opposite|across from|above|below|beneath|under)\b/i;
+const itself = text => { const parts = String(text ?? '').split(/(?=[,;–—])/), own = parts.filter((part, index) => !index || !BESIDE.test(part.slice(1))); return own.length < parts.length && placeWords(own[0]).length ? own.join('') : text; };
+export function samePlace(one, two) {
+  const [a, b] = [one, two].map(itself);
   const [x, y] = [a, b].map(placeWords);
   if (!x.length || !y.length) return true;
   if (OUTDOORS.test(a) !== OUTDOORS.test(b) && !(RIDE.test(a) && RIDE.test(b))) return false;
@@ -1118,7 +1122,8 @@ function speaksOf(reply, person, playerWords) {
 }
 // A reply that says the player went alone, and one that says the company came along.
 const ALONE = /\b(?:alone|by yourself|on your own|sol[oa]|seule?|allein|sozinh[oa]|sam[ao]? jeden)\b|(?<!\p{L})один(?!\p{L})|(?<!\p{L})одна(?!\p{L})|一人で|独自|獨自|혼자/iu;
-const TOGETHER = /\b(?:the others|the rest of (?:them|the)|all of you|you all|the (?:whole )?(?:group|party) (?:\p{L}+)|both of them|the (?:two|three|four|five|six) of (?:you|them))\b/iu;
+// ("one envelope lies apart from the others" is no company)
+const TOGETHER = /\b(?:(?<!\b(?:from|than|of|among|amongst|like|unlike|between)\s)the others|the rest of (?:them|the)|all of you|you all|the (?:whole )?(?:group|party) (?:\p{L}+)|both of them|the (?:two|three|four|five|six) of (?:you|them))\b/iu;
 const COMPANY = { both: 2, two: 2, three: 3, four: 4, five: 5, six: 6 };
 // "The bedroom is quiet around the three of you", which then speaks of two people, means those two
 // (spoken: how many it speaks of), and nobody else came along.

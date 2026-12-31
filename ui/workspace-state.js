@@ -9,6 +9,7 @@ import { currencyDefaults, normalizeCurrencies } from './world-currency.js';
 import { BODY_KEY, bodyDefaults, normalizeBodyValue, unassessedBodyRecords } from './body-state-model.js';
 import { familyDefaults, normalizeFamilyBots } from './family-model.js';
 import { buildingDefaults, normalizeBuildingLocations, normalizeBuildingScene } from './building-model.js';
+import { ROOMS_KEY, normalizeRooms } from './rooms-model.js';
 import { reputationDefaults, normalizeReputationAudiences, normalizeReputationRecords } from './reputation-model.js';
 import { normalizeTurns } from './infamy.js';
 import { FAME_KEY, fameDefaults } from './reputation-tracking.js';
@@ -49,6 +50,7 @@ const FAME_TAGS = new Set(['fame_update', 'player_reputation']);
 const RIVALS_TAGS = new Set(['rivals_update', 'current_rivals']);
 const FAMILY_TAGS = new Set(['family_update', 'current_family']);
 const RELATIONS_TAGS = new Set(['relations_update', 'current_relations']);
+const ROOMS_TAGS = new Set(['room_update', 'current_room', 'known_room']);
 // And quest tracking.
 const QUESTS_TAGS = new Set(['quests_update', 'current_quests']);
 // And Planted Seeds.
@@ -286,6 +288,7 @@ function normalizeArray(value, key, strict, nativeMode) {
   if (key === 'reputation.audiences') return normalizeReputationAudiences(value, { strict });
   if (key === 'world.currencies') return normalizeCurrencies(value, { strict });
   if (key === 'buildingLayout.locations') return normalizeBuildingLocations(value, { strict });
+  if (key === 'buildingLayout.rooms') return normalizeRooms(value);
   if (key === 'familyTree.bots') return normalizeFamilyBots(value, { strict });
   if (['bodyState.regions', 'bodyState.organs', 'bodyState.trackers', 'bodyState.armor'].includes(key)) return normalizeBodyValue(value, key, { strict, nativeMode });
   if (key === 'dialogueColors.assignments') return normalizeColorAssignments(value, strict);
@@ -371,7 +374,7 @@ export function validateValues(values, { strict = true, nativeMode = false } = {
       && ((/^gold$/i.test(item.label.trim()) && item.type === 'number') || (/^inventory$/i.test(item.label.trim()) && item.type === 'list')))) };
   }
   // Bonds tracking, and later Abilities and Planted Seeds, arrive once: a custom block that used one of their tags is renamed.
-  for (const [marker, reserved] of [['bonds.people', BONDS_TAGS], ['abilities.items', ABILITIES_TAGS], ['seeds.items', SEEDS_TAGS], ['questState.absorbed', QUESTS_TAGS], ['reputation.absorbed', FAME_TAGS], ['rivalState.absorbed', RIVALS_TAGS], ['familyTree.absorbed', FAMILY_TAGS], ['npcRelations.absorbed', RELATIONS_TAGS]]) {
+  for (const [marker, reserved] of [['bonds.people', BONDS_TAGS], ['abilities.items', ABILITIES_TAGS], ['seeds.items', SEEDS_TAGS], ['questState.absorbed', QUESTS_TAGS], ['reputation.absorbed', FAME_TAGS], ['rivalState.absorbed', RIVALS_TAGS], ['familyTree.absorbed', FAMILY_TAGS], ['npcRelations.absorbed', RELATIONS_TAGS], ['buildingLayout.rooms', ROOMS_TAGS]]) {
   if (!own(values, marker) && Array.isArray(values['blockStack.custom'])) {
     const tags = new Set(values['blockStack.custom'].map(block => String(isRecord(block) ? block.tag : '').toLowerCase()));
     values = { ...values, 'blockStack.custom': values['blockStack.custom'].map(block => {
@@ -484,6 +487,7 @@ export function validateValues(values, { strict = true, nativeMode = false } = {
     clean['bodyState.tailIndex'] = -1;
   }
   clean['seeds.absorbed'] = clean['seeds.absorbed'].filter(key => SEEDS_KEY.test(key));
+  clean['buildingLayout.absorbed'] = clean['buildingLayout.absorbed'].filter(key => ROOMS_KEY.test(key));
   clean['seeds.tailKeys'] = clean['seeds.tailKeys'].filter(key => SEEDS_KEY.test(key)).slice(-16);
   if (!Number.isSafeInteger(clean['seeds.tailIndex']) || clean['seeds.tailIndex'] < -1) {
     invalid('seeds.tailIndex', 'a whole number of at least -1', strict);

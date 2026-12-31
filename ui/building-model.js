@@ -1,22 +1,15 @@
 // Saved schematic geometry and independent scene records. Reading the location
 // from the World State lives in building-track.js, which also sketches unsaved buildings.
 
+import { PIECES } from './building-pieces.js';
+import { groundOf, isObstacle } from './building-ways.js';
+import { SHAPE_KINDS, SHAPE_PLACES, boxInShape, cutsOf, insideShape, isOnWall, wallSpans } from './building-shapes.js';
+
 const metadata = entries => Object.freeze(entries.map(entry => Object.freeze(entry)));
-export const FURNITURE_TYPES = metadata([
-  { id: 'sofa', label: 'Sofa' }, { id: 'bed', label: 'Bed' },
-  { id: 'table', label: 'Table' }, { id: 'chair', label: 'Chair' },
-  { id: 'cabinet', label: 'Cabinet' }, { id: 'desk', label: 'Desk' },
-  { id: 'counter', label: 'Counter' }, { id: 'plant', label: 'Plant' },
-  { id: 'stairs', label: 'Stairs' }, { id: 'armchair', label: 'Armchair' },
-  { id: 'bookshelf', label: 'Bookshelf' }, { id: 'wardrobe', label: 'Wardrobe' },
-  { id: 'nightstand', label: 'Nightstand' }, { id: 'stove', label: 'Stove' },
-  { id: 'sink', label: 'Sink' }, { id: 'bath', label: 'Bath' },
-  { id: 'fireplace', label: 'Fireplace' }, { id: 'rug', label: 'Rug' },
-  { id: 'bench', label: 'Bench' }, { id: 'piano', label: 'Piano' },
-  { id: 'barrel', label: 'Barrel' }, { id: 'crate', label: 'Crate' },
-]);
-// People can stand on these; everything else is kept clear when people are placed.
-export const WALKABLE_FURNITURE = Object.freeze(new Set(['rug']));
+export const FURNITURE_TYPES = metadata(PIECES.map(({ id, label }) => ({ id, label })));
+// People can stand on what lies flat and under what hangs on a wall; everything else is kept
+// clear when people are placed.
+export const WALKABLE_FURNITURE = Object.freeze(new Set(PIECES.filter(item => item.flat || item.where === 'hang').map(item => item.id)));
 export const ROOM_KINDS = metadata([{ id: 'room', label: 'Room' }, { id: 'hall', label: 'Hallway' }]);
 export const FLOOR_TYPES = metadata([
   { id: 'wood', label: 'Wood' }, { id: 'carpet', label: 'Carpet' }, { id: 'tile', label: 'Tile' },
@@ -39,8 +32,8 @@ export function levelName(floor) {
   return `${level}${ending} floor`;
 }
 export const BUILDING_LIMITS = Object.freeze({
-  locations: 24, rooms: 40, openings: 120, furniture: 240, occupants: 60,
-  dimension: 100, minBuildingDimension: 2, minRoomDimension: 1,
+  locations: 24, rooms: 40, openings: 160, furniture: 640, occupants: 60,
+  dimension: 240, minBuildingDimension: 2, minRoomDimension: 1,
   minObjectDimension: 0.2, totalChars: 2000000,
 });
 export const LOCATION_PACK_FORMAT = 'radiance-building-layouts';
@@ -143,6 +136,8 @@ function normalizeLocation(item, at, strict) {
       if (floorTypes.has(room.floor)) result.floor = room.floor;
       else invalid(`${roomAt}: choose a supported floor.`, strict);
     }
+    // Optional: the color of its carpet, as the story gives it.
+    if (own(room, 'tone') && /^#[0-9A-F]{6}$/u.test(room.tone)) result.tone = room.tone;
     // Optional: which floor of the building the room is on, and whether the story has yet to see it.
     if (own(room, 'level') && room.level !== 1 && room.level !== null) {
       if (Number.isInteger(room.level) && room.level !== 0 && room.level >= LEVEL_RANGE.lowest && room.level <= LEVEL_RANGE.highest) result.level = room.level;
@@ -152,6 +147,15 @@ function normalizeLocation(item, at, strict) {
       if (room.unexplored === true) result.unexplored = true;
       else invalid(`${roomAt}: a room is either explored or not.`, strict);
     }
+    // Optional: a shape other than a rectangle, and the corner or wall it is about.
+    if (own(room, 'shape') && room.shape !== null && room.shape?.kind !== 'rectangle') {
+      if (isRecord(room.shape) && SHAPE_KINDS.includes(room.shape.kind) && (room.shape.at === undefined || SHAPE_PLACES.includes(room.shape.at))) result.shape = { kind: room.shape.kind, ...(room.shape.at ? { at: room.shape.at } : {}) };
+      else invalid(`${roomAt}: choose a supported room shape.`, strict);
+    }
+    // Set by hand (own), and the things of the story somebody took off the plan by hand.
+    if (room.own === true) result.own = true;
+    if (typeof room.told === 'string' && /^[0-9a-z]{1,12}$/.test(room.told)) result.told = room.told;
+    if (Array.isArray(room.gone)) { const gone = room.gone.filter(key => typeof key === 'string' && key).map(key => key.slice(0, 80)).slice(0, 60); if (gone.length) result.gone = gone; }
     if (!contained(result.x, result.y, result.width, result.height, { width, height })) {
       invalid(`${roomAt} must fit inside the building.`, strict); return null;
     }
@@ -177,6 +181,8 @@ function normalizeLocation(item, at, strict) {
       offset: number(opening.offset, 0, wallSize, the(openingAt, 'offset'), strict),
       width: number(opening.width, BUILDING_LIMITS.minObjectDimension, wallSize, the(openingAt, 'width'), strict),
     };
+    // What the story said of it: where a door leads, how a window looks.
+    if (typeof opening.note === 'string' && opening.note.trim()) result.note = opening.note.trim().slice(0, 120);
     if (!finite(result.offset, result.width)) return null;
     if (result.offset + result.width > wallSize + EPSILON) {
       invalid(`${openingAt}: the ${opening.type} must fit along the ${WALL_NAMES[opening.wall]} of ${room.name}.`, strict); return null;
@@ -199,13 +205,18 @@ function normalizeLocation(item, at, strict) {
       width: number(entry.width, BUILDING_LIMITS.minObjectDimension, room.width, the(entryAt, 'width'), strict),
       height: number(entry.height, BUILDING_LIMITS.minObjectDimension, room.height, `${entryAt}: the depth`, strict), rotation,
     };
+    // Which thing of the story it is, where that said it stands, whose it is, and whether it was set by hand.
+    for (const [name, max] of [['key', 80], ['place', 120], ['by', 80], ['note', 120]]) if (typeof entry[name] === 'string' && entry[name].trim()) result[name] = entry[name].trim().slice(0, max);
+    if (entry.left === true) result.left = true;
+    if (entry.own === true) result.own = true;
+    if (entry.decor === true) result.decor = true;
     if (!entryName || !finite(result.x, result.y, result.width, result.height)) return null;
     if (!contained(result.x, result.y, result.width, result.height, room)) {
       invalid(`${entryAt} must fit inside ${room.name}. Move or resize it first.`, strict); return null;
     }
     return result;
   });
-  return { id, name, description: textField(item, 'description', '', at, strict, 800), width, height, revision, rooms, openings, furniture };
+  return { id, name, description: textField(item, 'description', '', at, strict, 800), width, height, revision, ...(typeof item.edited === 'boolean' ? { edited: item.edited } : {}), rooms, openings, furniture };
 }
 
 export function normalizeBuildingLocations(value, { strict = false } = {}) {
@@ -298,13 +309,13 @@ export function normalizeBuildingScene(value, locations, { strict = false } = {}
   return { mode: 'inside', locationId: location.id, roomId: current.id, occupants };
 }
 
-// People are drawn as markers about 1.7 grid units across. New spots keep their
-// centres PERSON_SPACING apart and a unit in from the walls. A crowded room may
+// People are drawn true to size, one grid unit (half a meter) across. New spots keep their
+// centres PERSON_SPACING apart and some way in from the walls. A crowded room may
 // pack people down to MIN_PERSON_SPACING, where markers still do not cover each
 // other; past that the room is full. This holds across shared walls too.
-export const PERSON_SPACING = 2;
-export const MIN_PERSON_SPACING = 1.75;
-const WALL_CLEARANCE = 1, MIN_WALL_CLEARANCE = .9, FURNITURE_MARGIN = .3, SEARCH_STEP = .5, FINE_STEP = .25;
+export const PERSON_SPACING = 1.3;
+export const MIN_PERSON_SPACING = 1.02;
+const WALL_CLEARANCE = .75, MIN_WALL_CLEARANCE = .55, FURNITURE_MARGIN = .4, SEARCH_STEP = .5, FINE_STEP = .25;
 const round2 = value => Math.round(value * 100) / 100;
 const inset = (size, comfortable = true) => Math.min(comfortable ? WALL_CLEARANCE : MIN_WALL_CLEARANCE, size / 2);
 function absolute(location, person) {
@@ -320,10 +331,12 @@ function furnitureCheck(location, roomId) {
   let rooms = furnitureMemo.get(location.furniture);
   if (!rooms) furnitureMemo.set(location.furniture, rooms = new Map());
   if (!rooms.has(roomId)) {
-    const pieces = location.furniture.filter(item => item.roomId === roomId && !WALKABLE_FURNITURE.has(item.type)), seen = new Map();
+    const pieces = location.furniture.filter(item => item.roomId === roomId && !WALKABLE_FURNITURE.has(item.type)), seen = new Map(), room = location.rooms.find(item => item.id === roomId), ground = room && pieces.length ? groundOf(room) : null;
+    // Nobody stands where nobody can walk to.
+    for (const item of ground ? pieces : []) if (isObstacle(item.type)) ground.add(item.real ?? item);
     rooms.set(roomId, point => {
       const key = Math.round(point.x * 100) * 1e6 + Math.round(point.y * 100);
-      if (!seen.has(key)) seen.set(key, pieces.every(item => point.x < item.x - FURNITURE_MARGIN || point.x > item.x + item.width + FURNITURE_MARGIN || point.y < item.y - FURNITURE_MARGIN || point.y > item.y + item.height + FURNITURE_MARGIN));
+      if (!seen.has(key)) seen.set(key, pieces.every(item => point.x < item.x - FURNITURE_MARGIN || point.x > item.x + item.width + FURNITURE_MARGIN || point.y < item.y - FURNITURE_MARGIN || point.y > item.y + item.height + FURNITURE_MARGIN) && (!ground || ground.canReach(point.x, point.y)));
       return seen.get(key);
     });
   }
@@ -340,7 +353,8 @@ function hasOpenFloor(location, room) {
 const clearOfFurniture = (location, roomId, point) => furnitureCheck(location, roomId)(point);
 // The grid point nearest `start` that `accept`s, searched in square rings outward
 // so a free spot close by is found without scanning the whole room.
-function nearestSpot(room, start, accept, clearance, step) {
+function nearestSpot(room, start, fits, clearance, step) {
+  const accept = room.shape ? point => insideShape(room, point.x, point.y, clearance) && fits(point) : fits;
   const lowX = Math.min(clearance, room.width / 2), lowY = Math.min(clearance, room.height / 2);
   const highX = room.width - lowX, highY = room.height - lowY;
   const from = { x: Math.min(highX, Math.max(lowX, start.x)), y: Math.min(highY, Math.max(lowY, start.y)) };
@@ -372,6 +386,7 @@ export function findFreeSpot(location, roomId, target, others = [], { avoidFurni
   const spaced = gap => point => placed.every(other => Math.hypot(other.x - point.x, other.y - point.y) >= gap - EPSILON);
   const roomy = spaced(PERSON_SPACING), clear = furnitureCheck(location, room.id);
   const pick = (avoidFurniture && hasOpenFloor(location, room) && nearestSpot(room, start, point => clear(point) && roomy(point), WALL_CLEARANCE, SEARCH_STEP))
+    || (avoidFurniture && nearestSpot(room, start, point => clear(point) && spaced(MIN_PERSON_SPACING)(point), MIN_WALL_CLEARANCE, FINE_STEP))
     || nearestSpot(room, start, roomy, WALL_CLEARANCE, SEARCH_STEP)
     || nearestSpot(room, start, spaced(MIN_PERSON_SPACING), MIN_WALL_CLEARANCE, FINE_STEP);
   return pick ? { x: round2(pick.x), y: round2(pick.y) } : null;
@@ -385,7 +400,8 @@ function packedSpots(room, count) {
       return Array.from({ length: slots }, (_, index) => slots === 1 ? size / 2 : low + index * usable / (slots - 1));
     };
     const xs = axis(room.width), ys = axis(room.height);
-    if (xs.length * ys.length >= count) return ys.flatMap(y => xs.map(x => ({ x: round2(x), y: round2(y) })));
+    const spots = ys.flatMap(y => xs.map(x => ({ x: round2(x), y: round2(y) }))).filter(spot => insideShape(room, spot.x, spot.y, MIN_WALL_CLEARANCE));
+    if (spots.length >= count) return spots;
   }
   return null;
 }
@@ -404,7 +420,7 @@ export function settleOccupants(location, scene, movers = {}) {
     const avoidFurniture = moving(person) ? movers[person.id]?.avoidFurniture !== false : true;
     const comfortable = moving(person), mx = inset(room.width, comfortable), my = inset(room.height, comfortable), here = absolute(location, person);
     const gap = comfortable ? PERSON_SPACING : MIN_PERSON_SPACING;
-    const free = person.x >= mx - EPSILON && person.x <= room.width - mx + EPSILON && person.y >= my - EPSILON && person.y <= room.height - my + EPSILON
+    const free = person.x >= mx - EPSILON && person.x <= room.width - mx + EPSILON && person.y >= my - EPSILON && person.y <= room.height - my + EPSILON && insideShape(room, person.x, person.y, .3)
       && settled.every(other => { return apart(absolute(location, other), here) >= gap - EPSILON; })
       && (!moving(person) || !avoidFurniture || clearOfFurniture(location, room.id, person));
     let next = person;
@@ -453,7 +469,10 @@ export function placeFurniture(location, id, roomId, x, y) {
 // Resizes from the top-left corner, kept inside the room.
 export function resizeFurniture(location, id, width, height) {
   const { item, room } = furnishingAt(location, id), least = BUILDING_LIMITS.minObjectDimension;
-  return withFurnishing(location, id, { width: round2(within(width, least, room.width - item.x)), height: round2(within(height, least, room.height - item.y)) });
+  const w = round2(within(width, least, room.width - item.x)), h = round2(within(height, least, room.height - item.y));
+  // Up to the walls its shape adds, one way or both.
+  const [size] = [[w, h], [w, Math.min(h, item.height)], [Math.min(w, item.width), h], [Math.min(w, item.width), Math.min(h, item.height)]].filter(([a, b]) => boxInShape(room, { ...item, width: a, height: b }));
+  return withFurnishing(location, id, { width: size?.[0] ?? w, height: size?.[1] ?? h });
 }
 // Turns a quarter clockwise around its middle: the footprint turns with it.
 export function turnFurniture(location, id) {
@@ -465,12 +484,56 @@ export function turnFurniture(location, id) {
     x: round2(within(middle.x - width / 2, 0, room.width - width)), y: round2(within(middle.y - height / 2, 0, room.height - height)),
   });
 }
+// What a room's shape cuts off is not in the room. After an edit by hand, furniture that would stand
+// there steps to the nearest place inside, and doors and windows slide onto what is left of their
+// wall. before: the plan as it was; what the edit did not touch stays as it is.
+export function settleShapes(before, after) {
+  const next = clone(after), same = (a, b, names) => !!a && names.every(name => JSON.stringify(a[name] ?? null) === JSON.stringify(b[name] ?? null));
+  for (const room of next.rooms) {
+    if (!cutsOf(room).length) continue;
+    const kept = same(before?.rooms.find(item => item.id === room.id), room, ['width', 'height', 'shape', 'kind']), mine = next.furniture.filter(item => item.roomId === room.id);
+    const untouched = (list, item, names) => kept && same(list?.find(other => other.id === item.id), item, names);
+    // The largest first: the small ones find a place beside them.
+    for (const item of [...mine].sort((a, b) => b.width * b.height - a.width * a.height)) {
+      if (boxInShape(room, item) || untouched(before?.furniture, item, ['roomId', 'x', 'y', 'width', 'height'])) continue;
+      const solid = !WALKABLE_FURNITURE.has(item.type), blocked = spot => solid && mine.some(other => other !== item && !WALKABLE_FURNITURE.has(other.type) && intersects({ ...item, ...spot }, other));
+      const fits = (width, height) => {
+        const spots = [], steps = size => Array.from({ length: Math.floor(size / .25 + EPSILON) + 1 }, (_, n) => n * .25);
+        for (const x of steps(room.width - width)) for (const y of steps(room.height - height)) if (boxInShape(room, { x, y, width, height })) spots.push({ x, y, far: Math.hypot(x - item.x, y - item.y) });
+        spots.sort((a, b) => a.far - b.far);
+        return spots.find(spot => !blocked(spot)) ?? spots[0];
+      };
+      // A rug is laid smaller where the shape leaves it less floor.
+      const scale = [1, ...(solid ? [] : [.85, .7, .55, .4])].find(value => fits(item.width * value, item.height * value));
+      if (!scale) throw new TypeError(`${item.name} does not fit into ${room.name} as it is shaped. Make it smaller, or move it to another room first.`);
+      const spot = fits(item.width * scale, item.height * scale);
+      Object.assign(item, { x: spot.x, y: spot.y, width: round2(item.width * scale), height: round2(item.height * scale) });
+    }
+    const openings = next.openings.filter(item => item.roomId === room.id).sort((a, b) => Number(b.type === 'door') - Number(a.type === 'door'));
+    for (const opening of openings) {
+      if (isOnWall(room, opening) || untouched(before?.openings, opening, ['roomId', 'wall', 'offset', 'width'])) continue;
+      const others = openings.filter(item => item !== opening && item.wall === opening.wall && next.openings.includes(item));
+      let spot = null;
+      const spans = wallSpans(room, opening.wall), longest = Math.max(...spans.map(([from, to]) => to - from));
+      for (const width of [opening.width, 1.2].map(size => round2(Math.min(size, opening.width, longest)))) {
+        const spots = spans.filter(([from, to]) => to - from >= width - EPSILON).flatMap(([from, to]) => Array.from({ length: Math.floor((to - width - from) / .1 + EPSILON) + 1 }, (_, n) => round2(from + n * .1)).concat(round2(to - width))).sort((a, b) => Math.abs(a - opening.offset) - Math.abs(b - opening.offset));
+        const offset = spots.find(at => !others.some(item => intervalOverlap(item, { offset: at, width })));
+        if (offset !== undefined) { spot = { width, offset }; break; }
+      }
+      if (spot) Object.assign(opening, spot);
+      // No wall is left for it: a window goes with its wall, a door has to be moved first.
+      else if (opening.type === 'window') next.openings = next.openings.filter(item => item !== opening);
+      else throw new TypeError(`A door of ${room.name} has no wall left with this shape. Move it to another wall first.`);
+    }
+  }
+  return next;
+}
 // Slides a door or window along its own wall.
 export function slideOpening(location, id, offset) {
   const opening = location?.openings.find(entry => entry.id === id), room = opening && location.rooms.find(entry => entry.id === opening.roomId);
   if (!opening || !room) throw new TypeError('That door or window is no longer in this building.');
-  const wall = ['north', 'south'].includes(opening.wall) ? room.width : room.height, next = clone(location);
-  next.openings = next.openings.map(entry => entry.id === id ? { ...entry, offset: round2(within(offset, 0, wall - opening.width)) } : entry);
+  const next = clone(location), spots = wallSpans(room, opening.wall).map(([from, to]) => within(offset, from, Math.max(from, to - opening.width)));
+  next.openings = next.openings.map(entry => entry.id === id ? { ...entry, offset: round2(spots.reduce((best, at) => Math.abs(at - offset) < Math.abs(best - offset) ? at : best)) } : entry);
   return next;
 }
 
@@ -515,6 +578,10 @@ const sampleLocation = {
   ],
 };
 export const buildingDefaults = {
+  // What the story said of its rooms, as it came along from an earlier chat (rooms-model.js).
+  'buildingLayout.rooms': [],
+  // The replies those records already hold, by key.
+  'buildingLayout.absorbed': [],
   'buildingLayout.locations': normalizeBuildingLocations([sampleLocation], { strict: true }),
   'buildingLayout.scene': {
     mode: 'inside', locationId: 'willow_house', roomId: 'lounge',

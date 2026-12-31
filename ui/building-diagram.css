@@ -17,6 +17,8 @@
 .bd-person.is-editable:hover .bd-person-focus{stroke-opacity:.65}
 .bd-person.is-editable:focus-visible .bd-person-focus{stroke-opacity:1;stroke-width:2;stroke-dasharray:none}
 .bd-person:not(.is-editable){pointer-events:none}
+.is-room .bd-person:not(.is-editable){pointer-events:auto}
+.bd-pin text,.bd-prop-name{font-family:var(--font,Arial,sans-serif)}
 .bd-person.is-editable,.bd-furniture.is-editable,.bd-opening.is-editable{touch-action:none}
 .bd-handles{visibility:hidden}
 .bd-furniture.is-editable:hover+.bd-handles,.bd-furniture.is-editable:focus-visible+.bd-handles,.bd-handles:hover{visibility:visible}
@@ -36,10 +38,12 @@
 .bd-plan-key{display:flex;justify-content:center;flex-wrap:wrap;gap:10px 22px;padding:16px 20px 8px;border-top:1px solid #b9ccd312}
 .bd-plan-key>span{display:inline-flex;align-items:center;gap:8px;color:#a4bac7;font-size:.875rem;line-height:1.45}
 .bd-plan-key i{display:inline-block;flex-shrink:0;width:14px;height:14px;border:1.5px solid;border-radius:3px}
+.bd-plan-key .bd-key-pin{width:11px;height:11px;border-color:#5e140c;border-radius:50%;background:#d9402f}
 .bd-plan-key .bd-key-current{border-color:#eabb88;background:#77583f}
 .bd-plan-key .bd-key-other{border-color:#82909a;background:#34434c}
 .bd-plan-key .bd-key-unexplored{display:grid;place-items:center;border-color:#5d717d;background:#22323c;color:#c6d6df;font-size:.6875rem;font-weight:700;font-style:normal;line-height:1}
 .bd-plan-key .bd-key-door{width:14px;height:14px;border:0;border-left:1.5px solid #c0cbd1;border-right:1px dashed #91a4af;border-top:1px dashed #91a4af;border-radius:0 100% 0 0}
+.bd-plan-key .bd-key-secret{width:18px;height:7px;border:1.5px dashed #e7c46b;border-radius:0;background:#3b2f27}
 .bd-plan-key .bd-key-window{width:18px;height:7px;border:2px solid #a0d2dd;border-left-width:1px;border-right-width:1px;border-radius:0}
 .bd-plan-help{margin:0;padding:0 20px 17px;color:#829eaf;font-size:.8125rem;line-height:1.55;text-align:center}
 @media(max-width:600px){.bd-scroll-region{max-height:64vh}.bd-plan-key{justify-content:flex-start;gap:10px 18px;padding:14px 15px 8px}.bd-plan-help{text-align:left;padding:0 15px 14px}}

@@ -6,8 +6,9 @@ import assert from 'node:assert/strict';
 import {
   buildingDefaults, normalizeBuildingLocations, normalizeBuildingScene, findFreeSpot, settleOccupants,
   PERSON_SPACING, MIN_PERSON_SPACING, openingConflicts, checkNewOpeningConflicts, mergeLocationPack,
-  placeFurniture, resizeFurniture, turnFurniture, slideOpening,
+  placeFurniture, resizeFurniture, turnFurniture, slideOpening, settleShapes,
 } from '../extension/ui/building-model.js';
+import { boxInShape, wallSpan } from '../extension/ui/building-shapes.js';
 import { renderBuildingDiagram, markerLabels, markerInk, zoomLimit } from '../extension/ui/building-diagram.js';
 
 const willow = () => structuredClone(buildingDefaults['buildingLayout.locations'][0]);
@@ -63,10 +64,10 @@ test('several new people added at the same default spot each get their own place
 test('people keep clear of the walls and, when placed for you, of furniture', () => {
   const location = willow();
   const spot = findFreeSpot(location, 'kitchen', { x: 0, y: 0 }, []);
-  assert.ok(spot.x >= 1 && spot.y >= 1);
+  assert.ok(spot.x >= .75 && spot.y >= .75);
   const onTable = findFreeSpot(location, 'kitchen', { x: 5, y: 4.5 }, []);
   const table = location.furniture.find(item => item.id === 'kitchen_table');
-  assert.ok(onTable.x < table.x - .3 || onTable.x > table.x + table.width + .3 || onTable.y < table.y - .3 || onTable.y > table.y + table.height + .3);
+  assert.ok(onTable.x <= table.x - .3 || onTable.x >= table.x + table.width + .3 || onTable.y <= table.y - .3 || onTable.y >= table.y + table.height + .3);
   // Placing someone yourself may sit them at a table.
   const seated = findFreeSpot(location, 'kitchen', { x: 5, y: 4.5 }, [], { avoidFurniture: false });
   assert.deepEqual(seated, { x: 5, y: 4.5 });
@@ -89,7 +90,7 @@ test('shrinking a room settles its people and names who moved', () => {
 
 test('a crowded room packs people closer, then reports that it is full', () => {
   const location = willow();
-  location.rooms[5] = { ...location.rooms[5], width: 4, height: 4 };
+  location.rooms[5] = { ...location.rooms[5], width: 2.2, height: 2.2 };
   location.openings = location.openings.filter(item => item.roomId !== 'bathroom');
   location.furniture = location.furniture.filter(item => item.roomId !== 'bathroom');
   const [small] = normalizeBuildingLocations([location], { strict: true });
@@ -98,15 +99,15 @@ test('a crowded room packs people closer, then reports that it is full', () => {
   const names = [];
   for (let index = 0; index < 6; index++) {
     const id = 'p' + index;
-    const result = settleOccupants(small, { ...scene, occupants: [...scene.occupants, { id, name: 'P' + index, kind: 'known', color: '#E88187', roomId: 'bathroom', x: 2, y: 2 }] }, { [id]: { avoidFurniture: false } });
+    const result = settleOccupants(small, { ...scene, occupants: [...scene.occupants, { id, name: 'P' + index, kind: 'known', color: '#E88187', roomId: 'bathroom', x: 1.1, y: 1.1 }] }, { [id]: { avoidFurniture: false } });
     if (result.unplaced.length) { assert.deepEqual(result.unplaced.map(person => person.id), [id]); break; }
     scene = result.scene; names.push(id);
     if (index === 1) assert.deepEqual(result.moved.map(person => person.id), ['p0'], 'the first person steps aside and is named');
   }
-  assert.equal(names.length, 4, 'a 4 x 4 room holds four people');
+  assert.equal(names.length, 4, 'a closet of 1.1 by 1.1 m holds four people');
   const inRoom = scene.occupants.filter(person => person.roomId === 'bathroom');
   assert.ok(closest(small, inRoom) >= MIN_PERSON_SPACING - 1e-6);
-  for (const person of inRoom) assert.ok(person.x >= .9 - 1e-6 && person.x <= 3.1 + 1e-6 && person.y >= .9 - 1e-6 && person.y <= 3.1 + 1e-6);
+  for (const person of inRoom) assert.ok(person.x >= .55 - 1e-6 && person.x <= 1.65 + 1e-6 && person.y >= .55 - 1e-6 && person.y <= 1.65 + 1e-6);
 });
 
 test('finding spots stays quick at the limits', () => {
@@ -190,7 +191,7 @@ test('the plan fans out markers that would overlap and marks you with a gold rin
   const svg = renderBuildingDiagram(location, scene);
   const spots = [...svg.matchAll(/class="bd-person[^"]*" transform="translate\(([\d.-]+) ([\d.-]+)\)"/g)].map(m => [Number(m[1]), Number(m[2])]);
   assert.equal(spots.length, 3);
-  for (let i = 0; i < spots.length; i++) for (let j = i + 1; j < spots.length; j++) assert.ok(Math.hypot(spots[i][0] - spots[j][0], spots[i][1] - spots[j][1]) >= 30);
+  for (let i = 0; i < spots.length; i++) for (let j = i + 1; j < spots.length; j++) assert.ok(Math.hypot(spots[i][0] - spots[j][0], spots[i][1] - spots[j][1]) >= 18);
   assert.match(svg, /bd-you-ring[^>]*stroke="#F0C98E"/);
 });
 
@@ -222,7 +223,7 @@ test('the Move me here button never covers people, and tiny rooms still separate
     const [x, y, w, h] = pill.slice(1).map(Number);
     for (const m of svg.matchAll(/class="bd-person[^"]*" transform="translate\(([\d.-]+) ([\d.-]+)\)"/g)) {
       const px = Number(m[1]), py = Number(m[2]);
-      assert.ok(px + 15 < x || px - 15 > x + w || py + 15 < y || py - 15 > y + h, 'pill covers a marker');
+      assert.ok(px + 11 < x || px - 11 > x + w || py + 11 < y || py - 11 > y + h, 'pill covers a marker');
     }
   }
   // Older data with three people stacked in a 2 x 2 closet is fanned out on the plan.
@@ -233,7 +234,7 @@ test('the Move me here button never covers people, and tiny rooms still separate
   const stacked = startScene(closet);
   stacked.occupants.push(...['Ann', 'Bob', 'Cat'].map(name => ({ id: name, name, kind: 'known', color: '#E88187', roomId: 'bathroom', x: 1, y: 1 })));
   const spots = [...renderBuildingDiagram(closet, stacked).matchAll(/class="bd-person[^"]*" transform="translate\(([\d.-]+) ([\d.-]+)\)"/g)].map(m => [Number(m[1]), Number(m[2])]);
-  for (let i = 0; i < spots.length; i++) for (let j = i + 1; j < spots.length; j++) assert.ok(Math.hypot(spots[i][0] - spots[j][0], spots[i][1] - spots[j][1]) >= 31);
+  for (let i = 0; i < spots.length; i++) for (let j = i + 1; j < spots.length; j++) assert.ok(Math.hypot(spots[i][0] - spots[j][0], spots[i][1] - spots[j][1]) >= 18);
 });
 
 test('furniture can be moved, moved into another room, resized and turned, always inside its room', () => {
@@ -286,4 +287,21 @@ test('the plan offers drag handles for furniture and openings only in edit mode'
   assert.match(editing, /class="bd-opening[^"]*"[^>]*data-draggable="true" data-wall="north"/);
   assert.match(editing, /data-action="layout:furniture-rotate"/);
   assert.doesNotMatch(editing, /<g class="bd-furniture[^>]*>(?:(?!<\/g><g class="bd-handles").)*bd-turn-handle/s, 'handles are not nested in the furniture button');
+});
+
+test('what a shape cuts off a room holds no furniture, doors or windows after an edit by hand', () => {
+  const room = (more = {}) => ({ id: 'den', name: 'Den', x: 0, y: 0, width: 12, height: 10, ...more }), piece = (id, type, x, y, width, height) => ({ id, roomId: 'den', type, name: id, x, y, width, height, rotation: 0 });
+  const plain = normalizeBuildingLocations([{ id: 'house', name: 'House', width: 12, height: 10, rooms: [room()], openings: [{ id: 'door', roomId: 'den', type: 'door', wall: 'north', offset: 9, width: 1.8 }, { id: 'pane', roomId: 'den', type: 'window', wall: 'east', offset: 1, width: 2 }], furniture: [piece('Bed', 'bed', 8, 1, 3.4, 4), piece('Chest', 'chest', 1, 7, 2, 1), piece('Rug', 'rug', 1, 1, 10, 8)] }], { strict: true })[0];
+  // The top right corner is cut away: 5.04 x 4.2 of it.
+  const shaped = settleShapes(plain, { ...plain, rooms: [room({ shape: { kind: 'l', at: 'ne' } })] });
+  const inside = (location, item) => boxInShape(location.rooms[0], item);
+  assert.ok(shaped.furniture.every(item => inside(shaped, item)), JSON.stringify(shaped.furniture));
+  assert.deepEqual(shaped.furniture.find(item => item.id === 'Chest'), plain.furniture.find(item => item.id === 'Chest'), 'what stands in the room stays where it is');
+  for (const opening of shaped.openings) { const [from, to] = wallSpan(shaped.rooms[0], opening.wall); assert.ok(opening.offset >= from && opening.offset + opening.width <= to, opening.id); }
+  normalizeBuildingLocations([shaped], { strict: true });
+  // Dragged, resized or turned into the corner that is not there, a piece stays in the room.
+  const dragged = settleShapes(shaped, placeFurniture(shaped, 'Chest', 'den', 10, 0)), chest = dragged.furniture.find(item => item.id === 'Chest');
+  assert.ok(inside(dragged, chest) && (chest.x > 1 || chest.y < 7), `${chest.x}, ${chest.y}`);
+  const wide = resizeFurniture({ ...shaped, furniture: [piece('Table', 'table', 4, 1, 2, 2)] }, 'Table', 7, 5).furniture[0];
+  assert.ok(boxInShape(shaped.rooms[0], wide) && wide.width * wide.height > 4, `${wide.width} x ${wide.height}`);
 });
