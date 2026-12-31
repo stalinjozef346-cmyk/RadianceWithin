@@ -946,7 +946,7 @@ export function familyPrompt(view, { user = '', tracking = true, near = [], grow
       if (used + line.length > FAMILY_TRACKING_LIMITS.prompt) { out.push(`- ${clip(placed.slice(placed.indexOf(entry)).map(item => item.member.name).join(', '), 600)}: also family.`); break; }
       out.push(line); used += line.length;
     }
-    out.push('', 'Rules:', '- Keep these ties, ages and looks as they are. Relatives live their own lives: one appears only when the scene gives a reason, never because they are listed here.');
+    out.push('', 'Rules:', '- Keep to these ties, ages and looks until the story shows them changed. Relatives live their own lives: one appears only when the scene gives a reason, never because they are listed here.');
   }
   if (tracking) {
     const empty = !placed.length, usual = ['age', 'species', 'height', 'hair', 'eyes', 'appearance', 'personality', 'background'];

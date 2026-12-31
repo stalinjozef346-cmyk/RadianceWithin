@@ -38,7 +38,7 @@ test('every tracker asks for its hidden block after the story and before the fin
   }
 });
 
-test('World State follows the preset: a <World_State> first fill, then a <World_Update> every roleplay reply with No changes when nothing changed', () => {
+test('World State follows the preset: a <World_State> first fill, then a <World_Update> every roleplay reply with the date and the season, or No changes where the story keeps neither', () => {
   const empty = worldPrompt(projectWorld(storedWorld({}), []), { user: 'Kai' });
   assert.match(empty, /this roleplay reply’s hidden block is the first fill, in <World_State>: record the scene, Kai and everyone present with what the story has shown/);
   assert.match(empty, /<!--\n<World_State>\n[\s\S]*<\/World_State>\n<Inventory_Update>/);
@@ -48,14 +48,15 @@ test('World State follows the preset: a <World_State> first fill, then a <World_
   view.scene.location = 'The harbor';
   const started = worldPrompt(view, { user: 'Kai' });
   assert.match(started, /write this hidden block in every roleplay reply/);
-  assert.match(started, /its entire body is exactly No changes\. An OOC reply has no block/);
+  assert.match(started, /When nothing else changed, the World_Update holds only Date and Season\. An OOC reply has no block/);
+  assert.match(worldPrompt(view, { user: 'Kai', off: ['date', 'season', 'clock'] }), /its entire body is exactly No changes\. An OOC reply has no block/);
   assert.match(started, /Leave out <Inventory_Update> when the inventory did not change/);
   assert.match(started, /<!--\n<World_Update>\n/);
   assert.doesNotMatch(started, /<World_State>|leave the block out when nothing changed/i);
   // The record is continuity data under the preset's Source-of-Truth, never above what the chat has shown.
   for (const text of [empty, started]) {
     assert.doesNotMatch(text, /current truth/);
-    assert.match(text, /where it disagrees with events the chat has shown, those events win/);
+    assert.match(text, /where it disagrees with what the chat has shown, the chat is right and this reply’s update corrects the record/);
   }
   // An inventory with nothing recorded is asked for once, in full; after that, only changes.
   assert.match(empty, /Nothing is recorded in it yet, so in this reply write everything Kai already has/);

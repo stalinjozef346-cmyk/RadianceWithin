@@ -4,9 +4,10 @@
 // player's belongings, and reports changes in a hidden <World_Update> and
 // <Inventory_Update> block. Nothing is written back here: the workspace reads
 // the active transcript, so swipes, edits and deleted replies count as shown.
-import { cardSignature, cardValue, heardReply, isPlayerName, normalizeCard, parseWorldReply, partTracked, projectWorld, startingWorld, storedWorld, trackedReplies, worldPrompt, worldReplyEntries, worldValues, worldsBefore } from './ui/world-model.js';
+import { cardSignature, cardValue, heardReply, isPlayerName, normalizeCard, parseWorldReply, partTracked, projectWorld, startingWorld, storedWorld, trackedReplies, worldPrompt, worldReplyEntries, worldReplyKey, worldValues, worldsBefore } from './ui/world-model.js';
 import { findStatusBlock, readStatusValues } from './ui/card-status.js';
 import { messageStamp, storyClock } from './ui/world-clock.js';
+import { visibleScene, withVisibleScene } from './ui/visible-scene.js';
 import { latestReply, worldChanges } from './ui/world-changes.js';
 import { hiddenMark, isStoryReply } from './ui/reply-blocks.js';
 import { personaNames } from './native-family.js';
@@ -24,16 +25,22 @@ export function createWorldReader() {
   return function read(chat, { skip = -1 } = {}) {
     const replies = [];
     if (!Array.isArray(chat)) return replies;
-    let heard = [];
+    let heard = [], showed = false;
     for (let index = 0; index < chat.length; index++) {
       const message = chat[index];
       if (index === skip || !isStoryReply(message) || typeof message.mes !== 'string' || message.mes.length > 100000) continue;
       let cached = cache.get(message);
       if (!cached || cached.text !== message.mes || cached.swipe !== message.swipe_id) {
         const parsed = /World_Update|World_State|Inventory_Update|Current_Inventory|<Scene>/i.test(message.mes) ? parseWorldReply(message.mes) : null;
-        cached = { text: message.mes, swipe: message.swipe_id, entries: parsed ? worldReplyEntries(message, parsed, 0) : [] };
+        cached = { text: message.mes, swipe: message.swipe_id, entries: parsed ? worldReplyEntries(message, parsed, 0) : [], shows: visibleScene(parsed?.blocks.find(block => block.prose !== undefined)?.prose ?? message.mes) };
         cache.set(message, cached);
       }
+      // The date, the time and the season the reply shows its reader come before its hidden update.
+      const told = cached.shows && cached.entries.findLast(entry => entry.part === 'world'), counts = !!cached.shows && (!cached.shows.end || showed);
+      showed = !!cached.shows;
+      // One that forgot its update, or was cut off before the end of it, still shows them.
+      if (counts && !told) replies.push({ ...(cached.shown ??= { key: worldReplyKey(message, 'shown'), part: 'world', ops: withVisibleScene([], cached.shows), dropped: 0, shown: true }), index, ...hiddenMark(message) });
+      if (told && cached.counts !== counts) { cached.counts = counts; cached.ops ??= told.ops; told.ops = counts ? withVisibleScene(cached.ops, cached.shows) : cached.ops; }
       const world = cached.entries.find(entry => entry.part === 'world');
       for (const entry of cached.entries) replies.push({ ...entry, index, ...(entry === world && heard.length ? { heard } : {}), ...hiddenMark(message) });
       if (world) heard = []; else heard = [...heard.slice(-15), { at: index + 1, ...(cached.heard ??= heardReply(message)) }];
@@ -163,6 +170,8 @@ export function trackedParts(values) {
   const inventory = order.includes('inventory') || (!Object.hasOwn(values, 'inventory.items') && order.includes('world'));
   return { world: partTracked(values, 'world') && order.includes('world'), inventory: partTracked(values, 'inventory') && inventory };
 }
+// Whether the author saved the World State after the last story reply.
+const savedLast = (values, chat, skip) => { const at = values['world.savedAt'], last = Array.isArray(chat) ? chat.findLastIndex((message, index) => index !== skip && isStoryReply(message)) : -1; return Number.isSafeInteger(at) && at >= 0 && last < at; };
 // The last reply the author took in, so a new version of it is not counted twice.
 export const absorbedTail = values => ({ index: Number.isSafeInteger(values?.['world.tailIndex']) ? values['world.tailIndex'] : -1, keys: Array.isArray(values?.['world.tailKeys']) ? values['world.tailKeys'] : [] });
 
@@ -186,7 +195,7 @@ export function attachWorld({ getContext, currentScope, storage, isReleaseSelect
     const skip = ['swipe', 'regenerate'].includes(type) && chat?.[last]?.is_user === false ? last : -1;
     const user = userName();
     const view = worldProjection(v, chat, { skip, user, readWorld: read, readCard });
-    return worldPrompt(view, { user, ...parts, off: v['world.off'], card: v['world.card'], cardTitle: v['world.cardTitle'], clockRunning: view.clock.running, clockRuns: false, known: others(), body: systemOn(v, 'body'), quests: systemOn(v, 'quests') });
+    return worldPrompt(view, { user, ...parts, off: v['world.off'], card: v['world.card'], cardTitle: v['world.cardTitle'], clockRunning: view.clock.running, clockRuns: false, byHand: savedLast(v, chat, skip), known: others(), body: systemOn(v, 'body'), quests: systemOn(v, 'quests') });
   }
   const slot = attachStorySlot({ getContext, currentScope, isReleaseSelected, name: SLOT, isOn: tracking, write: promptFor });
   return {

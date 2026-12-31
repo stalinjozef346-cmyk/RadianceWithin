@@ -26,7 +26,7 @@
 // the scene with it. The first change the author makes takes everything the
 // story has done so far into the stored values (see absorbed keys).
 import { BLOCK_PLACEMENT, locateHiddenBlocks, namedInUpdates, replyKey, takenIn } from './reply-blocks.js';
-import { addMinutes, carryDate, clockLine, clockMinutes, clockValue, dateParts, datedInFull, formatClock, latestOf, keepWeek, minutesLater, rollDate, sameDate, splitTime, storyClock, toldClock, weekdayOf, withinPart } from './world-clock.js';
+import { addMinutes, carryDate, clockLine, clockMinutes, clockValue, dateParts, datedInFull, formatClock, latestOf, keepWeek, minutesLater, moveDate, rollDate, sameDate, splitTime, storyClock, toldClock, weekdayOf, withinPart } from './world-clock.js';
 import { byShorterName, isDescribed, nameBook, nameLine, namingRule, otherAlphabet, underName } from './story-names.js';
 import { isPlace } from './message-place.js';
 import { TAKE_BACK_MAX } from './last-reply.js';
@@ -617,8 +617,19 @@ function personLines(lines) {
 // "a few minutes later", "same" or "half past nine" is no calendar date; "the next day" and "two days
 // later" move the one on record. Whatever else a Date line says stands as it is.
 const NO_DATE = new Set('a an the few couple of some several one two three four five six seven eight nine ten eleven twelve half quarter past to o clock oclock h hour hours minute minutes second seconds moment moments while later after before just shortly soon same that this still now around about circa ca at in on mid early late day days next following tomorrow today night evening morning afternoon noon midnight dawn dusk sunset sunrise tonight unknown unchanged unclear and or'.split(' '));
-const COUNTED_DAYS = { a: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+const COUNTED_DAYS = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
+// "two weeks later", "+3 days", "next month": how far the date on record moves.
+const TIME_ON = new RegExp(`^(?:about |around |roughly |almost |nearly |exactly |just |~ ?)?(?:(\\+ ?)?(\\d{1,3}|${Object.keys(COUNTED_DAYS).join('|')}) (?:full |whole )?(day|week|fortnight|month|year)s?( (?:later|after|afterwards?|on|passed|have passed|has passed|went by|go(?:es)? by))?|(?:the )?(?:next|following) (day|week|fortnight|month|year))$`, 'i');
+function timeOn(text) {
+  const match = TIME_ON.exec(squash(text).replace(/[.,]$/, ''));
+  if (!match || match[2] && !match[1] && !match[4]) return null;
+  const count = match[2] ? COUNTED_DAYS[match[2].toLowerCase()] ?? Number(match[2]) : 1, unit = (match[3] ?? match[5]).toLowerCase();
+  if (!count) return {};
+  return unit === 'month' ? { days: 0, months: count } : unit === 'year' ? { days: 0, years: count } : { days: count * (unit === 'week' ? 7 : unit === 'fortnight' ? 14 : 1) };
+}
 function dateSaid(text, bare = true) {
+  const on = timeOn(text);
+  if (on) return on;
   const said = squash(text).replace(/^still\s+(?=.*\d)/i, ''), list = said.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
   if (/^(?:unchanged|same)\b/i.test(said) && !/^same (?:time|week|month|year)/i.test(said)) return {};
   if (!list.length || /^day\s+\p{N}/iu.test(said) || !list.every(word => NO_DATE.has(word) || /^\d{1,2}$/.test(word)) || (bare && list.every(word => /^\d+$/.test(word)))) return { date: said };
@@ -655,9 +666,21 @@ const NO_THREADS = /^(?:none|nothing|no|n\/a|nil|[-–—]+|no (?:new |open |oth
 // Nothing a line says is longer than this, and a line that only repeats itself must not stall a reader.
 const LINE_MAX = 2400;
 const linesOf = body => body.split('\n').map(line => line.slice(0, LINE_MAX * 4).replace(/[^\S\n]{3,}/g, '  ').slice(0, LINE_MAX));
+// "Day: 3", "Month: June" and "Year: 417" on lines of their own are one date; beside a Date line
+// they only add the year it leaves out.
+const CALENDAR = /^(?:current\s+)?(?:(month|year|weekday)|day of (?:the )?week)$/i;
+function withCalendar(ops, said) {
+  if (!Object.keys(said).length) return ops;
+  const isDate = op => op.op === 'scene' && op.field === 'date', counted = ops.findIndex(op => isDate(op) && /^Day \d{1,2}$/.test(op.value)), written = ops.findIndex((op, index) => isDate(op) && index !== counted);
+  const year = /\d{1,6}/.exec(said.year ?? '')?.[0], ofYear = year ? `Year ${year}` : '';
+  if (written >= 0) return !ofYear || dateParts(ops[written].value).year ? ops : ops.map((op, index) => index === written ? { ...op, value: clip(`${op.value}, ${ofYear}`, SIZE.date) } : op);
+  const month = squash((said.month ?? '').replace(/\([^)]*\)/g, '')), named = /^\d{1,2}$/.test(month) ? `Month ${Number(month)}` : month, day = month && counted >= 0 ? ops[counted].value : '';
+  const date = !month ? ofYear : [said.weekday, /^Month \d/.test(named) && day ? `${named}, ${day}` : `${day.slice(4)} ${named}`.trim(), ofYear].filter(Boolean).join(', ');
+  return date ? [...ops.filter((_, index) => !day || index !== counted), { op: 'scene', field: 'date', value: clip(date, SIZE.date) }] : ops;
+}
 // whole: a <World_State>, where every dash is a bullet.
 function worldOps(body, dropped, whole = false) {
-  const ops = [];
+  const ops = [], calendar = {};
   let heading = false, listing = false;
   for (const line of personLines(linesOf(body).flatMap(sceneCells))) {
     const clean = plainLine(line);
@@ -730,7 +753,8 @@ function worldOps(body, dropped, whole = false) {
       if (kept.value) ops.push({ op: 'set', who: name, field, value: kept.value, ...(again ? { same: true } : more && field !== 'hands' ? { more: true } : {}) });
       continue;
     }
-    const scene = SCENE_ALIAS[key.toLowerCase()];
+    const scene = SCENE_ALIAS[key.toLowerCase()], ofDate = scene ? null : CALENDAR.exec(key);
+    if (ofDate) { if (!UNCHANGED.test(value) && !NOT_SAID.test(value)) calendar[ofDate[1]?.toLowerCase() ?? 'weekday'] = value; continue; }
     if (!scene) { dropped.count++; continue; }
     if (UNCHANGED.test(value)) continue;
     const again = scene !== 'clock' && scene !== 'time' && scene !== 'date' && (SAME_TAIL.test(value) || STILL.test(value)) || scene === 'location' && NOT_SAID.test(value);
@@ -751,13 +775,13 @@ function worldOps(body, dropped, whole = false) {
       // A Time or Date line may hold both: "Day 3, 18:10" or "Day 3 · Early evening".
       const split = splitTime(/^day$/i.test(key) && /^\d{1,7}$/.test(value) ? `Day ${value}` : scene === 'time' || /[時时點点시]/.test(value) ? clockLine(value) : latestOf(value));
       // "2 May, 14:20 → 16:45" gives the day before the arrow.
-      const { date, days } = dateSaid(split.date || (split.clock ? splitTime(value.replace(/\s*(?:→|➔|➜|[-=]+>).*$/, '')).date : ''), scene === 'date');
+      const { date, ...on } = dateSaid(split.date || (split.clock ? splitTime(value.replace(/\s*(?:→|➔|➜|[-=]+>).*$/, '')).date : ''), scene === 'date');
       if (date) ops.push({ op: 'scene', field: 'date', value: clip(date, SIZE.date) });
-      else if (days) ops.push({ op: 'days', days });
+      else if (on.days || on.months || on.years) ops.push({ op: 'days', ...on });
       if (split.clock) ops.push({ op: 'scene', field: 'clock', value: split.clock, ...(split.part ? { part: split.part } : {}) });
     } else ops.push({ op: 'scene', field: scene, value: clip(scene === 'location' ? placeSaid(value) : latestOf(value), SIZE[scene]), ...(again ? { same: true } : {}) });
   }
-  return ops;
+  return withCalendar(ops, calendar);
 }
 
 // How many, said in words. "10 m rope" is one rope.
@@ -1293,10 +1317,10 @@ function cardGroups(card, { savedAt, savedCard, skipPart }) {
   }
   return [...groups.values()].sort((a, b) => a.index - b.index);
 }
-// The story clock never runs backward. A time a reply (or the status block)
-// gives that is earlier than the running clock at that message, on the same
-// day, is a slip: the clock keeps running. A time far earlier (BACKWARD_DAY or
-// more) is the next morning, so the calendar moves on a day unless that same
+// The time the story gives is the time, also when it is earlier than the one on record: then the
+// record was wrong. Only a clock that runs in real time may be ahead of the story, so there an
+// earlier time on the same day is a slip and the clock keeps running. A time far earlier
+// (BACKWARD_DAY or more) is the next morning, so the calendar moves on a day unless that same
 // reply gave the date itself. `running` holds what the clock needs to run
 // ({ runs, savedStamp, savedAt, stamps }); without it every time is taken.
 const BACKWARD_DAY = 6 * 60;
@@ -1317,6 +1341,7 @@ function clockStep(view, value, index, { running, newDay = false } = {}) {
   const back = now - given;
   if (back <= 0) return 'set';
   if (back < BACKWARD_DAY) {
+    if (running.runs === false) return 'set';
     // Keep the running time, but from this message on.
     view.scene.clock = formatClock(now); view.clockIndex = index;
     return 'keep';
@@ -1576,14 +1601,17 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
     if (countedAt && reply?.index + 1 !== countedAt) countUnsaid();
     if (reply && Number.isSafeInteger(reply.index)) blocksBefore(reply.index);
     if (!reply || skip.has(reply.key) || !Array.isArray(reply.ops) || !Number.isSafeInteger(reply.index) || reply.index < 0) continue;
+    // shown: only the header the reader sees, of a reply without an update. It says nothing about
+    // the people, and is older than what the author saved since.
+    if (reply.shown && reply.index < madeAt) continue;
     book.open(reply.index);
-    countedAt = reply.index + 1;
+    if (!reply.shown) countedAt = reply.index + 1;
     const at = reply.index + 1, part = reply.part === 'inventory' ? 'inventory' : reply.part === 'world' ? 'world' : null;
     const replacement = reply.index === replacedAt;
     // Whether this reply gives a new date, wherever its Date line stands.
     const dates = givenDates(reply.ops).map(date => carryDate(view.scene.date, date)), daysOn = !dates.length && reply.ops.some(op => op?.op === 'days'), newDay = daysOn || dates.some(date => !sameDate(date, view.scene.date));
     let world = false, inventory = false;
-    if (part === 'world') { turn ??= { at, from: view.scene.location, replies: [], listed: false }; turn.replies.push(reply); }
+    if (part === 'world' && !reply.shown) { turn ??= { at, from: view.scene.location, replies: [], listed: false }; turn.replies.push(reply); }
     if (Number.isSafeInteger(reply.dropped) && reply.dropped > 0) { if (part === 'inventory') view.droppedInventory += reply.dropped; else view.droppedWorld += reply.dropped; }
     if (reply.over > 0) event(`${part}-long`, at, reply.over);
     // The same inventory block twice in one reply counts once.
@@ -1604,6 +1632,8 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
       if (op.op === 'scene' && SCENE_FIELDS.some(field => field.id === op.field)) {
         if (skipPart.has(SCENE_PART[op.field])) continue;
         if (op.same && view.scene[op.field]) continue;
+        // A header that only counts the days ("Day 12") says nothing against a full date.
+        if (op.seen && op.field === 'date' && !dateParts(op.value).month && dateParts(view.scene.date).month && dateParts(op.value).count) continue;
         // "Quarter to ten" is the next one after the time on record.
         if (op.either) { const base = clockMinutes(view.scene.clock), one = clockMinutes(op.value); if (base !== null && !newDay) op = { ...op, value: formatClock([one, one + 720].find(time => time % 1440 >= base) ?? one) }; }
         if (op.field === 'clock' && op.later !== undefined) {
@@ -1617,7 +1647,9 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
           if (op.part && withinPart(clockMinutes(view.scene.clock), op.part)) continue;
           const step = clockStep(view, op.value, reply.index, { running: clockSet, newDay: newDay || op.nextDay === true });
           if (step === 'keep') continue;
-          if ((step === 'roll' || op.nextDay) && !dates.length && !daysOn) { view.scene.date = rollDate(view.scene.date, 1); world = true; }
+          // From the evening to the small hours is the next day, also when the old date was written again.
+          const overnight = step === 'roll' && !newDay && clockMinutes(view.scene.clock) >= 1080 && clockMinutes(op.value) < 360;
+          if ((step === 'roll' || op.nextDay) && (!dates.length || overnight) && !daysOn) { view.scene.date = rollDate(view.scene.date, 1); world = true; }
           view.clockIndex = reply.index;
         }
         // "Hall → Kitchen" after the hall is the kitchen.
@@ -1626,7 +1658,7 @@ export function projectWorld(stored, replies, { absorbed = [], playerNames = [],
         if (view.scene[op.field] !== value) { view.scene[op.field] = value; world = true; }
       } else if (op.op === 'days') {
         if (!daysOn || skipPart.has('date') || !view.scene.date || !Number.isSafeInteger(op.days)) continue;
-        const next = rollDate(view.scene.date, op.days);
+        const next = moveDate(view.scene.date, op);
         if (next !== view.scene.date) { view.scene.date = next; world = true; }
       } else if ((op.op === 'thread+' || op.op === 'thread-') && skipPart.has('threads')) {
         continue;
@@ -1864,7 +1896,7 @@ function recentlyActive(view) {
 // the parts switched off; `card` the lines of the character's own status
 // block. `clockRunning` says whether the clock is already running. `body` and `quests`: those systems are
 // on, so injuries and quests are theirs to keep.
-export function worldPrompt(view, { user = '', world = true, inventory = true, off = [], card = [], cardTitle = '', clockRunning = true, clockRuns = true, known = [], body = false, quests = false } = {}) {
+export function worldPrompt(view, { user = '', world = true, inventory = true, off = [], card = [], cardTitle = '', clockRunning = true, clockRuns = true, known = [], body = false, quests = false, byHand = false } = {}) {
   if (!world && !inventory) return '';
   const name = squash(user) || '{{user}}';
   const skip = offSet(off);
@@ -1875,7 +1907,7 @@ export function worldPrompt(view, { user = '', world = true, inventory = true, o
   const on = id => !skip.has(id);
   const ask = id => on(id) && !fed.has(id);
   const parts = [];
-  parts.push(`World state tracking: this keeps ${world ? 'the scene and the people in it' : ''}${world && inventory ? ', and ' : ''}${inventory ? `${name}’s belongings and money` : ''} between replies. It is a continuity record: keep the story consistent with it, and where it disagrees with events the chat has shown, those events win.`);
+  parts.push(`World state tracking: this keeps ${world ? 'the scene and the people in it' : ''}${world && inventory ? ', and ' : ''}${inventory ? `${name}’s belongings and money` : ''} between replies. It is a continuity record: keep the story consistent with it, and where it disagrees with what the chat has shown, the chat is right and this reply’s update corrects the record.${byHand ? ` It was saved after the chat’s last reply, so what it says now is right, also against older messages.` : ''}`);
   const playerFields = PLAYER_FIELDS.filter(field => on(DETAIL_PART[field.id]));
   const npcFields = NPC_FIELDS.filter(field => on(DETAIL_PART[field.id]));
   const lines = [];
@@ -1922,12 +1954,14 @@ export function worldPrompt(view, { user = '', world = true, inventory = true, o
   // The pop-up shows the day with its weekday, the month and the year: a date is asked for until it
   // holds them all.
   const date = dateParts(view.scene.date), threeParts = !!(date.day && date.month && date.year), fullDate = threeParts && !!weekdayOf(view.scene.date);
+  // When it is, asked for in every reply: what is only asked for when it changes stays wrong once it is.
+  const everyTime = ['date', 'season', ...(clockRuns ? [] : ['clock'])].filter(ask).map(id => SCENE_FIELDS.find(field => field.id === id).line);
   const block = [], goal = quests ? 'question or tension' : 'goal';
   if (world) {
     block.push(`<${tag}>`);
-    if (ask('date')) block.push(`Date: the full date with weekday, day, month and year${fullDate ? ', only when a new day begins' : ''}`);
-    if (ask('season')) block.push(empty && !view.scene.season ? 'Season: the season' : 'Season: the new season, only when it turns');
-    if (ask('clock')) block.push(`Clock: the ${empty && !view.scene.clock ? '' : 'new '}time as HH:MM on a 24-hour clock`);
+    if (ask('date')) block.push('Date: the full date with weekday, day, month and year');
+    if (ask('season')) block.push('Season: the season');
+    if (ask('clock')) block.push(`Clock: the ${clockRuns && !(empty && !view.scene.clock) ? 'new ' : ''}time as HH:MM on a 24-hour clock`);
     if (ask('location')) block.push(`Loc: ${empty ? 'where the scene is' : 'the new place'}, from the room out, with what kind of building it is, such as kitchen, ground floor, Red Lion inn, Old Town`);
     if (ask('weather')) block.push(`Wx: the ${empty ? '' : 'new '}weather`);
     if (ask('atmosphere')) block.push(`Atmosphere: the scene’s ${empty ? '' : 'new '}mood`);
@@ -1956,13 +1990,14 @@ export function worldPrompt(view, { user = '', world = true, inventory = true, o
     if (on('outfit') && (on('player') || on('cast'))) rules.push('Take an Outfit from the character card, the lore and the story; where they say nothing, choose what fits the setting and keep to it.');
     if (ask('clock')) rules.push(clockRuns
       ? `The clock runs on its own in real time between replies. Write Clock only when this reply moves time on by more than a few minutes, such as travel, a long talk, a time skip or sleep.${clockRunning ? '' : ' The clock is not running yet, so write Clock in this reply.'}`
-      : empty && !view.scene.clock ? '' : 'The clock does not run on its own: write Clock whenever this reply moves time on, with the new time.');
+      : empty && !view.scene.clock ? '' : `The clock does not run on its own: Clock moves on by the time this reply takes${ask('date') ? ', and after midnight or a night’s sleep Date is the next day' : ''}.`);
+    if (everyTime.length) rules.push(`${listText(everyTime)} ${everyTime.length > 1 ? 'go' : 'goes'} into every block, changed or not, as the story stands when this reply ends. The roleplay decides ${everyTime.length > 1 ? 'them' : 'it'}, not the record: when the chat, ${name}’s newest message or the visible reply says another day, month, year, season or time than the one recorded, write what the roleplay says.`);
     if (ask('date')) {
-      rules.push('Date is the full date in the story’s own calendar: the weekday, the day, the month and the year, such as Monday, 1 May, Year 417. Take the year from the lorebook or the story when they give one; otherwise choose one that fits the setting and keep counting from it.' +
-        (!view.scene.date ? (empty ? '' : ' No date is recorded yet: write Date in full in this reply.') : ' When a new day begins, also write Date.' +
+      rules.push('Date is the full date in the story’s own calendar: the weekday, the day, the month and the year, such as Monday, 1 May, Year 417. Take it from the story, the character card and the lorebook; choose only what they leave open, to fit the setting, and keep counting from it.' +
+        (!view.scene.date ? (empty ? '' : ' No date is recorded yet: write Date in full in this reply.') :
           (fullDate ? '' : ` The date recorded now, “${view.scene.date}”, is missing its ${[threeParts && 'weekday', !date.day && 'day', !date.month && 'month', !date.year && 'year'].filter(Boolean).join(' and ')}: write Date in full in this reply.`)));
     }
-    if (ask('season')) rules.push(`Season is the time of year in the story’s own calendar. Write it ${view.scene.season ? 'only when the season turns' : 'once the story makes it clear'}; one day’s weather never changes it.`);
+    if (ask('season')) rules.push('Season is the time of year in the story’s own calendar and turns with its months; one day’s weather never changes it.');
     if (ask('pace') || ask('arc')) rules.push(`${ask('pace') ? 'Scene phase is where this scene stands' : ''}${ask('pace') && ask('arc') ? '; ' : ''}${ask('arc') ? `${ask('pace') ? 'Arc' : 'Arc is'} where the larger story stands` : ''}.${(ask('pace') && !view.scene.pace) || (ask('arc') && !view.scene.arc) ? '' : ` Write ${ask('pace') && ask('arc') ? 'them' : 'it'} only when that shifts.`}`);
     if (on('threads') && quests) rules.push('A thread is an open question or tension; quests and tasks belong to the quest journal.');
     if (on('threads') && view.threads.length >= WORLD_LIMITS.threads) rules.push(`All ${WORLD_LIMITS.threads} open threads are taken: close the ones that are settled or no longer matter, or a new one has no place.`);
@@ -2007,7 +2042,7 @@ export function worldPrompt(view, { user = '', world = true, inventory = true, o
     ? `Updates: ${first ? 'write this hidden block in this roleplay reply, as the first fill,' : 'only when the inventory changed in this roleplay reply, write this hidden block'} ${BLOCK_PLACEMENT}. Write one change per line with its complete new value, and leave out every line that did not change:\n`
     : empty
       ? `Updates: nothing is recorded yet, so this roleplay reply’s hidden block is the first fill, in <World_State>: record the scene, ${name} and everyone present with what the story has shown, one line per field, ${BLOCK_PLACEMENT}.${extra} Later replies report only changes, in <World_Update>. An OOC reply has no block:\n`
-      : `Updates: write this hidden block in every roleplay reply, ${BLOCK_PLACEMENT}. Write one change per line with its complete new value, and leave out every line that did not change.${extra} When nothing in the World_Update changed, its entire body is exactly No changes. An OOC reply has no block:\n`;
+      : `Updates: write this hidden block in every roleplay reply, ${BLOCK_PLACEMENT}. Write one change per line with its complete new value, and leave out every ${everyTime.length ? 'other ' : ''}line that did not change.${extra} ${everyTime.length ? `When nothing else changed, the World_Update holds only ${listText(everyTime)}.` : 'When nothing in the World_Update changed, its entire body is exactly No changes.'} An OOC reply has no block:\n`;
   return parts.join('\n') + '\n' + when +
     '<!--\n' + block.join('\n') + '\n-->\n' + rules.filter(Boolean).join(' ') + (empty ? '' : still ? ` ${still}` : ' Most replies need only a few lines.');
 }

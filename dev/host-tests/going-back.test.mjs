@@ -48,6 +48,8 @@ async function table() {
   return { st, change, chat, asks, store: [...st.store], reset() { st.store.clear(); for (const [key, text] of this.store) st.store.set(key, text); } };
 }
 
+const plain = sent => Object.fromEntries(Object.entries(sent).map(([slot, text]) => [slot, String(text).replace(SAVED, '')]));
+const SAVED = ' It was saved after the chat’s last reply, so what it says now is right, also against older messages.';
 test('after a save by hand, going back any number of replies tells the AI what it would without the save, in every system', async () => {
   const { st, change, chat, asks, ...rest } = await table(), never = [];
   for (let n = 1; n <= REPLIES.length; n++) { await chat(upTo(n)); never[n] = await asks(); }
@@ -58,11 +60,12 @@ test('after a save by hand, going back any number of replies tells the AI what i
     for (const n of saves) { await chat(upTo(n)); await change(takeInStory); }
     for (let n = REPLIES.length; n >= REPLIES.length - TAKE_BACK_MAX; n--) {
       await chat(upTo(n));
-      assert.deepEqual(await asks(), never[n], `saved at ${saves}, back to ${n}`);
+      // Right after a save the AI is told that the record is the newest word.
+      assert.deepEqual(plain(await asks()), plain(never[n]), `saved at ${saves}, back to ${n}`);
     }
     // All of them again, as if nothing was ever deleted.
     await chat(upTo(5));
-    assert.deepEqual(await asks(), never[5]);
+    assert.deepEqual(plain(await asks()), plain(never[5]));
   }
   st.host.dispose();
 });

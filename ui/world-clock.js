@@ -297,23 +297,65 @@ export function keepWeek(before, date) {
   return `${word[0].toUpperCase()}${word.slice(1)}, ${now}`;
 }
 
-// "Tuesday" or "15 Emberfall" after "Monday, 14 Emberfall 812" is that day in full. Anything the line
-// before cannot answer stays as it was said.
+// A calendar line with other parts in it, written the way it was: `day` and `year` are numbers,
+// `month` is its place in the year, `weekday` a name. Without one, the week goes on from the old
+// weekday where the days between can be counted; otherwise that weekday goes.
+function withParts(line, found, { day = Number(found.day?.text), month = found.at, year = null, weekday = '' }) {
+  const changes = [], change = (part, value) => changes.push({ ...part, value: String(value) });
+  const zero = value => /^0\d$/.test(found.day?.text ?? '') || /^0\d$/.test(found.month?.text ?? '') || (/^\d\d$/.test(found.month?.text ?? '') && found.day?.text.length === 2 && !/[月월]/.test(line)) ? pad(value) : String(value);
+  if (found.day && day !== Number(found.day.text)) { const order = /^(?:st|nd|rd|th)$/i.test(found.order); change(order ? { ...found.day, to: found.day.to + found.order.length } : found.day, order ? ordinal(day) : zero(day)); }
+  if (month !== found.at) change(found.month, found.list ? same(found.month.text, found.list[month].toLowerCase()) : zero(month + 1));
+  if (year !== null && found.year) change(found.year, found.year.text.replace(/\d+/, String(year)));
+  if (found.weekday) change(found.weekday, weekday || '\0');
+  let text = line;
+  for (const { from, to, value } of changes.sort((a, b) => b.from - a.from)) text = text.slice(0, from) + value + text.slice(to);
+  if (year !== null && !found.year) text = `${text}, Year ${year}`;
+  if (!found.weekday) return weekday ? `${weekday}, ${text}` : text;
+  if (weekday) return text;
+  const bare = tidy(text.replace(/\0/, '').replace(/\(\s*\)/g, '')).replace(/^[\s,·|-]+|[\s,·|-]+$/g, ''), start = dayNumber(line, found), end = dayNumber(bare, readDate(bare));
+  const days = start !== null && end !== null ? end - start : found.year && found.month && month === found.at && (year === null || Number(found.year.text) === year) ? day - Number(found.day?.text) : NaN;
+  if (!Number.isFinite(days)) return bare;
+  const { list, at, text: word } = found.weekday, next = list[((at + days) % 7 + 7) % 7];
+  return text.replace('\0', list === WEEK || list[at] !== word ? same(word, next.toLowerCase()) : next);
+}
+
+// "Tuesday" or "15 Emberfall" after "Monday, 14 Emberfall 812" is that day in full, and so is a day
+// of another month, in the year it lies nearest in. "Year 420" alone corrects the year. Anything the
+// line before cannot answer stays as it was said.
 export function carryDate(before, date) {
   const was = tidy(before), now = tidy(date);
   if (!was || !now) return date;
   const from = readDate(was), to = readDate(now);
+  if (/^(?:the\s+)?year\s+\d{1,6}$/i.test(now) && (from.day || from.month) && !from.count) return withParts(was, from, { year: Number(to.year.text) });
   if (!from.day || !from.month) return date;
   if (to.weekday && !to.day && !to.month && !to.year && !to.count) {
     if (now.replace(/[.,]$/, '').length !== to.weekday.text.length || from.weekday?.list !== to.weekday.list) return date;
     const days = ((to.weekday.at - from.weekday.at) % 7 + 7) % 7;
     return days ? rollDate(was, days) : was;
   }
-  if (!to.day || !to.month || to.year || !from.year || to.month.text.toLowerCase() !== from.month.text.toLowerCase()) return date;
-  const days = Number(to.day.text) - Number(from.day.text);
-  if (!(days >= 0)) return date;
-  const full = days ? rollDate(was, days) : was;
-  return !to.weekday || !from.weekday || dateParts(full).weekday.toLowerCase() === dateParts(now).weekday.toLowerCase() ? full : date;
+  const sameMonth = !!to.month && to.month.text.toLowerCase() === from.month.text.toLowerCase();
+  if (!to.day || !to.month || to.year || !from.year || !sameMonth && !(from.at >= 0 && to.at >= 0)) return date;
+  const days = Number(to.day.text) - Number(from.day.text), weekday = dateParts(now).weekday;
+  if (sameMonth && days >= 0) {
+    const full = days ? rollDate(was, days) : was;
+    if (!to.weekday || !from.weekday || dateParts(full).weekday.toLowerCase() === weekday.toLowerCase()) return full;
+  }
+  const months = sameMonth ? 0 : to.at - from.at, years = months > 6 ? -1 : months < -6 ? 1 : 0, year = Number(/\d+/.exec(from.year.text)[0]) + (/\bBCE?\b/i.test(from.year.text) ? -years : years);
+  return year < 0 ? date : withParts(was, from, { day: Number(to.day.text), ...(sameMonth ? {} : { month: to.at }), ...(years ? { year } : {}), weekday });
+}
+
+// A calendar line some days, months or years later: "1 May, Year 417" and three months is
+// "1 August, Year 417". A story that only counts its days counts a month as 30 and a year as 365;
+// how a month only this world has goes on nobody knows, so there only the year moves.
+export function moveDate(date, { days = 0, months = 0, years = 0 } = {}) {
+  const text = tidy(date), found = readDate(text), on = months + years * 12;
+  if (!text || !(on > 0)) return rollDate(text, days);
+  if (!found.month) return rollDate(text, months * 30 + years * 365 + days);
+  if (found.at < 0 && months % 12) return text;
+  const at = found.at < 0 ? found.at : (found.at + on) % 12, passed = found.at < 0 ? on / 12 : Math.floor((found.at + on) / 12), year = found.year ? Number(/\d+/.exec(found.year.text)[0]) : null;
+  const day = found.day && at >= 0 ? Math.min(Number(found.day.text), MONTH_DAYS[at]) : Number(found.day?.text);
+  const next = withParts(text, found, { day, ...(at >= 0 ? { month: at } : {}), ...(year !== null && passed ? { year: /\bBCE?\b/i.test(found.year.text) ? Math.max(1, year - passed) : year + passed } : {}) });
+  return days ? rollDate(next, days) : next;
 }
 
 // Moves a calendar line on by whole days, where it says which day it is:

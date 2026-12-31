@@ -585,7 +585,7 @@ export function notebookPrompt(truths, { cap, nextId = 0, user = '', latest = nu
     `- Every reply, check: did the story show a clue, who on a Hidden from list saw, was told or worked out a truth, or did one come out? Report it ${BLOCK_PLACEMENT}, with only the lines that apply. Otherwise leave the block out; most replies need none.`,
     '<!--<Notebook_Update>', `Clue ${sample}: the small thing this reply showed`, `Learned ${sample}: everyone on its Hidden from list who found it out, each by name`, `Truth-: ${sample} player, offscreen or out (how it came out)`, ...(room > 0 ? form(next.id) : []), '</Notebook_Update>-->',
     `- Learned is for someone who found it out while others still do not know. Truth- closes it for good: player when ${who} worked it out, offscreen when it was settled out of sight, out when it came out in the story. A guess, a suspicion or a rumour is not a reveal.`,
-    `- A truth never changes once written; it gains clues and comes out. ${room > 0 ? `Write a new one only when the story has grown a new secret, at most one per reply, and only while fewer than ${limit} are live.` : `No Truth+ now: ${live.length} ${live.length === 1 ? 'is' : 'are'} live and the limit is ${limit}.`}`);
+    `- A truth never changes once written; it gains clues and comes out. One that what the chat has shown makes impossible is closed as offscreen. ${room > 0 ? `Write a new one only when the story has grown a new secret, at most one per reply, and only while fewer than ${limit} are live.` : `No Truth+ now: ${live.length} ${live.length === 1 ? 'is' : 'are'} live and the limit is ${limit}.`}`);
   out.push('- An OOC reply has no block.', '</Author_Notebook>');
   return out.join('\n');
 }

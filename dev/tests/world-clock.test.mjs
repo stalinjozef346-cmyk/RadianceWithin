@@ -224,7 +224,7 @@ test('Each story reply sees the clock as the story last set it, never run on by 
   for (const fn of ctx.eventSource.handlers.GENERATION_STARTED) await fn('normal', {}, false);
   const text = slot.at(-1)[1];
   assert.match(text, /^Clock: 21:00$/m);
-  assert.match(text, /The clock does not run on its own: write Clock whenever this reply moves time on/);
+  assert.match(text, /The clock does not run on its own: Clock moves on by the time this reply takes, and after midnight or a night’s sleep Date is the next day\. Date, Season and Clock go into every block, changed or not/);
   assert.doesNotMatch(text, /real time/);
   assert.match(text, /^Wx: Heavy rain$/m);
   const read = world.read();
@@ -384,7 +384,7 @@ test('The date in parts for the pop-up, and replies asked for the full date with
   assert.match(text, /The date recorded now, “May 1”, is missing its year: write Date in full in this reply\./);
   const full = worldPrompt(projectWorld(storedWorld({ 'demo.world.location': 'Market', 'demo.world.date': '1 May, Year 417' }), []), { user: 'Subaru' });
   assert.doesNotMatch(full, /is missing its/);
-  assert.match(full, /^Date: the full date with weekday, day, month and year, only when a new day begins$/m);
+  assert.match(full, /^Date: the full date with weekday, day, month and year$/m);
   // The example line copied word for word changes nothing.
   assert.equal(parseWorldReply('<!--\n<World_Update>\nDate: the full date with weekday, day, month and year, only when a new day begins\n</World_Update>\n-->'), null);
 });

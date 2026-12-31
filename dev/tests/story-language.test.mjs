@@ -99,8 +99,9 @@ test('every kind of preset receives the language and the pronouns exactly once',
       assert.equal(said, pronouns ? 1 : 0, `${about}, ${type}: pronouns`);
       assert.equal(/\[\[|\{\{user\}\}/.exec(text), null, about);
     }
-    // Beside the preset only where it has no tag of its own.
-    assert.equal(h.slots.has('radiance-within:story-language'), kind !== 'tags', about);
+    // Beside the preset only where it has no tag of its own, but that the roleplay comes first goes with every one.
+    assert.equal(h.slots.get('radiance-within:story-language').text.split('[ROLEPLAY FIRST]').length, 2, about);
+    assert.equal(/LANGUAGE RULE|English only|portray/.test(h.slots.get('radiance-within:story-language').text), kind !== 'tags', about);
     h.close();
   }
 });

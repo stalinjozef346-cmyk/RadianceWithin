@@ -80,7 +80,9 @@ async function story(replies = REPLIES, { off = [], list = ['chat-1'], more = 0 
   };
   return { st, ...disk, open, says, asks, go };
 }
-const numbers = text => String(text ?? '').replace(/\b(Reply|reply|message) \d+( of the chat before)?\b|\bearlier(?= (Trust|Affection) )/g, 'Reply #');
+// A chat that goes on from saved records is told that they are newer than its messages.
+const SAVED = ' It was saved after the chat’s last reply, so what it says now is right, also against older messages.';
+const numbers = text => String(text ?? '').replace(SAVED, '').replace(/\b(Reply|reply|message) \d+( of the chat before)?\b|\bearlier(?= (Trust|Affection) )/g, 'Reply #');
 const same = (after, before) => { for (const [slot, text] of before) { const now = numbers(after.get(slot)).split('\n'), then = numbers(text).split('\n'); assert.deepEqual(now.filter(line => !then.includes(line)), then.filter(line => !now.includes(line)), slot); assert.equal(now.length, then.length, slot); } };
 
 test('the new chat tells the AI what the old one did, system by system', async () => {
@@ -203,7 +205,7 @@ test('a workspace imported into another chat goes on there: the clock moves with
   const from = await story(), file = await exported(from), before = await from.asks();
   // Back into its own chat everything stays where it was.
   await imports(from, file);
-  assert.deepEqual([...await from.asks()], [...before]);
+  assert.deepEqual([...await from.asks()].map(([slot, text]) => [slot, text.replace(SAVED, '')]), [...before]);
   assert.ok((await from.open()).state.values['bonds.people'].some(person => person.log.some(item => item.at > 0)));
   from.st.host.dispose();
   const into = await story([]);

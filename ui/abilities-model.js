@@ -803,7 +803,7 @@ export function abilitiesPrompt(view, { user = '', tracking = true, body = false
   if (left) out.push(`(${left} more ${left === 1 ? 'ability is' : 'abilities are'} not listed here.)`);
   out.push('',
     'Rules:',
-    `- An ability works exactly as written: it does what "What it does" says and no more, its cost is paid and its drawbacks happen every time ${who} uses it, and its limitations hold; where one counts uses or time, go by when it was last used. If a lorebook entry describes it differently, this list is the current version.`,
+    `- An ability works as written here, and as the chat has shown it since: it does what "What it does" says and no more, its cost is paid and its drawbacks happen every time ${who} uses it, and its limitations hold; where one counts uses or time, go by when it was last used. If a lorebook entry describes it differently, this list is the newer version.`,
     `- Abilities are secret. A character who is not listed under "Who knows" does not know the ability exists: they do not name it, expect it or plan around it, and only react to what they see happen.`,
     `- ${who} uses an ability only when the player's message has ${who} use it. A lost or sealed ability cannot be used until it is regained.`,
   );

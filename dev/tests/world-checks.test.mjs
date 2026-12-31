@@ -62,8 +62,8 @@ test('A first fill is asked for in full, without the words of later changes', ()
   for (const field of ['Date', 'Season', 'Clock', 'Loc', 'Wx', 'Atmosphere', 'Scene phase', 'Arc', 'Ari.Outfit', 'Ari.Position', 'Ari.Condition', 'Ari.Hands', 'Name.Outfit', 'Name.Position', 'Name.Mood', 'Name.Agenda', 'Name.Hands', 'Name.Opinion', 'Thread+']) assert.ok(lines.split('\n').some(line => line.startsWith(`${field}: `)), field);
   // Afterwards the lines are those of a change again.
   const later = ask(after([['Date: 1 May, Year 417\nClock: 21:05\nLoc: Halden\nScene phase: Building\nArc: Setup']]));
-  assert.match(later, /^Date: the full date with weekday, day, month and year, only when a new day begins$/m);
-  assert.match(later, /When a new day begins, also write Date\..*Write them only when that shifts\./s);
+  assert.match(later, /^Date: the full date with weekday, day, month and year$/m);
+  assert.match(later, /Date, Season and Clock go into every block, changed or not.*Write them only when that shifts\./s);
   assert.match(block(later, 'World_Update'), /^Left: Name$/m);
   // The example copied word for word records nothing, whichever it is.
   for (const text of [first, later, ask(after([]), { body: true, quests: true }), ask(after([['Loc: Halden', 'Wealth: 2 gold']]), { body: true, quests: true })]) {

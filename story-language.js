@@ -46,6 +46,8 @@ export const storyPronouns = value => Object.hasOwn(PRONOUN_LINES, value) ? valu
 const TRACKERS = `TRACKERS MUST BE IN ENGLISH ONLY: every hidden update, reply panel and character thought, with all names of things, notes, reasons and descriptions in them. Leave nothing there in the story’s language. This goes before anything else said about their language, and holds whatever language the story, {{user}} or an older entry uses. Put into English what they take from the story, and an older entry too whenever you update it. Tags, labels and fixed words stay exactly as given, and digits and the marks : | ( ) are the plain ASCII ones. A new name, title or currency gets its usual English spelling, in Latin letters and its basic form, such as Medea; one already in the records, {{user}}’s own included, keeps exactly the spelling it has there until a rule here asks for its English one.`;
 // The same for a story that no rule is sent for: in English, or in whatever the player writes.
 const TRACKERS_ALONE = 'Write every hidden update, reply panel and character thought in English only, whatever language the story or {{user}} uses.';
+// Every record is a memory of the chat, so it never outweighs the chat itself.
+const ROLEPLAY_FIRST = '[ROLEPLAY FIRST]\nThe records sent with this chat (World State, Bonds, quests, family, rooms and all others) only remember the roleplay. Where one disagrees with what the chat has shown, newest messages first, the roleplay is right: write the reply by it, and correct that record in this reply’s update if the update has a line for it. What a record keeps hidden or adds beyond the chat is no disagreement.';
 const MIXED_RULE = `[LANGUAGE RULE]
 THIS STORY MIXES LANGUAGES.
 - Narration, and all else outside dialogue and trackers: the language {{user}}’s messages are written in. Lines quoted in another language do not change it.
@@ -73,11 +75,12 @@ function carriesTag(settings, tag, type) {
 }
 // The rules that have to be sent beside the preset: the ones it has no [[tag]] for (tagged:
 // whether its tags are filled at all). English needs none there, only the line about the trackers
-// while the reply writes any (trackers).
+// while the reply writes any (trackers). With them goes the rule that the roleplay comes first.
 export function missingRules(values, { settings = null, tagged = false, type = 'normal', trackers = false } = {}) {
   const has = tag => tagged && carriesTag(settings, tag, type), rules = tagRules(values);
   return [
     has('[[Language]]') ? '' : storyLanguage(values?.[LANGUAGE_KEY]) === languageDefaults[LANGUAGE_KEY] ? trackers && TRACKERS_ALONE : rules.language,
     has('[[pronouns]]') ? '' : rules.pronouns,
+    trackers && ROLEPLAY_FIRST,
   ].filter(Boolean).join('\n\n');
 }

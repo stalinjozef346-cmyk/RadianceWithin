@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.8.1 (2026-12-31)
+
+The roleplay comes first. Players reported that the date, the time and the season in the World State did not match their story.
+
+- **Date, season and time in every reply.** The AI was asked for a date only when a new day began and for a season only when it turned, so a wrong one stayed. Now every reply says all three as the story stands, and where your message or the story names another day, month, year, season or time than the record, the story's counts.
+- **What you see counts.** Many characters write the date, the time or the season at the top or the end of their reply. Where that disagrees with the hidden update of the same reply, the visible one is taken, without setting anything up. It also counts when a reply forgot its hidden update or was cut off before the end of it. Notices, letters and dialogue are left alone.
+- **One rule for every system.** Bonds, Quests, Family Tree, Abilities, Rooms, Notebook and all others are now sent as a memory of the chat: where one disagrees with what the chat has shown, the chat is right and the record is corrected. Only World State and Body State said so before, and the Family Tree, Abilities, Rooms and Notebook told the AI to hold on to the record.
+- **What you set by hand holds.** After you change the World State yourself, the next reply is told that it is newer than the chat.
+
+Also repaired:
+
+- An earlier time was ignored: with 14:00 on record, a reply that said noon left it at 14:00.
+- "Two weeks later", "three months later" and "a year later" were stored as the date itself, and "+3 days" was lost.
+- "24 April" after "1 May, Year 417" lost its weekday and its year, and so did a date in another month.
+- Day, month and year on lines of their own became "Day 3", and "Year: 420" alone was lost.
+- A reply that went past midnight but repeated the old date stayed on that day.
+
+**Tokens:** about 170 more go out with each reply, and the reply writes two or three short lines more.
+
+Checked with 1,400 automated tests, 6 of them new, 75 checks of the pages in a browser, five long chats that read the same as before wherever their dates were right, and four fresh replies by GPT 6.3 Astra in a running SillyTavern: nine in the morning where the record said 15:26, three months from summer to the first frost, another day, year and time named by the player, and a night's sleep with an item the story had given away long ago. All four ended with the right date, time and season, and the item left the Inventory. Other models and group chats were not tried live.
+
 ## 0.8.0 (2026-12-31)
 
 The Family Tree follows how its people change, and handles death and divorce properly.

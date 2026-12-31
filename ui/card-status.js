@@ -76,7 +76,7 @@ function linePairs(line) {
 
 // The runs of status lines in a reply: lines of "Label: value" parts, with
 // blank lines and short headings allowed in between.
-function runs(lines) {
+export function statusRuns(lines) {
   const found = [];
   let current = null;
   const close = () => { if (current) found.push(current); current = null; };
@@ -124,7 +124,7 @@ function scriptLike(pairs) {
 // The status block of a reply, if it has one: at least three different
 // lines. Repeated labels ("AUTHORITY") become one line with every value.
 export function findStatusBlock(text) {
-  const best = runs(visibleLines(text)).filter(run => !run.script).map(run => ({ run, lines: merged(run.pairs) })).filter(item => item.lines.length >= 3)
+  const best = statusRuns(visibleLines(text)).filter(run => !run.script).map(run => ({ run, lines: merged(run.pairs) })).filter(item => item.lines.length >= 3)
     .sort((a, b) => b.lines.length - a.lines.length)[0];
   return best ? { title: best.run.title || '', lines: best.lines.slice(0, 24) } : null;
 }
@@ -152,7 +152,7 @@ export function readStatusValues(text, items = []) {
   const keyOf = item => (item.path ? '→' : '') + fold(item.label);
   const keys = new Set(wanted.map(keyOf));
   let best = null, score = 0;
-  for (const run of runs(visibleLines(text))) {
+  for (const run of statusRuns(visibleLines(text))) {
     if (run.script) continue;
     const lines = merged(run.pairs);
     const hits = lines.filter(line => keys.has(keyOf(line))).length;

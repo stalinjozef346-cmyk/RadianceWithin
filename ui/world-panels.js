@@ -305,7 +305,7 @@ function statusCard(state) {
   const body = (items.length
     ? `${title ? `<p class="w-status-title">${icon('panel')}<span>${esc(title)}</span>${btn('Rename', 'world:card-title', focusAttr('card-title'), 'btn small')}</p>` : ''}<ul class="w-status">${items.map(row).join('')}</ul>
       <p class="w-hint">Shown lines stay in the character’s block, in this order. A shown line that feeds a part gives the World State its value, so the hidden update never repeats it. A line left out feeds nothing: the World State tracks that part itself.</p>`
-    : `<p class="w-empty">No status block is listed. If this character writes one in every reply, such as Day, Time, Location or who is present, find it here.</p>`) +
+    : `<p class="w-empty">No status block is listed. If this character writes one in every reply, such as Day, Time, Location or who is present, find it here. Its date, time and season already count without that.</p>`) +
     (offer ? note(`Message ${esc(found.index + 1)} has a status block${found.title ? `, “${esc(found.title)}”` : ''}, with ${esc(found.lines.length)} lines.`) : '') +
     `<div class="s-card-actions">${btn(`${icon('search')} Find it in the last reply`, 'world:card-find', focusAttr('card-find'), items.length ? 'btn small' : 'btn secondary')}${btn(`${icon('plus')} Add a line`, 'world:card-new', focusAttr('card-new'), 'btn small')}${items.length ? btn('Clear the list', 'world:card-clear', '', 'btn small text-danger') : ''}</div>`;
   return card('The character’s own status block', 'Some character cards write their own world state in every visible reply. List its lines so the World State takes those values from it instead of tracking the same things twice, and choose what the character keeps showing.', body);

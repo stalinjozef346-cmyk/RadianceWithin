@@ -15,8 +15,8 @@ Both follow the original Megumin Suite World State line format ([render.js](http
 | NPC fields Outfit, Position, Mood, Agenda, Secret | Outfit, Position, Condition, Mood, Agenda, Hands and a new **Opinion** (how they see the player now, in a few words). |
 | Secret and Seed lines | Secrets are left to the Notebook; events still to come to Planted Seeds ([seeds.md](seeds.md)), a sealed section of the World State page. |
 | Off-screen list grows with everyone who ever left | Only people who stepped away and are coming back soon: at most 4, and they drop out after 16 messages. Someone leaving for a long time leaves the World State. |
-| One Time line | A Calendar (date) and a separate 24-hour story Clock that runs in real time. |
-| — | A **Season** (the time of year in the story's own calendar), reported only when it turns. |
+| One Time line | A Calendar (date) and a separate 24-hour story Clock that moves only with the story. |
+| — | A **Season** (the time of year in the story's own calendar), reported in every reply with the date and the time. |
 | Arc phase, Scene phase (11.5) | Kept, with the same five steps each, shown as phase bars. |
 | — | Switches for every part, and the character card's own visible status block can feed parts so nothing is tracked twice. |
 
@@ -37,7 +37,7 @@ Both follow the original Megumin Suite World State line format ([render.js](http
 | `world.absorbed` | Keys (`w` + 16 hex digits) of reply blocks already taken into the stored values (newest 20,000). |
 | `world.tailIndex`, `world.tailKeys` | The latest reply taken in (its chat index, or -1) and the keys of its Inventory blocks. See "Going back after an edit" below. |
 | `world.off` | Parts switched off (see "Parts"). Empty by default. |
-| `world.clockRuns` | Whether the story clock runs in real time. On by default. |
+| `world.clockRuns` | From older versions, whose clock ran in real time. Ignored. |
 | `world.card`, `world.cardTitle` | The character's own status block: up to 24 listed lines `{ label, show, feeds, path? }` and its title (up to 40 characters). See "The character's own status block". |
 | `world.savedAt`, `world.savedStamp`, `world.savedCard` | The author's last save: the chat length then, the time (ms), and what the status block said then (one `label|value` reading per line). |
 
@@ -74,17 +74,16 @@ Items: Folded map (Coat pocket); Lantern (…); Bread x2 (Satchel); …
 
 followed by the update rules and an example hidden block. The player's lines use the persona's name. At most 10 people in the scene and the 4 most recent people who stepped away are listed. A part that is switched off is left out of both the state and the example block. **See what the AI receives** on either page shows the exact text.
 
-The rules tell the story that the clock runs on its own in real time, so Clock is written only when a reply moves time on by more than a few minutes (travel, a long talk, a time skip, sleep), and that `Offscreen` is only for someone who steps out and will be back soon, while someone leaving for a long time gets a `Left:` line. When the clock has no time yet the reply is asked to write one; when the author stopped the clock, the reply is asked to write Clock whenever time moves on.
+The roleplay decides the date, the season and the time, never the record. Replies are asked for all three in every block, changed or not, as the story stands when the reply ends: what is only asked for when it changes stays wrong once it is. Where the chat, the player's newest message or the visible reply says another day, month, year, season or time than the one recorded, the reply writes what the roleplay says. After a save by hand, until the next reply, the AI is told that the record is newer than the chat. `Offscreen` is only for someone who steps out and will be back soon, while someone leaving for a long time gets a `Left:` line.
 
 ## What a reply reports
 
-In every roleplay reply (an OOC reply has none), right after the story and before the final `<Blocks>` envelope when the reply has one, since the preset lets nothing follow that envelope, in an HTML comment the reader never sees. This follows the preset's World State modes: a `<World_Update>` holds only the fields that changed, and when nothing changed its whole body is exactly `No changes`. `<Inventory_Update>` is written only when the inventory changed. While nothing is recorded yet, the block is the preset's bootstrap form instead: the same lines inside `<World_State>`, recording the scene, the player and everyone present from what the story has shown; later replies go back to `<World_Update>`:
+In every roleplay reply (an OOC reply has none), right after the story and before the final `<Blocks>` envelope when the reply has one, since the preset lets nothing follow that envelope, in an HTML comment the reader never sees. This follows the preset's World State modes: a `<World_Update>` holds the date, the season, the time and the fields that changed. With those three switched off or fed by the status block, a reply in which nothing changed has exactly `No changes`. `<Inventory_Update>` is written only when the inventory changed. While nothing is recorded yet, the block is the preset's bootstrap form instead: the same lines inside `<World_State>`, recording the scene, the player and everyone present from what the story has shown; later replies go back to `<World_Update>`:
 
 ```
 <!--
 <World_Update>
-Date: … (only when a new day begins)      Clock: HH:MM
-Season: … (only when it turns)
+Date: …         Season: …      Clock: HH:MM
 Loc: …          Wx: …          Atmosphere: …
 Scene phase: …  Arc: …
 Kai.Outfit: …    Kai.Position: …   Kai.Condition: …  Kai.Hands: …
@@ -138,11 +137,15 @@ A save from before 0.5.0 has only `world.tailIndex` and `world.tailKeys`: then a
 
 ## Story clock
 
-The Clock is a 24-hour time of day kept apart from the Calendar. It runs in real time between replies: every real minute in play moves it on a minute, counted from the message that last set it (or the author's last save). Each gap between messages counts at most 30 minutes, so time away from the chat does not run it, and the live gap since the last message counts the same way. At midnight the Calendar rolls on a day: `Day N` counts up, weekday names move on, and a month and day (`June 21`, `21st of June`) roll into the next month (February has 28 days, or 29 when the story is already on the 29th).
+The Clock is a 24-hour time of day kept apart from the Calendar. It moves only with the story: a reply, the character's own status block or the author sets it. It never runs in real time.
 
-A Continue gives a reply a new time in SillyTavern; a reply that only grew (same swipe, earlier text still at its start) keeps the time it was first seen with, so the clock does not wind back. A swipe takes its own time. After a page reload the time SillyTavern saved is used.
+- **The time a reply gives is the time**, also when it is earlier than the one on record: then the record was wrong. Without a Date line, a time six hours or more back is the next morning, and the calendar moves on a day. From the evening to the small hours it is the next day also when the old date was written again.
+- **Dates** may be corrected in either direction. A day and month without a year keep the year, or take the one next to it when that lies nearer (`2 January` after `28 December, Year 417`), and the story's own week goes on (`carryDate`). `Year: 420` alone corrects the year; `Day`, `Month`, `Year` and `Weekday` on lines of their own are one date. `two weeks later`, `+3 days`, `next month` and `a year later` move the date on (`moveDate`). In a story that only counts its days a month is 30 and a year 365; how a month of this world's own goes on nobody knows, so there only the year moves.
+- **Rolling on**: `Day N` counts up, weekday names move on, and a month and day (`June 21`, `21st of June`) roll into the next month (February has 28 days, or 29 when the story is already on the 29th).
 
-The page shows the clock as an alarm-clock face (`role="timer"`, ticking each second) with **Set the time**, **+15 min**, **+1 hour** and **Run in real time**. Stopping keeps the time shown; starting again runs on from then.
+### What the reply shows its reader
+
+Many characters write a header or a status block of their own (`Friday, 9 June | 08:30 | Early summer`, or `Date: … | Time: … | Season: …`). `visibleScene` in `ui/visible-scene.js` reads the date, the time and the season from one at the top of a reply, and from one at its end once two replies in a row have it. Where it disagrees with the hidden lines of the same reply, the visible one is right (`withVisibleScene`). A header stands at the start of the story and the hidden lines at its end, so hidden lines up to two days later stay. A reply without a hidden update, or cut off inside it, gives an entry of its own (`shown: true`) with these three only: it says nothing about the people, and one from before a save by hand is old news. Notices, letters, dialogue, hidden blocks and the panels of `<Blocks>` are not read. Nothing has to be set up; listing the lines by hand, below, also keeps the AI from tracking them twice.
 
 ## Parts
 
@@ -191,6 +194,10 @@ A workspace without `inventory.items` is migrated once:
 - a single-paragraph thread list is split into one thread per sentence.
 
 Character Sheet meters and numbers now start at numbers; a meter's start stays between 0 and its maximum. Older starts such as `75%` become 75 and `full` becomes the maximum.
+
+## The roleplay comes first
+
+Every record is a memory of the chat and never outweighs it. `ROLEPLAY_FIRST` in `story-language.js` says so once for all systems, in the slot of `native-language.js`, while any tracker is on: where a record disagrees with what the chat has shown, newest messages first, the reply follows the chat and corrects the record if its update has a line for it. What a record keeps hidden (Planted Seeds, a truth in the Notebook) or adds beyond the chat is no disagreement. The World State repeats it for the date, the season and the time, and Body State for wounds. Abilities still outweigh a lorebook entry, which describes them as they were at the start.
 
 ## Language
 

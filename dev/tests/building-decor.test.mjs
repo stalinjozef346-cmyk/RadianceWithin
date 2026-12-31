@@ -119,7 +119,7 @@ test('the AI thinks a room and everyone in it through before it writes, and long
   for (const at of [{ where: 'Kitchen' }, {}, { here: { building: 'Rem House', room: 'Study', size: [5, 4], items: [{ name: 'Desk' }, { name: 'Chair' }, { name: 'Lamp' }], doors: [] } }]) {
     const text = roomsPrompt(at);
     assert.match(text, /Reason before you write[\s\S]*a clear way of 1 m from the door/); assert.match(text, /never in furniture or walls, never crowded unless the story has them close/); assert.match(text, /12 to 20 items[\s\S]*paintings, plants/);
-    assert.ok(text.length < 2900, String(text.length));
+    assert.ok(text.length < 2940, String(text.length));
   }
   const items = Array.from({ length: 18 }, (_, i) => ({ name: i < 12 ? `Table ${i}` : `Painting ${i}`, place: 'left wall, far end', note: 'in a gilded frame', since: 3 })), late = { name: 'Portrait', place: 'far wall', note: 'slashed', since: 7 };
   const line = recordLines({ building: 'Rem House', room: 'Study', items: [...items, late] }).at(-1);

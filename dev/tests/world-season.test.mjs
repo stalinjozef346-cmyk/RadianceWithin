@@ -36,14 +36,15 @@ test('The story reports a new season in the hidden block, under any common name'
   assert.equal(worldValues(view)['demo.world.season'], 'Early winter');
 });
 
-test('The prompt asks for the season once it is clear, and afterwards only when it turns', () => {
+test('The prompt asks for the season in every reply, so a wrong one never stays', () => {
   const blank = worldPrompt(projectWorld(storedWorld({ 'demo.world.location': 'The archive' }), []), { user: 'Kai' });
-  assert.match(blank, /^Season: the new season, only when it turns$/m);
-  assert.match(blank, /Season is the time of year in the story’s own calendar\. Write it once the story makes it clear; one day’s weather never changes it\./);
+  assert.match(blank, /^Season: the season$/m);
+  assert.match(blank, /Date and Season go into every block, changed or not, as the story stands when this reply ends\. The roleplay decides them, not the record/);
+  assert.match(blank, /Season is the time of year in the story’s own calendar and turns with its months; one day’s weather never changes it\./);
   assert.doesNotMatch(/<Current_World_State>([\s\S]*?)<\/Current_World_State>/.exec(blank)[1], /Season/);
   const set = worldPrompt(projectWorld(storedWorld({ ...storyDefaults }), []), { user: 'Kai' });
   assert.match(/<Current_World_State>([\s\S]*?)<\/Current_World_State>/.exec(set)[1], /^Season: Late autumn$/m);
-  assert.match(set, /Write it only when the season turns; one day’s weather never changes it\./);
+  assert.match(set, /^Season: the season$/m);
   // Switched off: neither the line, the rule nor the stored value reaches the story.
   const off = worldPrompt(projectWorld(storedWorld({ ...storyDefaults }), []), { user: 'Kai', off: ['season'] });
   assert.doesNotMatch(off, /Season/);
@@ -83,5 +84,5 @@ test('An unknown season is no season: the story can still record it later', () =
   }
   const view = projectWorld(storedWorld({}), [], { card: [{ feeds: 'season', value: 'Unknown', index: 2 }] });
   assert.equal(view.scene.season, '');
-  assert.match(worldPrompt(view, { user: 'Kai' }), /Write it once the story makes it clear/);
+  assert.match(worldPrompt(view, { user: 'Kai' }), /^Season: the season$/m);
 });
