@@ -45,7 +45,7 @@ export function attachCharacterState({ document, hostWindow, local, getContext, 
   const saved = () => { try { const value = JSON.parse(local?.getItem(PLACE_KEY)); return value && typeof value === 'object' ? value : {}; } catch { return {}; } };
   // Kept where the World State window keeps its size.
   const remember = patch => { try { local?.setItem(PLACE_KEY, JSON.stringify({ ...saved(), ...patch })); } catch { /* Kept for this visit only. */ } };
-  let ready = false, frame = 0, disposed = false, source = null, newest = null, newestAt = -1, count = 0;
+  let ready = false, frame = 0, disposed = false, source = null, newest = null, newestAt = -1, beating = null, count = 0;
   // By message: whether the player opened or closed its bar, and whether it stood in the chat finished.
   const byHand = new WeakMap(), finished = new WeakSet(), marks = new WeakMap(), nothing = new WeakMap();
   // By message: what its notices of Standing say, and what all of them said when they last came in.
@@ -134,6 +134,8 @@ export function attachCharacterState({ document, hostWindow, local, getContext, 
     const context = getContext(), chat = Array.isArray(context?.chat) ? context.chat : [], rows = [...root.children].filter(node => node.classList.contains('mes'));
     const told = read(context, chat), { at, version } = told, on = told.on && !inWindow(), last = chat.findLastIndex(isWrittenReply), changes = [];
     let opened = null;
+    // The message whose heart goes on. A reply that is being written, or written anew, says nothing yet, so no other heart starts meanwhile.
+    if (!(chat.length && writing(context, chat, chat.length - 1)) && !(last < newestAt && document.body.dataset?.generating === 'true')) beating = chat[(told.hurt?.beats ?? 0) - 1] ?? null;
     // A reply taken away to be written again does not open the one before it meanwhile.
     if (!(last < newestAt && document.body.dataset?.generating === 'true' && !chat.includes(newest))) {
       // What the player did with the newest is how the newest is shown, so with the next reply it closes.
@@ -164,6 +166,7 @@ export function attachCharacterState({ document, hostWindow, local, getContext, 
       });
     }
     if (changes.length) keepView(context, stay, () => { for (const change of changes) change(); return opened; });
+    for (const row of rows) partOf(row, NOTICES_CLASS)?.classList.toggle('is-beating', !!beating && chat[Number(row.getAttribute('mesid'))] === beating);
   }
 
   // ---------------------------------------------------------------- the bar --

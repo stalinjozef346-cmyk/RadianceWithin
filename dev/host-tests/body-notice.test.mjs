@@ -101,3 +101,29 @@ test('Without Bonds and thoughts it still stands under the reply, and its line o
   assert.ok(page.row(1).querySelector('.radiance-notices').querySelector('[data-nav="body"]'));
   done();
 });
+
+test('The newest heart beats on under later messages until its wound is looked after, and no older one starts while a reply is written anew', async () => {
+  const { st, page, all, says, visit, done } = await open(talk(DEEP));
+  const beating = () => page.chat.children.filter(row => row.querySelector('.radiance-notices')?.classList.contains('is-beating')).map(row => Number(row.getAttribute('mesid')));
+  assert.deepEqual(beating(), [1]);
+  await says(PLAIN); await says(PLAIN);
+  assert.deepEqual([all(), beating()], [{ 1: 2 }, [1]]);
+  await says(RUN);
+  assert.deepEqual([all(), beating()], [{ 1: 2, 7: 3 }, [7]]);
+  await says(tells(body('Thorax: healthy', 'Left arm: healthy', 'Blood: 5000/5000')));
+  assert.deepEqual(beating(), []);
+  // The reply that healed it, while a new version of it is on its way.
+  const last = st.chat.at(-1), mes = last.mes;
+  Object.assign(last, { swipe_id: last.swipes.length, mes: '...' });
+  await st.emit('MESSAGE_SWIPED', st.chat.length - 1); await settle();
+  assert.deepEqual(beating(), []);
+  Object.assign(last, { swipe_id: 0, mes });
+  await st.emit('MESSAGE_SWIPED', st.chat.length - 1); await settle();
+  assert.deepEqual(beating(), []);
+  // Deleted, the wound is open again.
+  st.chat.length--; await st.emit('MESSAGE_DELETED', st.chat.length); await settle();
+  assert.deepEqual(beating(), [7]);
+  await visit(state => { state.values['bodyState.notices'] = false; });
+  assert.deepEqual(beating(), []);
+  done();
+});

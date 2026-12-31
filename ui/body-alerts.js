@@ -35,6 +35,8 @@ export function woundStage({ kind, id, severity, conditions = [], note = '' }) {
   if (severity === 'injured') return kind === 'organs' || bleedsInside(note) ? 2 : 1;
   return kind === 'organs' || (has('fracture') && kind !== 'organs') ? 1 : 0;
 }
+// How grave a wound still is that was told of before. The loss of a part alone (stage 1) never heals, so it is over once told.
+const goesOn = part => { const stage = woundStage(part); return part.severity === 'lost' && stage === 1 ? 0 : stage; };
 const EYE = /_eye$/, GRAVE = ['bleeding', 'infection', 'poisoned'], SMALL_BONE = /\b(?:finger|thumb|pinky|knuckle|toe|nose|tooth|teeth)s?\b/i;
 // "No internal bleeding" and "internal bleeding stopped" are none.
 const bleedsInside = note => String(note).split(/[.;,]/).some(piece => INSIDE.test(piece) && conditionsOf(piece).includes('bleeding'));
@@ -88,9 +90,10 @@ function sayingFor(stage, wound, heard) {
 const key = ({ kind, id }) => `${kind}:${id}`;
 const partsOf = view => [['regions', view.regions], ['organs', view.organs]].flatMap(([kind, list]) => list.map(({ id, severity, conditions, note, treatment }) => ({ kind, id, severity, conditions: [...conditions], note, cared: !!treatment?.trim() && !conditions.includes('bleeding') })));
 // stored, replies, absorbed, tail: as for projectBody.
-// Returns the notices by the number of the reply's message: { stage, text }.
+// Returns the notices by the number of the reply's message: { stage, text }. beats: the number of the one whose heart
+// goes on: the newest, while the body is still in as bad a way as it says; 0 for none.
 export function bodyAlerts(stored, replies, { absorbed = [], tail = null } = {}) {
-  const out = new Map(), counted = countedReplies(replies, { absorbed, tail }).filter(({ counts }) => counts);
+  const out = Object.assign(new Map(), { beats: 0 }), counted = countedReplies(replies, { absorbed, tail }).filter(({ counts }) => counts);
   if (!counted.length) return out;
   // The replies the author's record already holds happened to a body told from them alone; the record goes on from there.
   const taken = counted.findLast(({ counts }) => counts === 'taken')?.reply.index ?? -1, byPlace = new Map();
@@ -99,6 +102,9 @@ export function bodyAlerts(stored, replies, { absorbed = [], tail = null } = {})
   const now = bodyCopy(stored && typeof stored === 'object' ? stored : storedBody({})), heard = new Map(), had = new Map();
   // It starts unhurt, with the resources of the record, all of them full.
   let view = taken < 0 ? now : bodyCopy({ ...storedBody({}), trackers: now.trackers.map(item => ({ ...item, value: item.max })) }), low = 0;
+  // told: the wounds that replies told of and nobody has looked after. drained: blood that a reply took is not back yet.
+  const told = new Set();
+  let drained = false;
   for (const index of [...byPlace.keys()].sort((a, b) => a - b)) {
     if (index > taken) view = now;
     const news = byPlace.get(index), before = { parts: new Map(partsOf(view).map(part => [key(part), part])), blood: bloodOf(view) }, ended = new Map();
@@ -110,6 +116,9 @@ export function bodyAlerts(stored, replies, { absorbed = [], tail = null } = {})
     const share = bloodOf(view), lost = bloodStage(share), open = partsOf(view).map(part => ({ ...part, blood: lost > 0, stage: woundStage(part) }));
     const fresh = open.filter(part => part.stage > 0 && worse(part, before.parts.get(key(part)), had.get(key(part))))
       .sort((a, b) => b.stage - a.stage || RANK[b.severity] - RANK[a.severity] || VITAL.has(b.id) - VITAL.has(a.id));
+    for (const part of fresh) told.add(key(part));
+    for (const id of told) if (!open.some(part => part.stage > 0 && key(part) === id)) told.delete(id);
+    drained = lost > 0 && (drained || share < before.blood);
     for (const part of open) {
       if (!(RANK[part.severity] > 0)) { had.delete(key(part)); continue; }
       const known = had.get(key(part)) ?? new Set();
@@ -131,5 +140,8 @@ export function bodyAlerts(stored, replies, { absorbed = [], tail = null } = {})
     const wound = fresh[0]?.stage === stage ? fresh[0] : { blood: true, ...(open.some(part => part.stage > 0 && part.conditions.includes('bleeding')) ? { conditions: ['bleeding'] } : {}) };
     out.set(index + 1, { stage, text: sayingFor(stage, wound, heard) });
   }
+  // now: the body as it stands, with what the author changed by hand.
+  const newest = Math.max(0, ...out.keys()), standing = partsOf(now).filter(part => told.has(key(part))).map(goesOn);
+  if (newest && Math.max(0, ...standing, drained ? bloodStage(bloodOf(now)) : 0) >= out.get(newest).stage) out.beats = newest;
   return out;
 }

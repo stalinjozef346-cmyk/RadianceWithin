@@ -162,3 +162,25 @@ test('The notice names its stage, opens the Body State page and trusts no text',
   assert.match(html, /<p data-said="&lt;b&gt;x&lt;\/b&gt;">&lt;b&gt;x&lt;\/b&gt;<\/p>/);
   for (const stage of [1, 2, 3]) for (const part of ['screen', 'heart', 'head', 'wave']) assert.ok(renderBodyNotice({ stage, text: 'x' }).includes(`class="radiance-body-${part}"`), `${part} at ${stage}`);
 });
+
+test('The newest notice goes on beating while the body is in as bad a way as it says', () => {
+  const beats = (...lines) => alerts(lines.map((line, index) => reply(index, ...[line].flat()))).beats, CUT = 'Left arm: severe | bleeding | open to the bone';
+  assert.equal(alerts([]).beats, 0);
+  assert.equal(beats(CUT), 1);
+  assert.equal(beats(CUT, 'Right leg: light | none | bruised'), 1, 'a reply that says nothing of it');
+  assert.equal(beats(CUT, 'Left arm: severe | bandaged, treated | stitched'), 0, 'looked after');
+  assert.equal(beats(CUT, 'Left arm: injured | none | closing'), 0, 'not as grave any more');
+  assert.equal(beats(CUT, 'Thorax: critical | bleeding | run through'), 2, 'only the newest');
+  assert.equal(beats(CUT, 'Thorax: critical | bleeding | run through', 'Thorax: healthy'), 0, 'no older one starts again');
+  assert.equal(beats('Thorax: critical | bleeding | run through', 'Thorax: critical | bandaged, treated | packed'), 1, 'it can still kill');
+  // Lost blood counts by itself, until it is back.
+  assert.equal(beats('Blood: 3300/5000'), 1);
+  assert.equal(beats('Blood: 3300/5000', 'Blood: 5000/5000'), 0);
+  // The loss of a part never heals: told once, its heart goes on only for what is wrong with it.
+  for (const line of ['Left arm: lost | none | gone at the elbow', 'Left eye: lost | none | blind']) assert.equal(beats(line), 0, line);
+  assert.equal(beats('Left arm: lost | bleeding | gone at the elbow'), 1);
+  assert.equal(beats('Left arm: lost | bleeding | gone at the elbow', 'Left arm: lost | bandaged | the stump is bound'), 0);
+  // What was wrong before the story is none of its business, and a wound healed by hand is healed.
+  const stored = storedBody({ 'bodyState.regions': [{ id: 'right_leg', severity: 'critical', conditions: ['bleeding'], note: '', treatment: '' }] });
+  assert.equal(alerts([reply(0, CUT), reply(1, 'Left arm: healthy')], { stored }).beats, 0);
+});
