@@ -473,6 +473,26 @@ async function run() {
     await click('dialog [data-action="close-modal"]');
     return {family:row, beside:seen};
   });
+  if (!baseline) await check('320px: every page fits the narrowest phone, and a category keeps the menu open', async () => {
+    await resize(320, 640);
+    const scrolls = el => { for (let up = el.parentElement; up && up !== page().body; up = up.parentElement) if (/auto|scroll/.test(win().getComputedStyle(up).overflowX) && up.scrollWidth > up.clientWidth) return true; return false; };
+    const wrong = [];
+    for (const [group, pages] of Object.entries(routeGroups)) for (const route of pages) {
+      await nav(group, route);
+      const slide = page().documentElement.scrollWidth - win().innerWidth;
+      if (slide > 0) wrong.push(route + ' slides ' + slide + 'px');
+      const out = all('#page-content *').find(el => { const box = el.getBoundingClientRect(); return box.width > 2 && box.height > 2 && !el.closest('svg svg, svg g') && (box.right > 321 || box.left < -1) && !scrolls(el); });
+      if (out) wrong.push(route + ': ' + out.tagName + '.' + out.className + ' is cut off');
+    }
+    expect(!wrong.length, wrong.join('; '));
+    await openDrawer();
+    await click('[data-category="extension"]');
+    expect(page().querySelector('.navigation-shell.open'), 'Choosing a category closed the menu before a page could be chosen.');
+    expect(all('.nav-link').length && all('.nav-link').every(onScreen), 'The pages of the menu are off the screen.');
+    await click('.nav-link[data-nav="quests"]');
+    expect(!page().querySelector('.navigation-shell.open'), 'Choosing a page left the menu open.');
+    return {pages:Object.values(routeGroups).flat().length};
+  });
   if (!baseline) await check('The connection map opens on the chosen couple on a phone', async () => {
     await resize(390, 844);
     await nav('extension','relationships');

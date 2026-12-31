@@ -1,0 +1,53 @@
+/* The workspace on a phone or a tablet: what every page shares. Each page's own narrow rules stand with the page.
+   Loaded last, so these win over the rules they narrow. */
+
+/* Pulling past the top of a page must not reload SillyTavern under it. */
+html{overscroll-behavior:contain}
+
+/* ---- By width: a phone held upright ---- */
+@media(max-width:600px){
+  /* Dialogs take the screen, with a narrow edge of the page around them. */
+  dialog,dialog.wide{width:calc(100vw - 16px);max-width:none;max-height:calc(100dvh - 16px)}
+  .modal-header{padding:12px 12px 12px 18px}
+  .modal-body{padding:18px}
+  .modal-footer{padding:12px 18px}
+  /* Messages at the top: at the bottom they lie on a dialog's buttons. A tap goes through them. */
+  .toasts,dialog[open]~.toasts{inset:8px 8px auto 8px;max-width:none;align-items:center;pointer-events:none}
+  .toast{padding:11px 14px}
+  /* A choice of several stands under its text, over the whole width. */
+  .setting-row:has(>.segmented){flex-direction:column;align-items:stretch;gap:12px}
+  .segmented button{flex:1 1 auto;text-align:center}
+  /* The menu's room goes to its pages. */
+  .nav-category-heading{margin:14px 10px 10px;padding-bottom:12px}
+  .nav-category-heading p,.sidebar-cat{display:none}
+  .bs-tracking .setting-row+.setting-row{margin-top:18px}
+}
+/* The longest buttons break into two lines rather than run out of a small phone. */
+@media(max-width:400px){.btn{white-space:normal}}
+
+/* ---- By height: a phone on its side, or with its keyboard open ---- */
+@media(max-height:500px){
+  .topbar{height:48px}
+  .topbar-actions .btn,.more-button,.toolbar-search{min-height:34px}
+  .page-heading{min-height:0;margin:12px 0 16px}
+  dialog,dialog.wide{max-height:calc(100dvh - 12px)}
+  .modal-header{padding-top:7px;padding-bottom:7px}
+  .modal-footer{padding-top:8px;padding-bottom:8px}
+  .brand{min-height:50px;padding-top:6px;padding-bottom:6px}
+  .sidebar-search{margin:8px 12px 2px}
+  .nav-category-heading{margin:10px 10px 6px;padding-bottom:8px}
+  .brand-sub,.nav-category-heading p,.sidebar-cat,.sidebar-bottom{display:none}
+  /* Only the buttons a finger needs stay in view while typing. */
+  button,a,input,select,textarea{scroll-margin-top:60px}
+}
+
+/* ---- By touch: small buttons take taps from a little around them, and look the same ---- */
+@media(pointer:coarse){
+  .sidebar-search kbd,.toolbar-search kbd{display:none}
+  .sidebar-close{width:34px;min-width:34px;height:34px}
+  :where(.switch,.w-tool,.w-pen,.qt-text-button,.qt-count-button,.qt-step-button,.qt-title-button,.bs-small-action,.bs-text-action,.ft-square-button,.ft-zoom-value,.ft-bot-picker,.nr-text-button,.rp-text-button,.rp-record-title,.rp-identity-edit,.bl-view-option,.bl-square-button,.bl-zoom-value,.wc-remove,.content-footer a,.more-button){position:relative}
+  :is(.switch,.w-tool,.w-pen,.qt-text-button,.qt-count-button,.qt-step-button,.qt-title-button,.bs-small-action,.bs-text-action,.ft-square-button,.ft-zoom-value,.ft-bot-picker,.nr-text-button,.rp-text-button,.rp-record-title,.rp-identity-edit,.bl-view-option,.bl-square-button,.bl-zoom-value,.wc-remove,.content-footer a,.more-button)::after{content:'';position:absolute;inset:-7px 0}
+  .w-pen::after{inset:-8px}
+  .w-item-tools .w-pen::after{inset:-4px -1px}
+  .switch::after{inset:-9px -8px}
+}

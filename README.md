@@ -2,7 +2,7 @@
 
 A SillyTavern extension that keeps track of a roleplay story in the background: World State, Body State, Building Layout, Bonds, Quests, Inventory, Abilities, Fame & Infamy, Rivals, The Notebook, Planted Seeds, Family Tree, NPC Relationships, Blocks, Dialogue Colors and Writing Check.
 
-It works with any character card or RPG bot. It is made for PC; there is no phone layout yet.
+It works with any character card or RPG bot. It works on a computer and in the browser of a phone or tablet.
 
 ## Install
 

@@ -3,7 +3,7 @@
 :is(#radiance-hud-window, .w-live) .rp-character h3, :is(#radiance-hud-window, .w-live) .rp-you h3 { font-size: .9rem; }
 :is(#radiance-hud-window, .w-live) :is(.rp-character, .rp-you) dd, :is(#radiance-hud-window, .w-live) .rp-facts dd { font-size: .875rem; }
 /* People in the scene: three to a row, each detail cut to three lines until More opens the card. */
-:is(#radiance-hud-window, .w-live) .rp-character-grid.is-compact { grid-template-columns: repeat(auto-fill, minmax(max(250px, calc((100% - 24px) / 3)), 1fr)); gap: 12px; }
+:is(#radiance-hud-window, .w-live) .rp-character-grid.is-compact { grid-template-columns: repeat(auto-fill, minmax(max(min(250px, 100%), calc((100% - 24px) / 3)), 1fr)); gap: 12px; }
 :is(#radiance-hud-window, .w-live) .rp-character.is-compact > header { flex-wrap: nowrap; min-height: 0; padding: 10px 10px 9px 12px; gap: 10px; }
 :is(#radiance-hud-window, .w-live) .rp-character.is-compact .rp-character-who { display: grid; gap: 2px; flex: 1; min-width: 0; }
 :is(#radiance-hud-window, .w-live) .rp-character.is-compact h3 { min-width: 0; line-height: 1.35; }
@@ -87,10 +87,14 @@
 :is(#radiance-hud-window, .w-live) .rp-phase-dock .w-phases { grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 8px 28px; margin: 0; }
 :is(#radiance-hud-window, .w-live) .rp-phase-dock .w-phase { grid-template-columns: auto minmax(0, 1fr) minmax(90px, 150px); align-items: center; gap: 10px; padding: 0; border: 0; background: none; }
 :is(#radiance-hud-window, .w-live) .rp-phase-dock .w-phase strong { overflow: hidden; font-size: .875rem; white-space: nowrap; text-overflow: ellipsis; }
+/* A phase in the story's own words has no steps: the words take their room, on a second line where they need it. */
+:is(#radiance-hud-window, .w-live) .rp-phase-dock .w-phase > strong:last-child { grid-column: 2 / -1; white-space: normal; }
 /* The Inventory tab in a chat: the latest reply's changes, your hands and money in boxes, belongings by where they are kept. */
 :is(#radiance-hud-window, .w-live) .rp-inv-changes { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 14px; padding: 10px 14px; border: 1px solid #dce6ef1c; border-left: 3px solid #e7c47a; border-radius: 9px; background: #c5d6e305; }
 :is(#radiance-hud-window, .w-live) .rp-inv-changes ul { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
 :is(#radiance-hud-window, .w-live) .rp-inv-changes li { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; border: 1px solid #dce6ef22; color: #e0e7eb; font-size: .8125rem; }
+:is(#radiance-hud-window, .w-live) :is(.rp-inv-changes ul, .rp-inv-changes li, .rp-inv-changes li > span) { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+:is(#radiance-hud-window, .w-live) .rp-inv-changes li > b { flex: none; }
 :is(#radiance-hud-window, .w-live) .rp-inv-changes li b, :is(#radiance-hud-window, .w-live) .rp-inv-group li em { font-style: normal; font-weight: 650; font-size: .75rem; font-variant-numeric: tabular-nums; }
 :is(#radiance-hud-window, .w-live) .rp-inv-changes li.is-gain b, :is(#radiance-hud-window, .w-live) .rp-inv-group li.is-gain em { color: #9fdcae; }
 :is(#radiance-hud-window, .w-live) .rp-inv-changes li.is-loss b, :is(#radiance-hud-window, .w-live) .rp-inv-group li.is-loss em { color: #f0a0a0; }
@@ -130,4 +134,19 @@
 @container rw-live-panel (max-width: 440px) {
   :is(#radiance-hud-window, .w-live) .rp-scene-boxes, :is(#radiance-hud-window, .w-live) .rp-inv-boxes[style] { grid-template-columns: minmax(0, 1fr); }
   :is(#radiance-hud-window, .w-live) .rp-inv-boxes .is-hands { grid-column: auto; }
+  /* The atmosphere under its name, over the whole width. */
+  :is(#radiance-hud-window, .w-live) .rp-scene-mood { flex-wrap: wrap; gap: 3px 12px; }
+  :is(#radiance-hud-window, .w-live) .rp-scene-mood > p { order: 1; flex: 1 1 100%; }
+  :is(#radiance-hud-window, .w-live) .rp-phase-dock .w-phase { grid-template-columns: auto minmax(0, 1fr) minmax(72px, 110px); }
+  :is(#radiance-hud-window, .w-live) .rp-drawer.is-changes .rp-drawer-preview { display: none; }
+  :is(#radiance-hud-window, .w-live) .rp-drawer > summary { gap: 8px; padding: 9px 12px; }
+  :is(#radiance-hud-window, .w-live) .rp-drawer > summary > strong { min-width: 0; }
+  /* How many are here goes under the heading, beside the button that adds one. */
+  :is(#radiance-hud-window, .w-live) .rp-section-label:has(> .w-tool) { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; }
+  :is(#radiance-hud-window, .w-live) .rp-section-label > .w-tool { grid-area: 1 / 2 / span 2; }
+  .w-live .rp-section-label > span:nth-child(2) { margin-left: 0; }
+  /* An item's name over the whole width, its number and buttons under it. */
+  :is(#radiance-hud-window, .w-live) .rp-inv-group li:has(> .w-item-tools) { display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: center; gap: 0 8px; }
+  :is(#radiance-hud-window, .w-live) .rp-inv-group li:has(> .w-item-tools) > span { grid-column: 1 / -1; }
+  :is(#radiance-hud-window, .w-live) .rp-inv-group li > .w-item-tools { grid-column: 3; justify-self: end; }
 }

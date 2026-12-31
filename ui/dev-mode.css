@@ -70,6 +70,6 @@
   .dm-frame{flex-direction:column}.dm-frame-actions{flex-direction:row;flex-wrap:wrap}
 }
 .dm-version-actions:empty{display:none}
-@media(max-width:600px){.dm-version{flex-direction:column;align-items:stretch;gap:12px}.dm-version-actions{max-width:none;justify-content:flex-start}}
+@media(max-width:600px){.dm-inuse{flex-direction:column;gap:14px}.dm-files{grid-template-columns:minmax(0,1fr);gap:1px 0}.dm-files dd{margin-bottom:8px}.dm-version{flex-direction:column;align-items:stretch;gap:12px}.dm-version-actions{max-width:none;justify-content:flex-start}}
 /* Preset page: the fixed release as a quiet fallback beside Dev mode. */
 .s-release-fallback{margin-top:16px;font-size:.8125rem;line-height:1.7;color:var(--subtle)}.s-release-fallback a{display:inline-flex;align-items:center;gap:5px;margin-left:4px}.s-release-fallback .icon{width:14px;height:14px}

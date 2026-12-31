@@ -25,8 +25,13 @@
 /* The theme colors SillyTavern's buttons; this one stands in the workspace's own frame. */
 #radiance-within-dialog > header .menu_button { width: auto; margin: 0; padding: 6px 14px; color: #f2e8ce; background: #213549; border: 1px solid #e4edf425; border-radius: 7px; font-size: .875rem; text-shadow: none; filter: none; }
 #radiance-within-dialog > header .menu_button:is(:hover, :focus-visible) { color: #fff1d5; background: #30465c; border-color: #e4edf445; }
-@media (max-width:700px) {
-  #radiance-within-dialog { width: 100%; height: 100dvh; border-radius: 0; }
+/* On a phone, upright or on its side (the same sizes as FULL_SCREEN in host-buttons.js): the whole screen, inside its notch. */
+@media (max-width:700px), (max-width:1000px) and (max-height:500px) {
+  #radiance-within-dialog { width: 100%; height: 100dvh; border: 0; border-radius: 0; padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
+}
+@media (max-width:1000px) and (max-height:500px) {
+  #radiance-within-dialog header { padding-top: 2px; padding-bottom: 2px; }
+  #radiance-within-dialog > header .menu_button { padding-top: 4px; padding-bottom: 4px; }
 }
 
 #chat .mes_text q.radiance-card-dialogue { color: var(--radiance-card-color) !important; }
@@ -35,6 +40,14 @@
 #leftSendForm > #radiance-within-hud-button { order: 5; font-size: var(--bottomFormIconSize); }
 #leftSendForm > #radiance-within-quick-button { order: 6; font-size: var(--bottomFormIconSize); }
 #leftSendForm > .radiance-send-button.is-open { opacity: 1; }
+/* On an upright phone SillyTavern stacks these buttons in one column: in two, the message box keeps its height. */
+@media screen and (max-width: 450px) {
+  #leftSendForm:has(> .radiance-send-button) { width: calc(2 * var(--bottomFormBlockSize) + 2px); }
+  /* With "Compact Input Area", as SillyTavern comes, all stay in one row: slimmer, so there is room to write. */
+  #send_form.compact #leftSendForm:has(> .radiance-send-button) { width: auto; }
+  #send_form.compact #leftSendForm:has(> .radiance-send-button) > div { width: min(var(--bottomFormBlockSize), 32px); }
+  #send_form.compact #leftSendForm > .radiance-send-button { font-size: min(var(--bottomFormIconSize), 26px); }
+}
 /* Megumin's floating wand: its preset options are replaced by the Radiance Within preset. */
 body.radiance-hide-megumin-launcher #prompt-slot-fixed-btn { display: none !important; }
 /* The reply panels live in the World State window, not under each reply. */
@@ -114,7 +127,7 @@ body:has(#left-nav-panel.openDrawer) :is(#radiance-hud-window.is-docked, #radian
 
 
 #radiance-quick-menu {
-  position: fixed; z-index: 3020; min-width: 230px; max-width: 320px; padding: 6px;
+  position: fixed; z-index: 3020; min-width: 230px; max-width: 320px; padding: 6px; overflow-y: auto; overscroll-behavior: contain;
   display: flex; flex-direction: column; gap: 2px;
   color: var(--SmartThemeBodyColor, #e8e3d8);
   background: var(--SmartThemeBlurTintColor, #14161dee);
@@ -133,6 +146,8 @@ body:has(#left-nav-panel.openDrawer) :is(#radiance-hud-window.is-docked, #radian
 #radiance-quick-menu .radiance-quick-item i { width: 1.2em; text-align: center; opacity: .8; }
 #radiance-quick-menu .radiance-quick-item:hover,
 #radiance-quick-menu .radiance-quick-item:focus-visible { background: var(--white20a, #ffffff1f); outline: none; }
+#radiance-quick-menu > * { flex-shrink: 0; }
+@media (pointer: coarse) { #radiance-quick-menu .radiance-quick-item { min-height: 42px; } }
 
 /* The window's card: the workspace's own reply panels (ui/live-panels.css,
    ui/world-live.css, ui/world-state.css, ui/bonds.css, ui/quest-state.css,
@@ -298,7 +313,7 @@ body:has(#left-nav-panel.openDrawer) :is(#radiance-hud-window.is-docked, #radian
 #radiance-hud-window .bs-history-earlier { margin: 4px 0 0; }
 #radiance-hud-window .bs-history-earlier .rp-drawer-body { padding: 4px 12px 12px; }
 /* Abilities: a card for each, two to a row, its history folded. */
-#radiance-hud-window .rp-abilities { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(320px, calc((100% - 12px) / 2)), 1fr)); gap: 12px; }
+#radiance-hud-window .rp-abilities { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(min(320px, 100%), calc((100% - 12px) / 2)), 1fr)); gap: 12px; }
 #radiance-hud-window .rp-abilities:has(details[open]) { align-items: start; }
 #radiance-hud-window .rp-ability { display: flex; flex-direction: column; gap: 9px; min-width: 0; padding: 14px 16px 10px; border: 1px solid #dce6ef22; border-radius: 9px; background: linear-gradient(150deg, #dce9ef05, transparent), #0c1a26; }
 #radiance-hud-window .rp-ability.is-fresh { border-left: 3px solid #e7c47a; padding-left: 14px; }
@@ -351,3 +366,16 @@ body:has(#left-nav-panel.openDrawer) :is(#radiance-hud-window.is-docked, #radian
 #radiance-hud-window .qt-hud .qt-reward-icon { width: 30px; height: 30px; }
 #radiance-hud-window .qt-hud .qt-reward > div > span { font-size: .75rem; text-transform: uppercase; letter-spacing: .06em; color: #9fb3c2; }
 #radiance-hud-window .qt-hud .qt-reward strong { font-size: .9375rem; }
+
+/* On a phone the World State window fills the screen: no place or size to set, and none of those kept from a wider one. */
+@media (max-width:700px), (max-width:1000px) and (max-height:500px) {
+  #radiance-hud-window:not(.is-docked) {
+    top: 0 !important; left: 0 !important; right: auto !important; width: 100vw !important; height: 100vh !important; height: 100dvh !important; transform: none !important;
+    min-width: 0; min-height: 0; max-width: none; max-height: none; resize: none; border: 0; border-radius: 0;
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  }
+  #radiance-hud-window:not(.is-docked) :is(.radiance-hud-grip, .radiance-hud-size) { display: none; }
+  #radiance-hud-window:not(.is-docked) .radiance-hud-head { padding: .4rem .5rem .4rem .75rem; cursor: default; }
+  #radiance-hud-window:not(.is-docked) .radiance-hud-tools .menu_button { min-width: 40px; min-height: 38px; justify-content: center; }
+  #radiance-hud-window .radiance-hud-body { overscroll-behavior: contain; }
+}

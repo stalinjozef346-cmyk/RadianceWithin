@@ -416,3 +416,32 @@ body.documentstyle #chat .radiance-notices { margin-left: 20px; margin-right: 0;
 .radiance-notices.is-new > * { animation: radiance-notice-in .7s ease-out both; }
 @keyframes radiance-notice-in { from { opacity: 0; transform: translateY(5px); } }
 @media (prefers-reduced-motion: reduce) { .radiance-notices.is-new > *, .radiance-notices.is-new .radiance-fame-shine::before { animation: none; } }
+
+/* On an upright phone the column of words between two ornaments is too thin to read: the words take the whole
+   width, and what stood at their sides is smaller or moves up into the corners. */
+@container radiance-notices (max-width: 340px) {
+  .radiance-notices :is(.radiance-infamy-notice, .radiance-fame-notice) { grid-template-columns: minmax(0, 1fr); padding: 34px 16px 14px; }
+  .radiance-notices .radiance-fame-notice .radiance-fame-sparkle { position: absolute; top: 9px; left: 12px; margin: 0; font-size: 20px; }
+  .radiance-notices .radiance-fame-notice > div ~ .radiance-fame-sparkle { left: auto; right: 12px; }
+  .radiance-notices .radiance-infamy-notice .radiance-infamy-bone { position: absolute; top: 14px; left: 9px; width: 44px; height: 14px; margin: 0; transform: rotate(-32deg); }
+  .radiance-notices .radiance-infamy-notice > div ~ .radiance-infamy-bone { left: auto; right: 9px; transform: rotate(32deg); }
+  .radiance-notices .radiance-rival-notice { grid-template-columns: 18px minmax(0, 1fr) 18px; gap: 7px; padding: 10px 10px; }
+  .radiance-notices .radiance-rival-sword { width: 18px; height: 54px; }
+  .radiance-notices .radiance-rival-answers { gap: 8px; }
+  .radiance-notices .radiance-rival-answers button { flex: 1 1 0; min-width: 0; padding-inline: 6px; }
+  .radiance-notices .radiance-notice { grid-template-columns: 27px minmax(0, 1fr) 27px; gap: 6px; padding: 9px 11px; }
+  .radiance-notices .radiance-notice-signs { width: 27px; height: 17px; }
+}
+/* For a finger: the answers are taller, and a link takes taps from a little around it. */
+@media (pointer: coarse) {
+  .radiance-notices .radiance-rival-answers button { min-height: 38px; }
+  .radiance-notices :is(.radiance-body-notice, .radiance-meter-notice, .radiance-infamy-notice, .radiance-fame-notice) button { position: relative; }
+  .radiance-notices :is(.radiance-body-notice, .radiance-meter-notice, .radiance-infamy-notice, .radiance-fame-notice) button::after { content: ''; position: absolute; inset: -9px -6px; }
+  .radiance-cstate .rp-bonds-tools :is(.btn, .segmented button) { min-height: 36px; }
+}
+/* Whose bonds are shown: both choices in one line. */
+@container radiance-cstate (max-width: 420px) {
+  .radiance-cstate .rp-bonds-tools { gap: 8px; }
+  .radiance-cstate .rp-bonds-tools .segmented { flex-wrap: nowrap; }
+  .radiance-cstate .rp-bonds-tools .segmented button { padding: 5px 7px; font-size: .75rem; white-space: nowrap; }
+}

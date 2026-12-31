@@ -29,6 +29,8 @@ const HUD_CARD = '.meg-blocks:not(.meg-blocks-empty)';
 const MEGUMIN_LAUNCHER = 'prompt-slot-fixed-btn';
 const INLINE_KEY = 'radiance-within:hud-inline';
 export const PLACE_KEY = 'radiance-within:hud-window';
+// A phone, upright or on its side: the same sizes as in host.css.
+export const FULL_SCREEN = '(max-width: 700px), (max-width: 1000px) and (max-height: 500px)';
 const WITHDRAWN_AFTER = 400;
 export const HUD_BUTTON_ID = 'radiance-within-hud-button';
 export const QUICK_BUTTON_ID = 'radiance-within-quick-button';
@@ -137,10 +139,12 @@ export function attachHostButtons({document, hostWindow, local, readValues = () 
   body.classList.toggle(POPUP_CLASS, !inline());
 
   // ----------------------------------------------------- World State window --
-  const hud = {open: false, docked: false, el: null, content: null, where: null, prev: null, next: null, shown: null, following: true, observer: null, timer: 0, native: false, tick: 0, clockTick: 0, drawn: '', tab: 'world', bodyValues: null, resizer: null, sizeTimer: 0, applied: null, openCards: new Set(), folds: null};
+  const hud = {open: false, docked: false, el: null, content: null, where: null, prev: null, next: null, shown: null, following: true, observer: null, timer: 0, native: false, tick: 0, clockTick: 0, drawn: '', tab: 'world', bodyValues: null, resizer: null, sizeTimer: 0, applied: null, openCards: new Set(), folds: null, back: null};
   // Where the window was left, its size, and whether it was made large.
   const saved = () => { try { const value = JSON.parse(read(PLACE_KEY)); return value && typeof value === 'object' ? value : {}; } catch { return {}; } };
   const remember = patch => write(PLACE_KEY, JSON.stringify({...saved(), ...patch}));
+  // On a phone the window fills the screen (host.css): it is not moved, and its size there is not kept.
+  const fullScreen = () => !!hostWindow.matchMedia?.(FULL_SCREEN)?.matches;
   const chat = () => document.getElementById('chat');
   const replies = () => [...(chat()?.querySelectorAll('.mes') ?? [])].filter(mes => mes.querySelector(HUD_CARD) || mes === hud.shown?.mes);
   // Megumin's power switch marks its launcher ps-suite-off while the suite is off.
@@ -310,7 +314,7 @@ export function attachHostButtons({document, hostWindow, local, readValues = () 
   }
   function keepSize() {
     const el = hud.el;
-    if (!el?.isConnected || hud.docked || el.classList.contains('is-big')) return;
+    if (!el?.isConnected || hud.docked || el.classList.contains('is-big') || fullScreen()) return;
     const width = Math.round(parseFloat(el.style.width)), height = Math.round(parseFloat(el.style.height));
     if (!Number.isFinite(width) || !Number.isFinite(height)) return;
     if (hud.applied && width === hud.applied.width && height === hud.applied.height) return;
@@ -323,7 +327,7 @@ export function attachHostButtons({document, hostWindow, local, readValues = () 
     if (Number.isFinite(keep.left) && Number.isFinite(keep.top)) place(el, keep.left, keep.top);
     let start = null;
     handle.addEventListener('pointerdown', event => {
-      if (event.button !== 0 || event.target.closest('button, input, label') || hud.docked || el.classList.contains('is-big')) return;
+      if (event.button !== 0 || event.target.closest('button, input, label') || hud.docked || el.classList.contains('is-big') || fullScreen()) return;
       const box = el.getBoundingClientRect();
       start = {x: event.clientX, y: event.clientY, left: box.left, top: box.top, id: event.pointerId};
       handle.setPointerCapture?.(event.pointerId);
@@ -570,10 +574,12 @@ export function attachHostButtons({document, hostWindow, local, readValues = () 
     // A clock shown as running (none today) still moves on each minute.
     if (hud.native) hud.clockTick = hostWindow.setInterval(() => tickLiveClocks(hud.content), 1000);
     hud.el.focus({preventScroll: true});
+    // There a phone's back gesture closes it, where the browser can tell us, instead of leaving SillyTavern.
+    if (fullScreen() && hostWindow.CloseWatcher) try { hud.back = new hostWindow.CloseWatcher(); hud.back.onclose = () => { hud.back = null; closeHud(); }; } catch { hud.back = null; }
   }
   // A place saved on a wider screen is brought back into view.
   function keepOnScreen() {
-    if (!hud.el?.isConnected || hud.el.classList.contains('is-big')) return;
+    if (!hud.el?.isConnected || hud.el.classList.contains('is-big') || fullScreen()) return;
     const box = hud.el.getBoundingClientRect();
     if (!hud.el.style.left) {
       // Never moved: it opens where the styles put it, or centred when that does not fit.
@@ -587,6 +593,8 @@ export function attachHostButtons({document, hostWindow, local, readValues = () 
     if (!hud.open) return;
     keepSize();
     hud.open = false;
+    hud.back?.destroy();
+    hud.back = null;
     hud.observer?.disconnect();
     hud.observer = null;
     if (hud.timer) { hostWindow.clearTimeout(hud.timer); hud.timer = 0; }
@@ -779,9 +787,13 @@ export function attachHostButtons({document, hostWindow, local, readValues = () 
     menu.querySelector('.radiance-quick-item')?.focus({preventScroll: true});
   }
   function placeMenu() {
-    const box = quickButton.getBoundingClientRect(), height = hostWindow.innerHeight || 800;
-    menu.style.left = `${Math.max(4, Math.round(box.left))}px`;
-    menu.style.bottom = `${Math.max(4, Math.round(height - box.top + 6))}px`;
+    // Measured from the top: SillyTavern's page has no height of its own on a phone, so a place counted from the
+    // bottom ends up above the screen. Where the menu is taller than the room above the button, it scrolls.
+    const box = quickButton.getBoundingClientRect(), room = Math.max(120, Math.round(box.top) - 10);
+    menu.style.maxHeight = `${room}px`;
+    const width = menu.offsetWidth || 0, height = Math.min(menu.offsetHeight || 0, room);
+    menu.style.left = `${Math.max(4, Math.min(Math.round(box.left), (hostWindow.innerWidth || 1280) - width - 4))}px`;
+    menu.style.top = `${Math.max(4, Math.round(box.top) - 6 - height)}px`;
   }
   // Leaves the focus where it is: the World State window has this button too, and hears Escape
   // only while the focus is in it.

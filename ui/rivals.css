@@ -245,6 +245,7 @@
 .rv-kind-option:hover{border-color:#c9d9a866;background:#10293d}
 .rv-kind-option:focus-visible{outline:2px solid #e6cb95;outline-offset:2px}
 .rv-kind-choice+.rv-small-note{margin-top:16px}
+@media(max-width:560px){.rv-kind-choice{grid-template-columns:minmax(0,1fr);gap:10px}}
 .rv-workspace>.rv-story-card{margin-bottom:26px}
 .rv-status{display:flex;align-items:flex-start;gap:7px;font-size:.8125rem;line-height:1.65;color:#9db1c5;margin:14px 0 4px}
 .rv-status>.icon{width:14px;height:14px;margin-top:3px;flex-shrink:0}

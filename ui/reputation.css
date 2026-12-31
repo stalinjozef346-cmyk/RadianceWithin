@@ -371,3 +371,4 @@ button.rp-world-view{cursor:pointer}
 .rp-impacts{display:flex;flex-wrap:wrap;gap:0 7px}
 @container reputation (max-width:1000px){.rp-summary-grid.has-4{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @container reputation (max-width:560px){.rp-summary-grid>.is-standing{grid-column:1 / -1}}
+@container reputation (max-width:560px){.rp-header .rp-recognition{flex:1 1 100%;min-width:0;padding-left:0}}

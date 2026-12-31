@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.9.0 (2026-12-31)
+
+Radiance Within works on phones and tablets. Nothing is left out there, and on a computer it looks and works as before.
+
+- **World State pop-up:** it fills the screen of a phone, upright and on its side. It used to be wider than a small phone, with its right side cut off. The tabs slide sideways under a finger, and the phone's back gesture closes it where the browser supports that.
+- **Beside the message box:** the Quick access menu opened above the edge of a phone's screen, where nobody could see it. It now opens above its button and scrolls when the phone lies on its side. The four buttons there leave more room to write.
+- **Pages and pop-ups:** all 18 pages and all dialogs fit screens down to 320 pixels wide. Inventory names, the Arc and Scene phases, Atmosphere, Dev mode, Writing Check, Rivals and Fame & Infamy no longer squeeze their text into thin columns.
+- **Menu:** choosing a category keeps the menu open, so a page can be chosen from it. It used to close first.
+- **Building Layout:** people and furniture can be moved with a finger. Their size and rotation are set in the fields of the piece.
+- **Notices:** Fame, Infamy, Rival and Standing notices use the width of the phone and are much shorter. Their ornaments moved to the corners.
+- **Character State bar:** "In this scene" and "All characters" stand in one line.
+- **Fingers:** small buttons take taps from a little around them. Short messages of the workspace appear at the top and no longer cover the buttons of a dialog.
+
+**Not on a phone:** "Open in the Background" needs room beside the chat, so it shows only on wider screens.
+
+Checked with 1,404 automated tests, four of them new, and 76 checks in a browser, one of them new, which goes through every page at 320 pixels. Every page, dialog, pop-up tab and notice was looked at in Chrome set to the size and touch of a phone, at 320, 360, 390 and 412 pixels upright and on its side, and on a tablet. In a running SillyTavern set to a phone's size, all pages, the pop-up, the menu and one fresh reply were tried. Not tested on a real phone, nor in Safari on an iPhone.
+
 ## 0.8.1 (2026-12-31)
 
 The roleplay comes first. Players reported that the date, the time and the season in the World State did not match their story.

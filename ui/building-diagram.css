@@ -19,7 +19,8 @@
 .bd-person:not(.is-editable){pointer-events:none}
 .is-room .bd-person:not(.is-editable){pointer-events:auto}
 .bd-pin text,.bd-prop-name{font-family:var(--font,Arial,sans-serif)}
-.bd-person.is-editable,.bd-furniture.is-editable,.bd-opening.is-editable{touch-action:none}
+/* A finger moves the piece and not the page. As inline, a part of a drawing would ignore it. */
+.bd-person.is-editable,.bd-furniture.is-editable,.bd-opening.is-editable,.bd-resize-handle{display:block;touch-action:none}
 .bd-handles{visibility:hidden}
 .bd-furniture.is-editable:hover+.bd-handles,.bd-furniture.is-editable:focus-visible+.bd-handles,.bd-handles:hover{visibility:visible}
 .bd-floorplan.is-dragging .bd-handles{visibility:hidden}

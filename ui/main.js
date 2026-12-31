@@ -400,7 +400,8 @@ function keepEditing(){const back=guardReturn;guardReturn=null;dialog.querySelec
 // Closing by Cancel, the X, Esc or the backdrop first lets an edited draft ask.
 function requestClose(){if(rivalDiscardCheck(api))return;if(guardReturn){keepEditing();return;}if(guardBaseline!==null&&guardSnapshot()!==guardBaseline){askDiscard();return;}closeModal();}
 function closeModal(){guardBaseline=null;guardReturn=null;guardFocus=null;invalidateRivalDialogState();invalidateNPCRelationshipDialogState();dialog.close();dialog.innerHTML='';lastFocus?.focus?.();}
-function navigate(page){if(page==='style')page='preset';if(!tabs.some(tab=>tab.id===page))return;releaseQuestOrder();state.activeTab=page;sidebarOpen=false;changed();render();window.scrollTo({top:0,behavior:'instant'});document.getElementById('page-content')?.focus({preventScroll:true});}
+// menu: a category was chosen in a phone's menu. It stays open, with that category's pages to choose from.
+function navigate(page,{menu=false}={}){if(page==='style')page='preset';if(!tabs.some(tab=>tab.id===page))return;releaseQuestOrder();state.activeTab=page;sidebarOpen=menu;changed();render();window.scrollTo({top:0,behavior:'instant'});document.querySelector(menu?'.rail-button.selected':'#page-content')?.focus({preventScroll:true});}
 const api={get state(){return state;},render,changed,toast,modal,closeModal,navigate,
  guardDirty: () => guardBaseline!==null&&guardSnapshot()!==guardBaseline,
  guardBaseline: () => guardBaseline,
@@ -597,7 +598,7 @@ const FEATURE_SWITCHES=new Set(['bodyState.tracking','bodyState.notices','writin
 function isSetting(key){if(Object.hasOwn(defaultValues,key))return true;const match=/^blockStack\.overrides\.(.+)\.visibility$/.exec(key);return !!match&&['cyoa','world','inventory','quests','body','chatter','bonds','sheet',...state.values['blockStack.custom'].map(block=>block.id)].includes(match[1]);}
 document.addEventListener('click',async event=>{
  const target=event.target.closest('button,a,[data-action]');if(!target)return;
- if(target.dataset.nav){event.preventDefault();if(dialog.open)closeModal();navigate(target.dataset.nav,target.dataset.navSubtab);return;}
+ if(target.dataset.nav){event.preventDefault();if(dialog.open)closeModal();navigate(target.dataset.nav,{menu:sidebarOpen&&!!target.dataset.category});return;}
  if(target.dataset.toggle){const key=target.dataset.toggle;if(!FEATURE_SWITCHES.has(key))return;const on=target.getAttribute('aria-checked')!=='true';if(key==='bodyState.tracking')switchBodyTracking(state,on);else state.values[key]=on;changed();render();return;}
  if(target.dataset.choice){const key=target.dataset.choice;if(!isSetting(key))return;state.values[key]=target.dataset.value;changed();render();return;}
  if(target.dataset.subtab){if(target.dataset.subtab!=='notebook'||!['active','past'].includes(target.dataset.value))return;state.subtabs[target.dataset.subtab]=target.dataset.value;changed();render();return;}
