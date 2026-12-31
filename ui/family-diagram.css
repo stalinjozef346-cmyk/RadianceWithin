@@ -10,6 +10,8 @@
 .fd-parent-branch .fd-branch-trunk{stroke-width:1.9;stroke-opacity:.8}
 .fd-parent-branch .fd-branch-leaf{fill-opacity:.35}
 .fd-lateral-link{pointer-events:none;opacity:.55}
+.fd-lateral-link.is-over{opacity:.28}
+.fd-deceased text{font-size:10.5px;font-weight:600;letter-spacing:.03em}
 .fd-node{cursor:pointer;outline:none}
 .fd-node-surface,.fd-avatar-halo{transition:stroke .15s,stroke-opacity .15s,fill-opacity .15s,stroke-width .15s}
 .fd-node:hover>.fd-node-surface{fill-opacity:.045;stroke-opacity:.15}

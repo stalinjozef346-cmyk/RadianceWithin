@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.8.0 (2026-12-31)
+
+The Family Tree follows how its people change, and handles death and divorce properly.
+
+- **Cards in sections.** A character made in your story has Name, Physical traits, Appearance, Attire, Age, Biography, Occupation and Alignment in the family, each with fields of its own such as height, build, hair and eyes. Species, scent, voice, skills and the fields you added yourself are under "More details". Characters from a card or the lorebook have no card here, as before, and pets keep their small one.
+- **Background changes.** Growing taller, a new tattoo, a learned skill, new work: the reply reports what lasts, also when it happened off screen. The card is updated right away, "160 cm" becomes "170 cm", and a new tattoo or skill joins what is there without removing anything you wrote. Every change is kept in a closed, read-only list on the card with its story date, the value before and after. Characters from a card or the lorebook are never tracked.
+- **Once a story month** the next reply is asked what changed for the characters made in your story, and told how long it has been. If the date in the story does not move, nothing is asked.
+- **Whom they like the most.** Pick a relative and a short reason. The story may change it, and the list shows when.
+- **Death.** The tree and the card say "Deceased", and nothing more is tracked for them. When, how and the last words are filled in by the story, and you can edit them.
+- **Divorce.** A divorced spouse is marked as such and moves to the edge of the tree together with their relatives, who are no longer your in-laws. Shared children stay connected to both of you, and the log keeps the day and the reason.
+- **From the lorebook or made in this story.** You can switch a character between the two in the editor. Before the details of a card are lost, it asks.
+- **Tokens.** Full cards go along only for people who are in the scene. For everyone else it is the name, the tie, the age and the species.
+
+Also repaired:
+
+- "10 cm taller" replaced a height of 160 cm, and "+10 cm" was ignored.
+- A new tattoo or skill replaced everything that was written there before, or was lost when the reply named it in a field of its own.
+- A child born in the story could end up as a character from the lorebook, without any details.
+- "Killed" was not read as a death, and a dead person had only a faint sign beside the name.
+- A divorced wife stayed beside you as "Former wife" with all of her relatives as your in-laws, and "Status: divorced" was lost.
+- A half-sister was shown as "Sibling".
+- Growth told among the looks ("tall, two inches taller than last year") now reaches the height. "10 cm taller than Marta" is a comparison and changes nothing.
+- A biography no longer repeats what it says already, and a line such as "married two years ago" is brought up to date where it stands.
+
+Checked with 1,394 automated tests, 23 of them new, 75 checks of the pages in a browser, and eight fresh replies by GPT 6.3 Astra in a running SillyTavern, one story over several years: a wife, a daughter and in-laws, fourteen months in which the AI noted birthdays, growth and new skills by itself, a tattoo, a learned craft, a death with its last words, a divorce, an adoption by characters from the lorebook, a height typed in by hand that grew by 10 cm, and the monthly question. Other models, pets, moving a character between "from the lorebook" and "made in this story", and group chats were not tried live this time.
+
 ## 0.7.1 (2026-12-31)
 
 Stamina and Mana have notices of their own, the second half of the Body State notices.

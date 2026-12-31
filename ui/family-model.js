@@ -7,20 +7,44 @@ import { isPlace } from './message-place.js';
 
 const metadata = entries => Object.freeze(entries.map(entry => Object.freeze(entry)));
 export const FAMILY_LIMITS = Object.freeze({ bots: 6, members: 32, relations: 96, template: 24, profileFields: 48, history: 120, removed: 60, portraitChars: 90000, totalPortraitChars: 1200000, totalChars: 2000000 });
+// What every character made in the story has on their card, in the order of the editor. Death and the one
+// they like most are kept on the member itself, so those two sections carry no fields here.
+export const FAMILY_SECTIONS = metadata([
+  { id: 'physical', label: 'Physical traits', fields: metadata([
+    { id: 'height', label: 'Height', hint: 'Such as 160 cm. The story updates the number as they grow.' },
+    { id: 'build', label: 'Build', hint: 'Such as slim, sturdy or muscular.' },
+    { id: 'physique', label: 'Other physical traits', hint: 'Weight, strength, pointed ears, a limp.' },
+  ]) },
+  { id: 'looks', label: 'Appearance', fields: metadata([
+    { id: 'hair', label: 'Hair', hint: 'Colour, length and style.' },
+    { id: 'eyes', label: 'Eyes', hint: 'Colour and shape.' },
+    { id: 'appearance', label: 'Other looks', hint: 'Skin, freckles, scars, tattoos and other visible marks.' },
+  ]) },
+  { id: 'attire', label: 'Attire', fields: metadata([{ id: 'clothing', label: 'Attire', hint: 'Usual clothing and lasting style, not the outfit of the day.' }]) },
+  { id: 'age', label: 'Age', fields: metadata([{ id: 'age', label: 'Age', hint: 'Age or life stage in the story, such as 6 years.' }]) },
+  { id: 'biography', label: 'Biography', fields: metadata([{ id: 'background', label: 'Biography', hint: 'Where they come from and what has happened to them.' }]) },
+  { id: 'passing', label: 'Death', fields: metadata([]) },
+  { id: 'occupation', label: 'Occupation', fields: metadata([{ id: 'occupation', label: 'Occupation', hint: 'Work, studies, rank or role.' }]) },
+  { id: 'alignment', label: 'Alignment in the family', fields: metadata([]) },
+]);
+export const FAMILY_FIELDS = Object.freeze(FAMILY_SECTIONS.flatMap(section => section.fields));
+const FIXED = new Set(FAMILY_FIELDS.map(item => item.id));
+// The rest of a card, under "More details". Each family can shape this part under Template.
 export const DEFAULT_FAMILY_TEMPLATE = metadata([
-  { id: 'age', label: 'Age / life stage', hint: 'Use the story age or life stage. Change it when meaningful time has passed.' },
   { id: 'species', label: 'Species / heritage', hint: 'Record established species or heritage; leave unknown details open.' },
-  { id: 'appearance', label: 'Appearance', hint: 'Hair, eyes, build, distinguishing features, and lasting visible changes.' },
-  { id: 'height', label: 'Height', hint: 'An established height or an age-appropriate description.' },
-  { id: 'scent', label: 'Scent', hint: 'A simple, characteristic scent, such as clean linen or cedar soap.' },
-  { id: 'clothing', label: 'Clothing / usual outfits', hint: 'Usual clothing and enduring style. Do not log every routine outfit change.' },
   { id: 'personality', label: 'Personality', hint: 'Distinct, age-appropriate traits, strengths, fears, and emerging tendencies.' },
-  { id: 'voice', label: 'Voice / mannerisms', hint: 'Speech, expressions, gestures, or age-appropriate ways of communicating.' },
-  { id: 'interests', label: 'Interests', hint: 'Lasting interests, favorite activities, and meaningful preferences.' },
   { id: 'skills', label: 'Skills / milestones', hint: 'Learned abilities and important developmental or story milestones.' },
-  { id: 'background', label: 'Background', hint: 'Established origin and important personal history; do not invent canon.' },
+  { id: 'interests', label: 'Interests', hint: 'Lasting interests, favorite activities, and meaningful preferences.' },
+  { id: 'voice', label: 'Voice / mannerisms', hint: 'Speech, expressions, gestures, or age-appropriate ways of communicating.' },
+  { id: 'scent', label: 'Scent', hint: 'A simple, characteristic scent, such as clean linen or cedar soap.' },
   { id: 'needs', label: 'Needs / care', hint: 'Relevant care needs, routines, accommodations, and important boundaries.' },
 ]);
+// Everything a card of this family can hold.
+export const fieldsOf = bot => [...FAMILY_FIELDS, ...(bot?.template ?? [])];
+// What the log calls a changed value.
+export const changedLabel = (bot, id) => id === 'closest' ? 'Likes most' : id === 'tie' ? 'Tie' : id === 'appearance' ? 'Appearance' : fieldsOf(bot).find(item => item.id === id)?.label.split('/')[0].trim() || 'Detail';
+// What the story noted down by itself, as against a milestone you wrote.
+export const isStoryChange = entry => typeof entry?.id === 'string' && entry.id.startsWith('g_');
 export const RELATION_TYPES = metadata([
   { id: 'parent', label: 'Parent / child', fromLabel: 'Parent', toLabel: 'Child' },
   { id: 'partner', label: 'Partners / spouses', fromLabel: 'Partner', toLabel: 'Partner' },
@@ -109,7 +133,7 @@ export const familyDefaults = {
 
 function invalid(message, strict) { if (strict) throw new TypeError(message); }
 // Readable names for stored fields, so a message says where the problem is.
-const FIELD_NAMES = { name: 'name', kind: 'kind', sourceRef: 'card or lorebook reference', sourceKey: 'source link', label: 'field name', hint: 'field guidance',
+const FIELD_NAMES = { deceasedAt: 'date of their death', lastWords: 'last words', closestWhy: 'reason for whom they like most', name: 'name', kind: 'kind', sourceRef: 'card or lorebook reference', sourceKey: 'source link', label: 'field name', hint: 'field guidance',
   fromLabel: 'first role', toLabel: 'second role', cardRef: 'card reference', rootId: 'root', storyDate: 'story date', summary: 'note',
   before: 'before value', after: 'after value', createdAt: 'saved date', quote: 'quoted reply', deceasedNote: 'note about their passing' };
 const fieldName = key => FIELD_NAMES[key] || key;
@@ -122,6 +146,8 @@ function text(value, fallback, label, strict, maximum = 800) {
 function field(record, key, fallback, location, strict, maximum = 800) {
   return own(record, key) ? text(record[key], fallback, `${location}: the ${fieldName(key)}`, strict, maximum) : fallback;
 }
+// A text that is only kept when there is one.
+function said(record, key, location, strict, maximum) { const found = field(record, key, '', location, strict, maximum); return found ? { [key]: found } : {}; }
 function identifier(value, label, strict) {
   if (!safeId(value)) { invalid(`${label} needs a short ID made of letters, digits, underscores or hyphens.`, strict); return ''; }
   return value;
@@ -152,7 +178,8 @@ function uniqueRecords(value, location, noun, maximum, strict, cleaner, labelFor
 function normalizeTemplate(value, location, strict) {
   return uniqueRecords(value, location, 'template fields', FAMILY_LIMITS.template, strict, (item, at) => {
     const label = required(item, 'label', at, strict, 70);
-    return label ? { id: item.id, label, hint: field(item, 'hint', '', at, strict, 300) } : null;
+    // Fields every card has by itself are no part of a family's own template, also in older saves.
+    return label && !FIXED.has(item.id) ? { id: item.id, label, hint: field(item, 'hint', '', at, strict, 300) } : null;
   }, (index, item) => `${location}, template field ${index + 1}${shortName(item?.label) ? ` (${shortName(item.label)})` : ''}`);
 }
 function normalizeProfile(value, kind, location, strict) {
@@ -199,7 +226,8 @@ function normalizeMembers(value, location, strict) {
       else sourceRefs.add(sourceKey);
     }
     return { id: item.id, name, kind, sourceRef, ...(sourceKey ? {sourceKey} : {}), portrait: normalizePortrait(own(item, 'portrait') ? item.portrait : '', at, strict), profile: normalizeProfile(own(item, 'profile') ? item.profile : {}, kind, at, strict),
-      ...(item.deceased === true && kind !== 'user' ? { deceased: true, deceasedNote: field(item, 'deceasedNote', '', at, strict, 200) } : {}), ...(alsoOf(item.also, name, 100).length ? { also: alsoOf(item.also, name, 100) } : {}), ...(item.story === true ? { story: true } : {}) };
+      ...(item.deceased === true && kind !== 'user' ? { deceased: true, ...said(item, 'deceasedAt', at, strict, 120), deceasedNote: field(item, 'deceasedNote', '', at, strict, 200), ...(kind === 'custom' ? said(item, 'lastWords', at, strict, 300) : {}) } : {}),
+      ...(kind === 'custom' && safeId(item.closest) ? { closest: item.closest, ...said(item, 'closestWhy', at, strict, 200) } : {}), ...(item.guess === true && kind === 'existing' && !sourceKey ? { guess: true } : {}), ...(alsoOf(item.also, name, 100).length ? { also: alsoOf(item.also, name, 100) } : {}), ...(item.story === true ? { story: true } : {}) };
   }, (index, item) => `${location}, member ${index + 1}${shortName(item?.name) ? ` (${shortName(item.name)})` : ''}`);
 }
 // Parent links and guardian links are checked for loops separately: an adult
@@ -217,8 +245,9 @@ function reachable(start, target, relations, type) {
 }
 const FAMILY_LINKS = { parent: 'parent and child', sibling: 'sibling', partner: 'partner' };
 export const hasFamilyLoop = (from, to, relations, type) => ['parent', 'guardian'].includes(type) && reachable(to, from, relations, type);
-// "Former wife": the tie is over but still part of the family's history.
-export const isFormerTie = relation => /^(?:former|ex)\b/i.test(relation?.fromLabel || '') || /^(?:former|ex)\b/i.test(relation?.toLabel || '');
+// "Divorced wife", "Former fiancée": the tie is over but still part of the family's history.
+const FORMER = /^(?:former|ex|divorced)\b/i;
+export const isFormerTie = relation => FORMER.test(relation?.fromLabel || '') || FORMER.test(relation?.toLabel || '');
 // How many generations below someone their relative with this role stands:
 // a grandmother -2, an uncle -1, a cousin 0, a nephew 1.
 export function kinStep(label) {
@@ -271,7 +300,7 @@ function normalizeHistory(value, members, location, strict) {
     const summary = required(item, 'summary', at, strict, 1000);
     if (!summary) return null;
     const changed = new Set(), changes = [];
-    list(item.changes, at, 'changes', FAMILY_LIMITS.template, strict).forEach((change, index) => {
+    list(item.changes, at, 'changes', FAMILY_LIMITS.profileFields, strict).forEach((change, index) => {
       const where = `${at}, change ${index + 1}`;
       if (!isRecord(change)) { invalid(`${where}: a change needs before and after values.`, strict); return; }
       const fieldId = identifier(change.fieldId, `${where}: the profile field`, strict);
@@ -319,6 +348,8 @@ function normalizeBot(item, location, strict) {
   }
   let rootId = field(item, 'rootId', users[0].id, location, strict, 80);
   if (rootId !== users[0].id) { invalid(`${location}: the family must be centred on “You”.`, strict); rootId = users[0].id; }
+  // Whoever somebody likes most is a person of this family.
+  for (const person of members) if (person.closest && (person.closest === person.id || !members.some(one => one.id === person.closest))) { delete person.closest; delete person.closestWhy; }
   const relations = normalizeRelations(own(item, 'relations') ? item.relations : [], members, location, strict);
   const history = normalizeHistory(own(item, 'history') ? item.history : [], members, location, strict);
   // Who you took out of the tree, by folded name or pair, so the story does not bring them back.
@@ -403,6 +434,45 @@ function relativeWord(label, male, female, neutral) {
   if (/(?:\b|step|grand|god)(mother|daughter|sister|wife|niece|aunt|fiancée)(?![a-zé])/i.test(label)) return female;
   return neutral;
 }
+// "Half-sister" once both have two known parents and share only one of them.
+function halfOr(bot, id, word) {
+  const parentsOf = child => (bot.relations || []).filter(item => item.type === 'parent' && item.to === child && !/adopt|step/i.test(item.fromLabel)).map(item => item.from);
+  const mine = parentsOf(bot.rootId), theirs = parentsOf(id);
+  return mine.length > 1 && theirs.length > 1 && theirs.filter(one => mine.includes(one)).length === 1 ? `Half-${word.toLowerCase()}` : word;
+}
+function wayToUser(bot, id, over) {
+  const queue = [{ id: bot.rootId, path: [] }], visited = new Set([bot.rootId]);
+  for (let index = 0; index < queue.length; index++) {
+    const current = queue[index];
+    // Ties by blood and marriage say more than one through an unknown link.
+    for (const relation of relationsFor(bot, current.id).filter(item => item.type !== 'pet' && (over || !isFormerTie(item))).sort((a, b) => Number(a.type === 'kin') - Number(b.type === 'kin'))) {
+      if (visited.has(relation.otherId)) continue;
+      const direction = relation.type === 'parent' ? relation.from === current.id ? 'down' : 'up' : relation.type;
+      const path = [...current.path, { ...relation, direction, via: current.id }];
+      if (relation.otherId === id) {
+        const directions = path.map(item => item.direction), last = path.at(-1), via = bot.members.find(item => item.id === last.via)?.name || 'family';
+        if (path.some(isFormerTie)) return `${last.label} of ${via}`;
+        if (directions.every(item => item === 'up')) return `${'Great-'.repeat(Math.max(0, path.length - 2))}${relativeWord(last.label, 'Grandfather', 'Grandmother', 'Grandparent')}`;
+        if (directions.every(item => item === 'down')) return `${'Great-'.repeat(Math.max(0, path.length - 2))}${relativeWord(last.label, 'Grandson', 'Granddaughter', 'Grandchild')}`;
+        if (directions.join('/') === 'up/down') return halfOr(bot, id, relativeWord(last.label, 'Brother', 'Sister', 'Sibling'));
+        if (directions.join('/') === 'down/up') return 'Co-parent';
+        if (directions.join('/') === 'sibling/down') return relativeWord(last.label, 'Nephew', 'Niece', "Sibling's child");
+        if (directions.join('/') === 'up/sibling') return relativeWord(last.label, 'Uncle', 'Aunt', "Parent's sibling");
+        if (directions.join('/') === 'up/up/down') return relativeWord(last.label, 'Uncle', 'Aunt', "Parent's sibling");
+        if (directions.join('/') === 'up/down/down') return relativeWord(last.label, 'Nephew', 'Niece', "Sibling's child");
+        if (['sibling/partner', 'partner/sibling', 'up/down/partner'].includes(directions.join('/'))) return relativeWord(last.label, 'Brother-in-law', 'Sister-in-law', 'Sibling-in-law');
+        if (directions.join('/') === 'down/partner') return relativeWord(last.label, 'Son-in-law', 'Daughter-in-law', 'Child-in-law');
+        if (directions.join('/') === 'up/up/down/down') return 'Cousin';
+        if (directions.join('/') === 'partner/up') return relativeWord(last.label, 'Father-in-law', 'Mother-in-law', 'Parent-in-law');
+        if (directions.join('/') === 'partner/down') return "Partner's child";
+        if (directions.join('/') === 'up/partner') return "Parent's partner";
+        return `${last.label} of ${via}`;
+      }
+      visited.add(relation.otherId); queue.push({ id: relation.otherId, path });
+    }
+  }
+  return '';
+}
 export function relationshipToUser(bot, id) {
   if (!bot || !bot.members?.some(person => person.id === id)) return 'Not linked yet';
   if (id === bot.rootId) return 'You';
@@ -415,36 +485,9 @@ export function relationshipToUser(bot, id) {
   }
   const ties = relationsFor(bot, bot.rootId).filter(item => item.otherId === id), direct = ties.find(item => item.type !== 'kin' && !isFormerTie(item)) || ties[0];
   if (direct) return direct.label;
-  const queue = [{ id: bot.rootId, path: [] }], visited = new Set([bot.rootId]);
-  for (let index = 0; index < queue.length; index++) {
-    const current = queue[index];
-    // Ties by blood and marriage say more than one through an unknown link.
-    for (const relation of relationsFor(bot, current.id).filter(item => item.type !== 'pet').sort((a, b) => Number(a.type === 'kin') - Number(b.type === 'kin'))) {
-      if (visited.has(relation.otherId)) continue;
-      const direction = relation.type === 'parent' ? relation.from === current.id ? 'down' : 'up' : relation.type;
-      const path = [...current.path, { ...relation, direction, via: current.id }];
-      if (relation.otherId === id) {
-        const directions = path.map(item => item.direction), last = path.at(-1);
-        if (directions.every(item => item === 'up')) return `${'Great-'.repeat(Math.max(0, path.length - 2))}${relativeWord(last.label, 'Grandfather', 'Grandmother', 'Grandparent')}`;
-        if (directions.every(item => item === 'down')) return `${'Great-'.repeat(Math.max(0, path.length - 2))}${relativeWord(last.label, 'Grandson', 'Granddaughter', 'Grandchild')}`;
-        if (directions.join('/') === 'up/down') return 'Sibling';
-        if (directions.join('/') === 'down/up') return 'Co-parent';
-        if (directions.join('/') === 'sibling/down') return relativeWord(last.label, 'Nephew', 'Niece', "Sibling's child");
-        if (directions.join('/') === 'up/sibling') return relativeWord(last.label, 'Uncle', 'Aunt', "Parent's sibling");
-        if (directions.join('/') === 'up/up/down') return relativeWord(last.label, 'Uncle', 'Aunt', "Parent's sibling");
-        if (directions.join('/') === 'up/down/down') return relativeWord(last.label, 'Nephew', 'Niece', "Sibling's child");
-        if (['sibling/partner', 'partner/sibling', 'up/down/partner'].includes(directions.join('/'))) return relativeWord(last.label, 'Brother-in-law', 'Sister-in-law', 'Sibling-in-law');
-        if (directions.join('/') === 'down/partner') return relativeWord(last.label, 'Son-in-law', 'Daughter-in-law', 'Child-in-law');
-        if (directions.join('/') === 'up/up/down/down') return 'Cousin';
-        if (directions.join('/') === 'partner/up') return relativeWord(last.label, 'Father-in-law', 'Mother-in-law', 'Parent-in-law');
-        if (directions.join('/') === 'partner/down') return "Partner's child";
-        if (directions.join('/') === 'up/partner') return "Parent's partner";
-        const via = bot.members.find(item => item.id === last.via)?.name || 'family';
-        return `${last.label} of ${via}`;
-      }
-      visited.add(relation.otherId); queue.push({ id: relation.otherId, path });
-    }
-  }
+  // A marriage that is over no longer makes in-laws: such a tie counts only when nothing else leads there.
+  const found = wayToUser(bot, id, false) || wayToUser(bot, id, true);
+  if (found) return found;
   // Someone with connections elsewhere in the family is not yet linked to you;
   // someone with none waits in the tree's "Not connected yet" area.
   return (bot.relations || []).some(item => item.from === id || item.to === id) ? 'Not linked to you' : 'Not connected yet';
@@ -464,7 +507,7 @@ export function applyFamilyGrowth(bot, { memberId, type, storyDate = '', summary
   const reason = text(summary, '', 'Why this change matters', true, 1000);
   if (!reason) throw new TypeError('Briefly explain why this is a meaningful change.');
   if (!isRecord(updates)) throw new TypeError('Choose the profile fields that changed.');
-  const allowed = new Set(next.template.map(item => item.id)), changes = [];
+  const allowed = new Set(fieldsOf(next).map(item => item.id)), changes = [];
   for (const [fieldId, value] of Object.entries(updates)) {
     if (!safeId(fieldId) || !allowed.has(fieldId)) throw new TypeError('Growth updates use fields from this family’s character template.');
     const after = text(value, '', 'Updated profile field', true), before = person.profile[fieldId] || '';
@@ -472,9 +515,11 @@ export function applyFamilyGrowth(bot, { memberId, type, storyDate = '', summary
   }
   if (!changes.length) throw new TypeError('Nothing meaningful changed in the selected profile fields.');
   if (type === 'age' && !changes.some(change => change.fieldId === 'age')) {
-    throw new TypeError(allowed.has('age') ? 'An age change needs a new age. Update the age, or choose another kind of change.' : 'This template has no age field. Restore it under Template, or choose another kind of change.');
+    throw new TypeError('An age change needs a new age. Update the age, or choose another kind of change.');
   }
   if (!text(storyDate, '', 'The story date', true, 120)) throw new TypeError('Add when this happened in the story, such as “Sixth birthday” or “Early spring”.');
+  // A milestone of your own takes the room of the oldest change the story noted.
+  if (next.history.length >= FAMILY_LIMITS.history) { const oldest = next.history.findIndex(isStoryChange); if (oldest >= 0) next.history.splice(oldest, 1); }
   if (next.history.length >= FAMILY_LIMITS.history) throw new TypeError(`This family already has ${FAMILY_LIMITS.history} milestones, the most it can keep. Remove an older one to record another.`);
   let eventId = id || `growth_${Date.now().toString(36)}_${(++sequence).toString(36)}`;
   identifier(eventId, 'Growth entry', true);

@@ -1,10 +1,11 @@
+import { changedPart } from './family-growth.js';
 import { badge, card, esc, field, icon, touched } from './ui.js';
-import { familySourceChoices, DEFAULT_FAMILY_TEMPLATE, FAMILY_LIMITS, RELATION_TYPES, GROWTH_TYPES, normalizeFamilyBots, relationshipToUser, relationsFor, createFamilyBot, applyFamilyGrowth, updateFamilyGrowth, removeFamilyGrowth, familyLinkConflicts, checkNewFamilyLinks } from './family-model.js';
+import { familySourceChoices, DEFAULT_FAMILY_TEMPLATE, FAMILY_LIMITS, FAMILY_SECTIONS, changedLabel, fieldsOf, isStoryChange, RELATION_TYPES, GROWTH_TYPES, normalizeFamilyBots, relationshipToUser, relationsFor, createFamilyBot, applyFamilyGrowth, updateFamilyGrowth, removeFamilyGrowth, familyLinkConflicts, checkNewFamilyLinks } from './family-model.js';
 import { renderFamilyDiagram } from './family-diagram.js';
 import { forget, remade } from './last-reply.js';
 import { alsoOf, withAlso } from './story-names.js';
 import { alsoField, alsoKept, keptName, openJoinConfirm, openJoinPicker } from './join-entries.js';
-import { FAMILY_ABSORBED_MAX, familyHost, familyProjection, familyPrompt, familyTakeIn, familyTracking, joinMembers, relativeTie, removedPerson, removedTie, saysName, withRemoved, withoutRemoved } from './family-tracking.js';
+import { FAMILY_ABSORBED_MAX, familyHost, familyProjection, familyPrompt, familyTakeIn, familyTracking, joinMembers, UNSAID, relativeTie, removedPerson, removedTie, saysName, withRemoved, withoutRemoved } from './family-tracking.js';
 
 // The page shows the stored families with this chat's story reports on top. A
 // change of your own first takes those reports in, so nothing is lost or
@@ -15,15 +16,16 @@ const zooms = new Map();
 const portraitUploads = new Map();
 const detailTabs = new Map();
 const treeViews = new Map();
+const openLogs = new Set();
 let keyboardSelect = false;
 let templateDraft = null;
 const portraitKey = (botId, memberId) => JSON.stringify([botId, memberId]);
 export function invalidateFamilyTransientState() {
-  portraitUploads.clear(); selection.clear(); zooms.clear(); detailTabs.clear(); treeViews.clear(); templateDraft = null;
+  portraitUploads.clear(); selection.clear(); zooms.clear(); detailTabs.clear(); treeViews.clear(); openLogs.clear(); templateDraft = null;
 }
-const KIND_LABELS = { user: 'You', existing: 'Existing character', custom: 'Original family member', pet: 'Pet' };
+const KIND_LABELS = { user: 'You', existing: 'Existing character', custom: 'Made in this story', pet: 'Pet' };
 const PET_FIELDS = new Set(['age', 'species', 'appearance', 'personality', 'needs']);
-const SHORT_FIELDS = new Set(['age', 'height', 'species', 'scent', 'voice']);
+const SHORT_FIELDS = new Set(['age', 'height', 'build', 'hair', 'eyes', 'occupation', 'species', 'scent', 'voice']);
 const NEW_ROLES = [
   { id: 'none', label: 'Connect later' }, { id: 'child', label: 'Child' }, { id: 'daughter', label: 'Daughter' },
   { id: 'son', label: 'Son' }, { id: 'mother', label: 'Mother' }, { id: 'father', label: 'Father' },
@@ -42,7 +44,7 @@ const isProfile = member => member?.kind === 'custom' || member?.kind === 'pet';
 const portraitSafe = value => typeof value === 'string' && value.length <= 90000 && /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(value);
 const cameraIcon = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h4l2-3h4l2 3h4a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13" r="4"/></svg>';
 const initials = name => String(name || '?').trim().split(/\s+/).slice(0, 2).map(part => Array.from(part)[0] || '').join('').toUpperCase();
-const memberFields = (bot, member) => member.kind === 'pet' ? bot.template.filter(item => PET_FIELDS.has(item.id)) : bot.template;
+const memberFields = (bot, member) => member.kind === 'pet' ? fieldsOf(bot).filter(item => PET_FIELDS.has(item.id)).map(item => item.id === 'appearance' ? { ...item, label: 'Appearance', hint: 'Coat, size, markings and other looks.' } : item) : fieldsOf(bot);
 const unique = (prefix, list) => { const base = prefix + '_' + Date.now().toString(36); let id = base, n = 1; while (list.some(item => item.id === id)) id = base + '_' + n++; return id; };
 const clone = value => structuredClone(value);
 const read = (form, name) => String(form?.querySelector(`[name="${name}"]`)?.value || '').trim();
@@ -121,12 +123,28 @@ function finish(api, message, close = true) {
   if (close) api.closeModal();
   api.changed(); api.render(); if (message) api.toast(message);
 }
-function fieldEditor(definition, value = '') {
-  const control = SHORT_FIELDS.has(definition.id)
-    ? input('profile-' + definition.id, value, `maxlength="800" placeholder="${esc(definition.hint || '')}"`)
-    : textarea('profile-' + definition.id, value, definition.hint || '');
-  return field(definition.label, control);
+const fieldControl = (definition, value, attrs = '') => SHORT_FIELDS.has(definition.id)
+  ? input('profile-' + definition.id, value, `maxlength="800" placeholder="${esc(definition.hint || '')}" ${attrs}`)
+  : textarea('profile-' + definition.id, value, definition.hint || '').replace('<textarea ', `<textarea ${attrs} `);
+const fieldEditor = (definition, value = '') => field(definition.label, fieldControl(definition, value));
+// The card of somebody made in this story, section by section. Everything else is folded away under "More details".
+function cardEditor(bot, source) {
+  const value = id => source.profile[id] || '', part = (label, body, cls = '') => `<section class="ft-part ${cls}" aria-label="${esc(label)}"><h3>${esc(label)}</h3>${body}</section>`;
+  const parts = FAMILY_SECTIONS.map(section => {
+    if (section.id === 'passing') return source.id ? part('Death', passingEditor(source), 'is-wide') : '';
+    if (section.id === 'alignment') {
+      const others = bot.members.filter(item => item.kind !== 'pet' && item.id !== source.id).map(item => ({ id: item.id, label: item.id === bot.rootId ? `${item.name} (you)` : item.name }));
+      return part(section.label, `<div class="form-grid">${field('Likes most', select('closest', [{ id: '', label: 'Nobody in particular' }, ...others], source.closest || ''))}${field('Why (optional)', input('closestWhy', source.closestWhy || '', 'maxlength="200" placeholder="She always listens to him."'))}</div>`, 'is-wide');
+    }
+    // One field alone needs no second name under the heading.
+    return part(section.label, section.fields.length > 1 ? `<div class="form-grid">${section.fields.map(item => fieldEditor(item, value(item.id)).replace('class="field', SHORT_FIELDS.has(item.id) ? 'class="field' : 'class="field ft-field-wide')).join('')}</div>` : `<div class="field">${fieldControl(section.fields[0], value(section.fields[0].id), `aria-label="${esc(section.label)}"`)}</div>`, ['attire', 'age'].includes(section.id) ? '' : 'is-wide');
+  });
+  const filled = bot.template.filter(item => value(item.id)).length;
+  return `<div class="ft-parts">${parts.join('')}</div>
+    <details class="ft-more"><summary>More details${filled ? ` <span>${filled} filled in</span>` : ''}</summary><div class="form-grid ft-profile-editor">${bot.template.map(item => fieldEditor(item, value(item.id))).join('') || '<p>Add fields of your own through Template.</p>'}</div></details>`;
 }
+// When, how and with what words somebody died. Shown once they are marked as dead.
+const passingEditor = source => `<div class="ft-passing"><label class="ft-check"><input type="checkbox" name="deceased" ${source.deceased ? 'checked' : ''}><span>Has died</span></label><div class="form-grid ft-passing-more">${field('Date and time of death', input('deceasedAt', source.deceasedAt || '', 'maxlength="120" placeholder="12 Frostmoon, late evening"'))}${field('How (optional)', input('deceasedNote', source.deceasedNote || '', 'maxlength="200"'))}${source.kind === 'custom' ? field('Last words', textarea('lastWords', source.lastWords || '', '', 300)).replace('class="field', 'class="field ft-field-wide') : ''}</div></div>`;
 const DETAIL_TABS = [{ id: 'profile', label: 'Profile' }, { id: 'connections', label: 'Connections' }, { id: 'growth', label: 'Growth' }];
 function availableDetailTabs(member) { return isProfile(member) ? DETAIL_TABS : DETAIL_TABS.filter(tab => tab.id === 'connections'); }
 function activeDetailTab(bot, member) {
@@ -140,20 +158,30 @@ function renderRelations(bot, member) {
   </section>`;
 }
 function renderHistory(bot, member) {
-  const entries = bot.history.filter(item => item.memberId === member.id).slice().reverse();
-  const full = bot.history.length >= FAMILY_LIMITS.history, limit = full ? ' disabled aria-describedby="ft-growth-limit"' : '';
+  // What the story noted about a person stands in the log on their card.
+  const mine = item => member.kind === 'pet' || !isStoryChange(item), entries = bot.history.filter(item => item.memberId === member.id && mine(item)).slice().reverse();
+  const full = bot.history.length >= FAMILY_LIMITS.history && !bot.history.some(isStoryChange), limit = full ? ' disabled aria-describedby="ft-growth-limit"' : '';
   return `<section class="ft-growth-panel"><div class="ft-section-heading"><h3>Growing through the story</h3>${btn(icon('plus'), 'growth', data(bot, member) + ' aria-label="Record a meaningful change"' + limit, 'ft-square-button')}</div>
-    <p class="ft-growth-intro">Keep the milestones: age-ups, lasting changes, and meaningful development.</p>
-    ${entries.length ? `<ol class="ft-timeline">${entries.map(entry => `<li><span class="ft-timeline-dot" aria-hidden="true"></span><div class="ft-timeline-heading"><strong>${esc(entry.storyDate || 'Story date not recorded')}</strong><span>${esc(GROWTH_TYPES.find(type => type.id === entry.type)?.label || entry.type)}</span></div><span class="ft-timeline-tools">${btn(icon('pen'), 'growth-edit', `${data(bot, member)} data-entry="${esc(entry.id)}" aria-label="Edit milestone: ${esc(entry.storyDate || 'Story date not recorded')}" title="Edit milestone"`, 'ft-square-button')}${btn(icon('close'), 'growth-remove', `${data(bot, member)} data-entry="${esc(entry.id)}" aria-label="Remove milestone: ${esc(entry.storyDate || 'Story date not recorded')}" title="Remove milestone"`, 'ft-square-button')}</span><p>${esc(entry.summary)}</p><dl>${entry.changes.map(change => `<div><dt>${esc(bot.template.find(item => item.id === change.fieldId)?.label || change.fieldId.replaceAll('_', ' '))}</dt><dd><span class="ft-before">Before: ${esc(change.before || 'Not recorded')}</span><span class="ft-after">After: ${esc(change.after || 'Not recorded')}</span></dd></div>`).join('')}</dl></li>`).join('')}</ol>` : `<div class="ft-timeline-empty">${icon('clock')}<p>No milestones recorded yet.</p><span>A lasting change deserves a place here.</span></div>`}
+    <p class="ft-growth-intro">${member.kind === 'pet' ? 'Keep the milestones: age-ups, lasting changes, and meaningful development.' : 'The milestones you write yourself. What the story changes by itself stands under Background changes on the profile.'}</p>
+    ${entries.length ? `<ol class="ft-timeline">${entries.map(entry => `<li><span class="ft-timeline-dot" aria-hidden="true"></span><div class="ft-timeline-heading"><strong>${esc(entry.storyDate || 'Story date not recorded')}</strong><span>${esc(GROWTH_TYPES.find(type => type.id === entry.type)?.label || entry.type)}</span></div><span class="ft-timeline-tools">${btn(icon('pen'), 'growth-edit', `${data(bot, member)} data-entry="${esc(entry.id)}" aria-label="Edit milestone: ${esc(entry.storyDate || 'Story date not recorded')}" title="Edit milestone"`, 'ft-square-button')}${btn(icon('close'), 'growth-remove', `${data(bot, member)} data-entry="${esc(entry.id)}" aria-label="Remove milestone: ${esc(entry.storyDate || 'Story date not recorded')}" title="Remove milestone"`, 'ft-square-button')}</span><p>${esc(entry.summary)}</p><dl>${entry.changes.map(change => `<div><dt>${esc(changedLabel(bot, change.fieldId))}</dt><dd><span class="ft-before">Before: ${esc(change.before || 'Not recorded')}</span><span class="ft-after">After: ${esc(change.after || 'Not recorded')}</span></dd></div>`).join('')}</dl></li>`).join('')}</ol>` : `<div class="ft-timeline-empty">${icon('clock')}<p>No milestones recorded yet.</p><span>A lasting change deserves a place here.</span></div>`}
     ${btn(icon('pen') + ' Record a change', 'growth', data(bot, member) + limit, 'btn btn-sm ft-growth-action')}${full ? `<p class="ft-limit-note" id="ft-growth-limit">${icon('info')}<span>This family has ${FAMILY_LIMITS.history} milestones, the most it can keep. Remove an older one to record another.</span></p>` : ''}
     <p class="ft-growth-policy">Routine outfit changes, meals, and passing moods stay out of the growth history.</p>
   </section>`;
 }
+// What the story changed about somebody in the background, newest first. Read only: the values themselves are on the card.
+function renderLog(bot, member) {
+  if (member.kind !== 'custom') return '';
+  const entries = bot.history.filter(item => item.memberId === member.id && isStoryChange(item)).reverse(), key = portraitKey(bot.id, member.id), open = openLogs.has(key), id = `family-log-${bot.id}-${member.id}`;
+  const moved = ({ before, after }) => { const [was, now] = changedPart(before, after); return !before ? `<ins>${esc(after)}</ins>` : after.startsWith(before) ? `<ins>+ ${esc(after.slice(before.length).replace(/^[;\s]+/, ''))}</ins>` : `<del>${esc(was)}</del> <span aria-hidden="true">→</span><span class="ft-sr-only"> is now </span> <ins>${esc(now || 'nothing')}</ins>`; };
+  return `<section class="ft-log">${btn(`<span>Background changes</span><em>${entries.length}</em>${icon('down')}`, 'log', `${data(bot, member)} aria-expanded="${open}" aria-controls="${esc(id)}"`, 'ft-log-toggle')}
+    <div class="ft-log-body" id="${esc(id)}" ${open ? '' : 'hidden'}>${entries.length ? `<ol>${entries.map((entry, n) => `<li${n && entry.storyDate === entries[n - 1].storyDate ? ' class="is-same-day">' : `><small>${esc(entry.storyDate || 'Story date not recorded')}</small>`}${entry.summary === UNSAID ? '' : `<p>${esc(entry.summary)}</p>`}${entry.changes.map(change => `<div><b>${esc(changedLabel(bot, change.fieldId))}</b> ${moved(change)}</div>`).join('')}</li>`).join('')}</ol>` : '<p class="ft-empty-copy">Nothing yet. The story notes growth, new marks, skills and the like here, and updates the card above by itself.</p>'}</div></section>`;
+}
 function renderProfile(bot, member) {
-  const fields = memberFields(bot, member), known = fields.filter(item => member.profile[item.id]), open = fields.filter(item => !member.profile[item.id]);
+  const fields = memberFields(bot, member), known = fields.filter(item => member.profile[item.id]), open = (member.kind === 'pet' ? fields : FAMILY_SECTIONS.flatMap(section => section.fields)).filter(item => !member.profile[item.id]), log = renderLog(bot, member);
+  const closest = member.closest && personFor(bot, member.closest), likes = closest ? `<div><dt>Likes most</dt><dd>${btn(avatar(closest, 'ft-avatar-small') + `<span>${esc(closest.id === bot.rootId ? `${closest.name} (you)` : closest.name)}</span>`, 'select', `data-id="${esc(closest.id)}"`, 'ft-person-link')}${member.closestWhy ? `<small class="ft-why">${esc(member.closestWhy)}</small>` : ''}</dd></div>` : '';
   const missing = open.length ? `<p class="ft-empty-copy ft-open-fields">Not recorded yet: ${esc(open.map((item, index) => { const label = item.label.split('/')[0].trim(); return index ? label.charAt(0).toLowerCase() + label.slice(1) : label; }).join(', '))}.</p>` : '';
-  if (!known.length) return `<section class="ft-profile-section" aria-label="${member.kind === 'pet' ? 'Pet profile' : 'Character profile'}"><p class="ft-empty-copy">${fields.length ? 'Nothing is written down yet. Details join when the story gives them, or add them with Edit.' : 'Add fields to the template to build this profile.'}</p></section>`;
-  return `<section class="ft-profile-section" aria-label="${member.kind === 'pet' ? 'Pet profile' : 'Character profile'}"><dl class="ft-profile-fields">${known.map(definition => `<div class="${SHORT_FIELDS.has(definition.id) ? 'ft-profile-short' : ''}"><dt>${esc(definition.label)}</dt><dd>${esc(member.profile[definition.id])}</dd></div>`).join('')}</dl>${missing}</section>`;
+  if (!known.length && !likes) return `<section class="ft-profile-section" aria-label="${member.kind === 'pet' ? 'Pet profile' : 'Character profile'}"><p class="ft-empty-copy">${fields.length ? 'Nothing is written down yet. Details join when the story gives them, or add them with Edit.' : 'Add fields to the template to build this profile.'}</p>${log}</section>`;
+  return `<section class="ft-profile-section" aria-label="${member.kind === 'pet' ? 'Pet profile' : 'Character profile'}"><dl class="ft-profile-fields">${known.map(definition => `<div class="${SHORT_FIELDS.has(definition.id) ? 'ft-profile-short' : ''}"><dt>${esc(definition.label)}</dt><dd>${esc(member.profile[definition.id])}</dd></div>`).join('')}${likes}</dl>${missing}${log}</section>`;
 }
 function renderDetails(bot, member) {
   if (!member) return '';
@@ -161,10 +189,10 @@ function renderDetails(bot, member) {
   const prefix = `family-details-${bot.id}-${member.id}`;
   const pictureLabel = `${member.portrait ? 'Change' : 'Add'} picture for ${member.name}`;
   const pictureAttrs = `${data(bot, member)} aria-label="${esc(pictureLabel)}" aria-describedby="${esc(prefix)}-picture-help" title="${esc(pictureLabel)}"`;
-  const existingNote = !full ? `<div class="ft-existing-note">${icon(member.kind === 'user' ? 'user' : 'book')}<p>${member.kind === 'user' ? 'Your character details stay in your own persona.' : 'This character’s profile stays in their card or lorebook. The custom profile template does not apply.'}</p></div>` : '';
+  const existingNote = !full ? `<div class="ft-existing-note">${icon(member.kind === 'user' ? 'user' : 'book')}<p>${member.kind === 'user' ? 'Your character details stay in your own persona.' : 'This character’s profile stays in their card or lorebook. If the story made them up, choose that under Edit.'}</p></div>` : '';
   const contents = active === 'profile' ? renderProfile(bot, member) : active === 'growth' ? renderHistory(bot, member) : renderRelations(bot, member) + existingNote;
   return `<section class="ft-member-panel" aria-label="Selected family member">
-    <header class="ft-member-header"><div class="ft-member-identity">${btn(avatar(member, 'ft-avatar-large') + `<span class="ft-portrait-camera" aria-hidden="true">${cameraIcon}</span>`, 'portrait-upload', pictureAttrs, 'ft-portrait-edit')}<div class="ft-member-heading"><span class="ft-eyebrow">${esc(KIND_LABELS[member.kind] || 'Family member')}</span><h2>${esc(member.name)}</h2>${member.also?.length ? `<small class="j-known">Also ${esc(member.also.join(', '))}</small>` : ''}${member.kind === 'user' ? '' : `<p>${esc(relationshipToUser(bot, member.id))}</p>`}${member.deceased ? `<p class="ft-passed">Passed away${member.deceasedNote ? ` · ${esc(member.deceasedNote)}` : ''}</p>` : ''}</div></div><div class="ft-member-tools"><div class="ft-member-actions">${btn(cameraIcon + (member.portrait ? 'Change picture' : 'Add picture'), 'portrait-upload', pictureAttrs, 'btn btn-sm ft-picture-action')}${btn(icon('pen') + ' Edit', 'member-edit', data(bot, member), 'btn btn-sm btn-subtle')}${sameSort(bot, member).length ? btn('Join with…', 'member-join', data(bot, member), 'btn btn-sm btn-subtle') : ''}${member.portrait ? btn(icon('close'), 'portrait-remove', data(bot, member) + ` aria-label="Remove picture of ${esc(member.name)}" title="Remove picture"`, 'ft-square-button ft-remove-picture') : ''}</div><p class="ft-picture-hint" id="${esc(prefix)}-picture-help">PNG, JPEG or WebP · up to 6 MB</p></div></header>
+    <header class="ft-member-header"><div class="ft-member-identity">${btn(avatar(member, 'ft-avatar-large') + `<span class="ft-portrait-camera" aria-hidden="true">${cameraIcon}</span>`, 'portrait-upload', pictureAttrs, 'ft-portrait-edit')}<div class="ft-member-heading"><span class="ft-eyebrow">${esc(KIND_LABELS[member.kind] || 'Family member')}</span><h2>${esc(member.name)}</h2>${member.also?.length ? `<small class="j-known">Also ${esc(member.also.join(', '))}</small>` : ''}${member.kind === 'user' ? '' : `<p>${esc(relationshipToUser(bot, member.id))}</p>`}${member.deceased ? `<p class="ft-passed"><strong>Deceased</strong>${[member.deceasedAt, member.deceasedNote].filter(Boolean).map(text => ` · ${esc(text)}`).join('')}</p>${member.lastWords ? `<blockquote class="ft-last-words"><small>Last words</small>“${esc(member.lastWords)}”</blockquote>` : ''}` : ''}</div></div><div class="ft-member-tools"><div class="ft-member-actions">${btn(cameraIcon + (member.portrait ? 'Change picture' : 'Add picture'), 'portrait-upload', pictureAttrs, 'btn btn-sm ft-picture-action')}${btn(icon('pen') + ' Edit', 'member-edit', data(bot, member), 'btn btn-sm btn-subtle')}${sameSort(bot, member).length ? btn('Join with…', 'member-join', data(bot, member), 'btn btn-sm btn-subtle') : ''}${member.portrait ? btn(icon('close'), 'portrait-remove', data(bot, member) + ` aria-label="Remove picture of ${esc(member.name)}" title="Remove picture"`, 'ft-square-button ft-remove-picture') : ''}</div><p class="ft-picture-hint" id="${esc(prefix)}-picture-help">PNG, JPEG or WebP · up to 6 MB</p></div></header>
     <div class="ft-detail-tabs" role="tablist" aria-label="${esc(member.name)} details">${available.map(tab => btn(esc(tab.label), 'detail-tab', `${data(bot, member)} data-panel="${tab.id}" role="tab" id="${esc(prefix)}-tab-${tab.id}" aria-controls="${esc(prefix)}-panel-${tab.id}" aria-selected="${active === tab.id}" tabindex="${active === tab.id ? '0' : '-1'}"`, 'ft-detail-tab')).join('')}</div>
     <div class="ft-member-content ${full ? 'has-profile' : 'is-existing'}">${available.map(tab => `<div class="ft-detail-pane" id="${esc(prefix)}-panel-${tab.id}" role="tabpanel" aria-labelledby="${esc(prefix)}-tab-${tab.id}" tabindex="0" ${active === tab.id ? '' : 'hidden'}>${active === tab.id ? contents : ''}</div>`).join('')}</div>
   </section>`;
@@ -220,7 +248,7 @@ function openBotEditor(api, bot = null) {
 }
 function openAddMenu(api, bot) {
   const option = (kind, symbol, title, description) => btn(`<span>${icon(symbol)}</span><div><strong>${title}</strong><small>${description}</small></div>`, 'member-new', `${data(bot)} data-kind="${kind}"`, 'ft-add-option');
-  api.modal({ title: 'Add to the family', body: `<div class="ft-add-options">${option('custom', 'spark', 'Create an original family member', 'For a new child or relative with no existing character card. Use your customizable profile template.') }${option('existing', 'book', 'Add an existing character', 'Already in the bot or lorebook? Keep only their name, picture, and family connections here.') }${option('pet', 'cat', 'Add a pet', 'Place a pet beside the family tree and connect them with their caretaker.') }</div>`, footer: cancel });
+  api.modal({ title: 'Add to the family', body: `<div class="ft-add-options">${option('custom', 'spark', 'Create an original family member', 'For a new child or relative with no existing character card. They get a card of their own.') }${option('existing', 'book', 'Add an existing character', 'Already in the bot or lorebook? Keep only their name, picture, and family connections here.') }${option('pet', 'cat', 'Add a pet', 'Place a pet beside the family tree and connect them with their caretaker.') }</div>`, footer: cancel });
 }
 const sourceDecisions = new WeakMap();
 function resolveNewMember(api, bot, form, title) {
@@ -250,11 +278,11 @@ function openMemberEditor(api, bot, member = null, kind = 'custom') {
   const current = selectedMember(bot), anchor = current?.kind !== 'pet' ? current?.id : bot.rootId;
   const fields = full ? memberFields(bot, source) : [];
   api.modal({ title: member ? `Edit ${member.name}` : kind === 'existing' ? 'Add an existing character' : kind === 'pet' ? 'Add a pet' : 'Create a family member', size: full ? 'wide' : '', body: `<div class="ft-editor" data-family-form="member" data-guard-changes data-bot-id="${esc(bot.id)}" data-id="${esc(source.id)}" data-kind="${esc(source.kind)}">
-    ${api.state.nativeMode && !member && ['custom','existing'].includes(source.kind) ? '<div data-family-source-choice></div>' : ''}<div class="ft-editor-intro">${badge(KIND_LABELS[source.kind])}<span>${source.kind === 'existing' ? 'No custom profile is created for existing characters.' : source.kind === 'pet' ? 'A pet with their own small place in the family.' : source.kind === 'user' ? 'Your identity anchors this family tree.' : 'A complete local profile, shaped by your template.'}</span></div>
+    ${api.state.nativeMode && !member && ['custom','existing'].includes(source.kind) ? '<div data-family-source-choice></div>' : ''}<div class="ft-editor-intro">${member && ['custom', 'existing'].includes(source.kind) && !source.sourceKey ? field('Where they come from', select('origin', [{ id: 'custom', label: 'Made in this story' }, { id: 'existing', label: 'From a card or the lorebook' }], source.kind), source.kind === 'existing' ? 'Someone made in this story has a card of their own, which the story keeps up to date.' : 'Someone from a card or the lorebook keeps only a name and their ties here.') : `${badge(KIND_LABELS[source.kind])}<span>${source.kind === 'existing' ? 'No custom profile is created for existing characters.' : source.kind === 'pet' ? 'A pet with their own small place in the family.' : source.kind === 'user' ? 'Your identity anchors this family tree.' : 'A card of their own. The story keeps it up to date.'}</span>`}</div>
     <div class="form-grid">${field('Name', input('name', source.name, 'maxlength="100" placeholder="Their name"'))}${source.kind === 'existing' ? field('Card or lorebook reference (optional)', input('sourceRef', source.sourceRef, source.sourceKey ? 'readonly' : 'maxlength="300" placeholder="Existing entry name"')) : ''}</div>
     ${!member ? `<div class="ft-connect-fields"><h3>Place them in the family</h3><div class="form-grid">${field(source.kind === 'pet' ? 'Their caretaker' : 'Related to', select('anchor', humans.map(item => ({ id: item.id, label: item.name })), anchor || bot.rootId))}${source.kind !== 'pet' ? field('They are this person’s…', select('role', NEW_ROLES, source.kind === 'custom' ? 'child' : 'none')) : ''}${source.kind === 'custom' ? field('Second parent (optional)', select('secondParent', [{ id: '', label: 'No second parent selected' }, ...humans.map(item => ({ id: item.id, label: item.name }))], ''), 'Used when the new member is a child, son, daughter, or adopted child.') : ''}</div></div>` : ''}
-    ${full ? `<div class="ft-profile-editor-heading"><div><h3>${source.kind === 'pet' ? 'Pet details' : 'Character details'}</h3><p>Fill in what is established in your story. Unknown details can stay blank.</p></div>${source.kind === 'custom' && !api.state.nativeMode ? `<div class="ft-profile-example-actions">${btn('Child example', 'member-example', 'data-life-stage="child"', 'btn btn-sm btn-subtle')}${btn('Infant example', 'member-example', 'data-life-stage="infant"', 'btn btn-sm btn-subtle')}</div>` : ''}</div><div class="form-grid ft-profile-editor">${fields.map(definition => fieldEditor(definition, source.profile[definition.id] || '')).join('') || '<p>Add profile fields through Template.</p>'}</div>` : ''}
-    ${member ? alsoField(member) : ''}${member && source.kind !== 'user' ? `<div class="ft-passing"><label class="ft-check"><input type="checkbox" name="deceased" ${source.deceased ? 'checked' : ''}><span>Passed away</span></label>${field('When and how (optional)', input('deceasedNote', source.deceasedNote || '', 'maxlength="200"'))}</div>` : ''}
+    ${full ? `<div class="ft-profile-editor-heading"><div><h3>${source.kind === 'pet' ? 'Pet details' : 'Character details'}</h3><p>Fill in what is established in your story. Unknown details can stay blank.</p></div>${source.kind === 'custom' && !api.state.nativeMode ? `<div class="ft-profile-example-actions">${btn('Child example', 'member-example', 'data-life-stage="child"', 'btn btn-sm btn-subtle')}${btn('Infant example', 'member-example', 'data-life-stage="infant"', 'btn btn-sm btn-subtle')}</div>` : ''}</div>${source.kind === 'custom' ? cardEditor(bot, source) : `<div class="form-grid ft-profile-editor">${fields.map(definition => fieldEditor(definition, source.profile[definition.id] || '')).join('')}</div>`}` : ''}
+    ${member ? alsoField(member) : ''}${member && ['existing', 'pet'].includes(source.kind) ? passingEditor(source) : ''}
   </div>`, footer: `${member && source.kind !== 'user' ? btn('Remove member', 'member-remove', data(bot, member), 'btn btn-danger ft-modal-secondary') : ''}${cancel}${btn(member ? 'Save member' : 'Add member', 'member-save', '', 'btn btn-primary')}` });
 }
 function exampleProfile(form, bot, stage = 'child') {
@@ -262,7 +290,10 @@ function exampleProfile(form, bot, stage = 'child') {
   const examples = {
     age: young ? '1 year' : '6 years',
     species: 'Human',
-    appearance: young ? 'Soft dark curls, warm brown eyes, and round cheeks. Their expressions change quickly as they explore.' : 'Wavy chestnut hair, bright brown eyes, and a dusting of freckles. Quick, curious expressions.',
+    hair: young ? 'Soft dark curls' : 'Wavy, chestnut',
+    eyes: young ? 'Warm brown' : 'Bright brown',
+    appearance: young ? 'Round cheeks. Expressions change quickly while exploring.' : 'A dusting of freckles. Quick, curious expressions.',
+    build: young ? 'Sturdy for a one-year-old' : 'Slight and quick',
     height: young ? '75 cm' : '114 cm',
     scent: 'Fresh linen with a faint scent of mild soap.',
     clothing: young ? 'Soft cotton layers and warm knitted socks, comfortable for crawling and play.' : 'A moss-green knitted cardigan, sturdy trousers, and comfortable boots for outdoor play.',
@@ -273,7 +304,7 @@ function exampleProfile(form, bot, stage = 'child') {
     background: 'Growing up with this family. Add the established details from your story.',
     needs: young ? 'Close supervision, comfort, rest, and patient age-appropriate care.' : 'Reassurance during change, regular rest, and room to ask questions and learn.',
   };
-  for (const definition of bot.template) { const control = form.querySelector(`[name="profile-${definition.id}"]`); if (control && Object.hasOwn(examples, definition.id)) control.value = examples[definition.id]; }
+  for (const definition of fieldsOf(bot)) { const control = form.querySelector(`[name="profile-${definition.id}"]`); if (control && Object.hasOwn(examples, definition.id)) control.value = examples[definition.id]; }
 }
 function newMemberRelations(bot, member, form) {
   const anchor = read(form, 'anchor'), role = member.kind === 'pet' ? 'pet' : read(form, 'role');
@@ -315,7 +346,7 @@ function openRelationEditor(api, bot, relation = null) {
 }
 function openTemplate(api, bot, draft = null) {
   templateDraft = draft || { botId: bot.id, fields: clone(bot.template) };
-  api.modal({ title: 'Original character template', size: 'wide', body: `<div class="ft-editor" data-family-form="template" data-guard-changes data-bot-id="${esc(bot.id)}"><p class="ft-editor-help">Shape the details kept for newly created family members. Existing card and lorebook characters never use this template.</p><div class="ft-template-list">${templateDraft.fields.map((definition, index) => `<div class="ft-template-row" data-template-id="${esc(definition.id)}" data-guard-key="${esc(definition.id)}"><div class="ft-template-row-fields">${field('Field name', input('label', definition.label, 'maxlength="60"'))}${field('Guidance for this field', input('hint', definition.hint || '', 'maxlength="300" placeholder="What should this detail describe?"'))}</div><div class="ft-template-row-actions">${btn(icon('chevron-up'), 'template-up', `data-id="${esc(definition.id)}" aria-label="Move ${esc(definition.label)} earlier" ${index ? '' : 'disabled'}`, 'ft-square-button')}${btn(icon('chevron-down'), 'template-down', `data-id="${esc(definition.id)}" aria-label="Move ${esc(definition.label)} later" ${index === templateDraft.fields.length - 1 ? 'disabled' : ''}`, 'ft-square-button')}${btn(icon('close'), 'template-remove', `data-id="${esc(definition.id)}" aria-label="Remove ${esc(definition.label)} field"`, 'ft-square-button')}</div></div>`).join('') || '<p class="ft-empty-copy">No profile fields. Add a field or restore the standard template.</p>'}</div><div class="ft-template-tools">${btn(icon('plus') + ' Add field', 'template-add', templateDraft.fields.length >= FAMILY_LIMITS.template ? 'disabled aria-describedby="ft-template-limit"' : '')}${templateDraft.fields.length >= FAMILY_LIMITS.template ? `<span class="ft-limit-note" id="ft-template-limit">${FAMILY_LIMITS.template} fields is the most a template can hold.</span>` : ''}${btn('Restore standard fields', 'template-reset', '', 'btn btn-sm btn-subtle')}</div><p class="ft-editor-help">Removing a field hides it from the profile; values already recorded for it are kept. Template changes stay with this family.</p></div>`, footer: cancel + btn('Save template', 'template-save', '', 'btn btn-primary') });
+  api.modal({ title: 'Original character template', size: 'wide', body: `<div class="ft-editor" data-family-form="template" data-guard-changes data-bot-id="${esc(bot.id)}"><p class="ft-editor-help">Shape the fields under “More details” on the card of somebody made in this story. The sections above them, such as Appearance and Biography, are on every card.</p><div class="ft-template-list">${templateDraft.fields.map((definition, index) => `<div class="ft-template-row" data-template-id="${esc(definition.id)}" data-guard-key="${esc(definition.id)}"><div class="ft-template-row-fields">${field('Field name', input('label', definition.label, 'maxlength="60"'))}${field('Guidance for this field', input('hint', definition.hint || '', 'maxlength="300" placeholder="What should this detail describe?"'))}</div><div class="ft-template-row-actions">${btn(icon('chevron-up'), 'template-up', `data-id="${esc(definition.id)}" aria-label="Move ${esc(definition.label)} earlier" ${index ? '' : 'disabled'}`, 'ft-square-button')}${btn(icon('chevron-down'), 'template-down', `data-id="${esc(definition.id)}" aria-label="Move ${esc(definition.label)} later" ${index === templateDraft.fields.length - 1 ? 'disabled' : ''}`, 'ft-square-button')}${btn(icon('close'), 'template-remove', `data-id="${esc(definition.id)}" aria-label="Remove ${esc(definition.label)} field"`, 'ft-square-button')}</div></div>`).join('') || '<p class="ft-empty-copy">No fields here. Add one or restore the standard fields.</p>'}</div><div class="ft-template-tools">${btn(icon('plus') + ' Add field', 'template-add', templateDraft.fields.length >= FAMILY_LIMITS.template ? 'disabled aria-describedby="ft-template-limit"' : '')}${templateDraft.fields.length >= FAMILY_LIMITS.template ? `<span class="ft-limit-note" id="ft-template-limit">${FAMILY_LIMITS.template} fields is the most a template can hold.</span>` : ''}${btn('Restore standard fields', 'template-reset', '', 'btn btn-sm btn-subtle')}</div><p class="ft-editor-help">Removing a field hides it from the profile; values already recorded for it are kept. Template changes stay with this family.</p></div>`, footer: cancel + btn('Save template', 'template-save', '', 'btn btn-primary') });
 }
 function readTemplate(form) {
   return { botId: form.dataset.botId, fields: [...form.querySelectorAll('[data-template-id]')].map(row => ({ id: row.dataset.templateId, label: read(row, 'label'), hint: read(row, 'hint') })) };
@@ -401,7 +432,7 @@ export async function handleFamilyAction(name, el, api) {
       return true;
     }
     if (action === 'prompt') {
-      const v = api.state.values, host = familyHost(api.state), text = familyPrompt(familyProjection(api.state), { user: host.user, tracking: familyTracking(v), notebook: v['notebook.tracking'] !== false });
+      const v = api.state.values, host = familyHost(api.state), view = familyProjection(api.state), text = familyPrompt(view, { user: host.user, tracking: familyTracking(v), ...host.asks?.(view) });
       api.modal({ title: 'What the AI receives', size: 'wide', body: text ? `<pre class="s-notebook-prompt">${esc(text)}</pre>` : status('Your family tree is empty and the story does not add to it, so replies receive nothing.'), footer: '<button type="button" class="btn btn-primary" data-action="close-modal">Done</button>' });
       return true;
     }
@@ -425,6 +456,7 @@ export async function handleFamilyAction(name, el, api) {
     }
     const bot = requireBot(api, el.dataset.botId || ''); if (!bot) return true;
     if (action === 'select') { const keyboard = keyboardSelect; keyboardSelect = false; if (personFor(bot, el.dataset.id)) { selection.set(bot.id, el.dataset.id); renderKeepingTreePosition(api); if (!keyboard) revealDetails(); } }
+    else if (action === 'log') { const key = portraitKey(bot.id, el.dataset.id); if (!openLogs.delete(key)) openLogs.add(key); renderKeepingTreePosition(api); globalThis.document?.querySelector?.('.ft-log-toggle')?.focus?.({ preventScroll: true }); }
     else if (action === 'detail-tab') { const member = selectedMember(bot); if (member?.id === el.dataset.id && availableDetailTabs(member).some(tab => tab.id === el.dataset.panel)) { detailTabs.set(portraitKey(bot.id, member.id), el.dataset.panel); renderKeepingTreePosition(api); } }
     else if (['zoom-in', 'zoom-out', 'zoom-reset'].includes(action)) { const value = zooms.get(bot.id) || usualZoom(), next = action === 'zoom-reset' ? 1 : Math.max(.65, Math.min(1.5, Math.round((value + (action === 'zoom-in' ? .1 : -.1)) * 100) / 100)); zooms.set(bot.id, next); renderKeepingTreePosition(api, next / value);
       const pressed = globalThis.document?.querySelector?.(`.ft-zoom [data-action="family:${action}"]`);
@@ -445,28 +477,44 @@ export async function handleFamilyAction(name, el, api) {
     else if (action === 'member-example') { if(api.state.nativeMode)return true; const form = formFor(el, 'member'); if (form && form.dataset.kind === 'custom' && requireBot(api, form.dataset.botId)) { const stage = el.dataset.lifeStage === 'infant' ? 'infant' : 'child'; exampleProfile(form, bot, stage); api.toast(`${stage === 'infant' ? 'Infant' : 'Child'} example filled in, including age. Review the details before saving.`); } }
     else if (action === 'member-save') {
       const form = formFor(el, 'member'); if (!form || !requireBot(api, form.dataset.botId)) return true;
-      const existing = personFor(bot, form.dataset.id), kind = existing?.kind || form.dataset.kind;
+      const existing = personFor(bot, form.dataset.id), origin = existing && ['custom', 'existing'].includes(existing.kind) && !existing.sourceKey && touched(form, 'origin') ? read(form, 'origin') : '', kind = origin || existing?.kind || form.dataset.kind;
       if (form.dataset.id && !existing) throw new TypeError('This family member changed. Open their profile again.');
       if (!['user', 'existing', 'custom', 'pet'].includes(kind) || !existing && kind === 'user') throw new TypeError('Choose a supported kind of family member.');
       const title = existing && !touched(form, 'name') ? existing.name : read(form, 'name'); if (!title) throw new TypeError('Give this family member a name.');
       const link = api.state.nativeMode && !existing && ['custom','existing'].includes(kind) ? resolveNewMember(api, bot, form, title) : '';
       const member = existing ? clone(existing) : { id: unique('member', bot.members), name: '', kind: link ? 'existing' : kind, sourceRef: '', portrait: '', profile: {} };
+      if (existing?.kind === 'custom' && kind === 'existing' && form.dataset.originChecked !== 'yes' && (Object.keys(member.profile).length || bot.history.some(item => item.memberId === member.id))) {
+        form.dataset.originChecked = 'yes';
+        form.insertAdjacentHTML('afterbegin', `<p class="ft-limit-note ft-growth-warning" role="status">${icon('info')}<span>The details and changes on this card are removed, because a character from a card or the lorebook keeps none here.</span></p>`);
+        el.textContent = 'Save anyway'; form.scrollIntoView?.({ block: 'start' });
+        return true;
+      }
+      if (existing) member.kind = kind;
+      delete member.guess;
       // What you left as it was keeps what the story wrote while this was open.
       member.name = title;
       if (link) { member.sourceKey = link; member.sourceRef = link; }
       else if (kind === 'existing' && !member.sourceKey) member.sourceRef = read(form, 'sourceRef');
       if (isProfile(member)) { for (const definition of memberFields(bot, member)) { if (existing && !touched(form, 'profile-' + definition.id)) continue; const value = read(form, 'profile-' + definition.id); if (value) member.profile[definition.id] = value; else delete member.profile[definition.id]; } }
       else member.profile = {};
+      if (kind !== 'custom') { delete member.closest; delete member.closestWhy; delete member.lastWords; }
+      else for (const key of ['closest', 'closestWhy']) if (form.querySelector(`[name="${key}"]`) && (!existing || touched(form, key))) { const value = read(form, key); if (value) member[key] = value; else delete member[key]; }
+      if (!member.closest) delete member.closestWhy;
       delete member.story;
-      if (existing && kind !== 'user' && (touched(form, 'deceased') || touched(form, 'deceasedNote'))) { delete member.deceased; delete member.deceasedNote; if (form.querySelector('[name="deceased"]')?.checked) Object.assign(member, { deceased: true, deceasedNote: read(form, 'deceasedNote') }); }
+      if (existing && kind !== 'user' && ['deceased', 'deceasedAt', 'deceasedNote', 'lastWords'].some(key => touched(form, key))) {
+        const died = form.querySelector('[name="deceased"]')?.checked;
+        if (died) Object.assign(member, { deceased: true, deceasedNote: read(form, 'deceasedNote') }); else delete member.deceased;
+        for (const key of ['deceasedAt', 'deceasedNote', 'lastWords']) { const value = died && form.querySelector(`[name="${key}"]`) ? read(form, key) : ''; if (value || (died && key === 'deceasedNote')) member[key] = value; else delete member[key]; }
+      }
       let next = clone(bot); const saved = withAlso(member, existing ? alsoKept(form, existing) : [], 100);
       // A name that is somebody's own from now on leads to them alone.
       next.members = (existing ? next.members : [...next.members, saved]).map(item => item.id === saved.id ? saved : item.also ? withAlso(item, item.also.filter(name => alsoOf([name], saved.name).length), 100) : item);
+      if (!isProfile(member)) next.history = next.history.filter(item => item.memberId !== member.id);
       if (!existing) next.relations.push(...newMemberRelations(bot, member, form));
       // Someone you add is welcome again; a name you replaced does not come back beside the new one.
       next = withoutRemoved(next, { person: title });
       if (existing && existing.kind !== 'user' && api.state.nativeMode && removedPerson(existing.name) !== removedPerson(title) && !saysName(title, existing.name)) next = withRemoved(next, [removedPerson(existing.name)]);
-      if (commitBot(api, bot.id, next)) { selection.set(bot.id, member.id); finish(api, existing ? 'Family member updated.' : 'Family member added.'); }
+      if (commitBot(api, bot.id, next)) { selection.set(bot.id, member.id); finish(api, origin === 'custom' && existing.kind === 'existing' ? `${member.name} has a card of their own now. Fill it in with Edit, or let the story do it.` : existing ? 'Family member updated.' : 'Family member added.'); }
     }
     else if (action === 'member-join') {
       const member = personFor(bot, el.dataset.id); if (!member) return true;

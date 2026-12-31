@@ -4,7 +4,9 @@
 // relative, a birth, a birthday, a parting or a death in a hidden
 // <Family_Update> block. Nothing is written back here: the workspace reads the
 // active transcript, so swipes, edits and deleted replies count as shown.
-import { familyOn, familyPrompt, familyReplyEntries, familySince, familyTracking, parseFamilyReply, projectFamily } from './ui/family-tracking.js';
+import { familyOn, familyPrompt, familyReplyEntries, familySince, familyTracking, growingIn, parseFamilyReply, projectFamily } from './ui/family-tracking.js';
+import { compareNames } from './ui/family-names.js';
+import { daysBetween, pointOf } from './ui/story-due.js';
 import { nearRivals } from './native-rivals.js';
 import { storyTime } from './native-story-time.js';
 import { hasNamed } from './ui/story-names.js';
@@ -53,6 +55,40 @@ export function withFamily(values, chat, { skip = -1, user = '' } = {}) {
   return replies.length || values['familyTree.before'] ? { ...values, 'familyTree.bots': familyOf(values, replies, { user, aliases: personaNames(chat, user) }).bots } : values;
 }
 
+// For whom a story month has passed since the last look at how they grew, and how many months. A look is any
+// Changed line, or the answer that nothing did; nobody is looked at before the story first tells of them. Asked in
+// the two replies after each full month, so an answer that never comes is not waited for again before the next one.
+const MONTH = 30;
+export function growthDue(chat, replies, timeAt, now, names, skip = -1) {
+  if (!Array.isArray(chat) || !now) return [];
+  const told = []; for (let index = chat.length - 1; index >= 0; index--) if (index !== skip && isStoryReply(chat[index])) told.push(index);
+  if (told.length < 2) return [];
+  const looked = replies.filter(reply => !reply.ops.length || reply.ops.some(op => op.op === 'changed' && op.profile?.length)).at(-1)?.index ?? -1, before = told[2];
+  const months = (since, time) => {
+    const from = pointOf(timeAt(since) || ''), at = pointOf(time || ''), days = daysBetween(from, at);
+    if (days !== null) return Math.floor(days / MONTH);
+    // Months only this world has cannot be counted, but another one has begun.
+    const years = Number.isFinite(from.year) && Number.isFinite(at.year) ? at.year - from.year : 0;
+    return years > 0 ? years * 12 : years === 0 && from.month && at.month && from.month.toLowerCase() !== at.month.toLowerCase() ? 1 : 0;
+  };
+  const known = new Map();
+  return names.flatMap(name => {
+    const first = Math.max(looked, replies.find(reply => reply.ops.some(op => [op.name, op.newName].some(other => other && compareNames(other, name).how)))?.index ?? -1), since = first < 0 ? told.at(-1) : first;
+    if (!known.has(since)) {
+      const due = months(since, now);
+      known.set(since, due >= 1 && (before === undefined || before <= since || months(since, timeAt(before)) < due) ? due : 0);
+    }
+    return known.get(since) ? [{ name, months: known.get(since) }] : [];
+  });
+}
+const clockOf = (v, chat, skip, user) => { let clock = null; return () => clock ??= storyTime(v, chat, skip, user); };
+// Who is around, so that their whole card goes along, and whose background changes are asked for this time.
+function asksOf(view, { chat, replies, time, tracking, skip = -1 }) {
+  const names = view.active?.members.filter(member => member.kind !== 'user').map(member => member.name) ?? [], growing = tracking ? growingIn(view) : [];
+  // Named in the last messages, or just reported by one of them.
+  const lately = new Set(replies.filter(reply => reply.index >= chat.length - 4).flatMap(reply => reply.ops.flatMap(op => [op.name, op.newName])));
+  return { near: [...new Set([...nearRivals(chat, names, skip), ...names.filter(name => lately.has(name))])], growth: growing.length ? growthDue(chat, replies, index => time().timeAt(index), time().now, growing, skip) : [] };
+}
 export function attachFamily({ getContext, currentScope, storage, isReleaseSelected }) {
   const read = createFamilyReader();
   function values(scope) {
@@ -69,22 +105,19 @@ export function attachFamily({ getContext, currentScope, storage, isReleaseSelec
     const chat = getContext().chat;
     const last = Array.isArray(chat) ? chat.length - 1 : -1;
     const skip = ['swipe', 'regenerate'].includes(type) && chat?.[last]?.is_user === false ? last : -1;
-    const user = userName(), replies = read(chat, { skip }), time = replies.length ? storyTime(v, chat, skip, user) : null;
-    const view = familyOf(v, replies, { user, aliases: personaNames(chat, user), timeAt: time?.timeAt });
-    const names = view.active?.members.filter(member => member.kind !== 'user').map(member => member.name) ?? [];
-    return familyPrompt(view, { user, tracking: familyTracking(v), near: nearRivals(chat, names, skip) });
+    const user = userName(), replies = read(chat, { skip }), tracking = familyTracking(v);
+    const time = clockOf(v, chat, skip, user);
+    const view = familyOf(v, replies, { user, aliases: personaNames(chat, user), timeAt: index => time().timeAt(index) });
+    return familyPrompt(view, { user, tracking, ...asksOf(view, { chat, replies, time, tracking, skip }) });
   }
   const slot = attachStorySlot({ getContext, currentScope, isReleaseSelected, name: SLOT, isOn: enabled, write: promptFor });
   return {
     // Family updates in the active transcript, for the workspace to show, with
     // the story time at each reply that reported something.
     read() {
-      const chat = getContext().chat, replies = read(chat), times = {};
-      if (replies.length) {
-        const time = storyTime(values(currentScope()), chat, -1, userName());
-        for (const { index } of replies) if (!(index in times)) times[index] = time.timeAt(index);
-      }
-      return { replies, latest: Array.isArray(chat) ? chat.length : 0, user: userName(), aliases: personaNames(chat, userName()), times };
+      const chat = getContext().chat, replies = read(chat), times = {}, v = values(currentScope()), time = clockOf(v, chat, -1, userName());
+      for (const { index } of replies) if (!(index in times)) times[index] = time().timeAt(index);
+      return { asks: view => asksOf(view, { chat, replies, time, tracking: familyTracking(v) }), replies, latest: Array.isArray(chat) ? chat.length : 0, user: userName(), aliases: personaNames(chat, userName()), times };
     },
     refresh: slot.refresh,
     dispose: slot.dispose,

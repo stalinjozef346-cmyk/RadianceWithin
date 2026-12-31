@@ -92,7 +92,7 @@ test('kinship wording covers in-laws, aunts, uncles, nieces and nephews', () => 
   assert.equal(relationshipToUser(bot, 'aster'), 'Brother-in-law');
   assert.equal(relationshipToUser(bot, 'nell'), 'Niece');
   assert.equal(relationshipToUser(bot, 'jun'), 'Father-in-law');
-  assert.equal(relationshipToUser(bot, 'tess'), 'Sibling');
+  assert.equal(relationshipToUser(bot, 'tess'), 'Sister');
   assert.equal(relationshipToUser(bot, 'dog'), 'Your pet');
   assert.equal(relationshipToUser(bot, 'mira'), 'Not connected yet');
 });

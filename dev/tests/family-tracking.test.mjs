@@ -49,7 +49,7 @@ test('Ties are read however they are worded, and nothing that is no family count
   assert.deepEqual(read('Subaru’s older half-sister'), ['Older half-sister | Subaru']);
   assert.deepEqual(read('married to Subaru'), ['Spouse | Subaru']);
   assert.deepEqual(read('engaged to Subaru'), ['Betrothed | Subaru']);
-  assert.deepEqual(read('ex-wife of Subaru'), ['Former wife | Subaru']);
+  assert.deepEqual(read('ex-wife of Subaru'), ['Divorced wife | Subaru']);
   for (const said of ['Friend of Subaru', 'Maid of the mansion', 'Knight of Emilia', 'Childhood friend', 'Big sister figure to Subaru', 'Master of Rem', 'Partner in crime of Subaru']) assert.deepEqual(read(said), [], said);
   assert.deepEqual(['step-brother', 'grand daughter', 'great aunt', 'mother in law', 'foster son', 'godfather', 'twin', 'adoptive mother'].map(said => roleOf(said)).map(role => `${role.type}: ${role.label}`),
     ['sibling: Stepbrother', 'kin: Granddaughter', 'kin: Great-aunt', 'kin: Mother-in-law', 'guardian: Foster son', 'guardian: Godfather', 'sibling: Twin', 'parent: Adoptive mother']);
@@ -74,7 +74,7 @@ test('Loose shapes are still read: other verbs, brackets, bold, lines below, and
 test('A birth, a birthday and a lasting change grow someone made in the story; a card keeps its own profile', () => {
   const view = story(['Family: Emilia | Wife of Subaru | Kind: lore | Age: 114'], ['Born: Lina | Daughter of Subaru and Emilia | Kind: story | Appearance: silver hair | Why: born at dawn in the mansion'], ['Changed: Lina | Age: 6 years | Height: 114 cm | Why: her sixth birthday'], ['Changed: Emilia | Age: 115 | Why: birthday', 'Changed: Lina | Clothing: a red dress'], ['Changed: Lina | Age: 6 years old']);
   const lina = who(view, 'Lina');
-  assert.deepEqual([who(view, 'Emilia').profile, lina.kind, lina.profile], [{}, 'custom', { appearance: 'silver hair', age: '6 years', height: '114 cm', clothing: 'a red dress' }]);
+  assert.deepEqual([who(view, 'Emilia').profile, lina.kind, lina.profile], [{}, 'custom', { hair: 'Silver', age: '6 years', height: '114 cm', clothing: 'a red dress' }]);
   assert.deepEqual(view.active.history.map(item => [item.type, item.storyDate, item.summary]), [['milestone', 'Day 3', 'Born at dawn in the mansion'], ['age', 'Day 5', 'Her sixth birthday']]);
   assert.deepEqual(view.active.history[1].changes, [{ fieldId: 'age', before: 'Newborn', after: '6 years' }, { fieldId: 'height', before: '', after: '114 cm' }]);
   // Said again with nothing new, no second milestone; a new outfit alone is no milestone either.
@@ -89,7 +89,7 @@ test('An unnamed relative gets their name later, and stays the same person', () 
   // Named straight away in a later report.
   assert.deepEqual(names(story(["Family: Subaru's mother"], ['Family: Naoko | Mother of Subaru | Kind: lore'])), ['Naoko']);
   assert.deepEqual(names(story(['Family: Naoko | Mother of Subaru'], ["Died: Subaru's mother | Why: an illness"])), ['Naoko']);
-  assert.equal(who(story(['Family: Naoko | Mother of Subaru'], ["Died: Subaru's mother | Why: an illness"]), 'Naoko').deceasedNote, 'Day 3 · an illness');
+  assert.equal(who(story(['Family: Naoko | Mother of Subaru'], ["Died: Subaru's mother | Why: an illness"]), 'Naoko').deceasedNote, 'an illness');
 });
 
 test('Pets of any kind, further relatives, in-laws and guardians find their place', () => {
@@ -114,7 +114,7 @@ test('An engagement becomes a marriage, a marriage can end, and only what the st
   assert.deepEqual(links(wed), ['Rem Wife > You Spouse']);
   assert.deepEqual([...rivalPlayerPartners({ 'familyTree.bots': wed.bots })], ['rem']);
   const over = story(['Family: Rem | Wife of Subaru | Kind: lore'], ['Ended: Rem | Wife of Subaru | Why: they parted']);
-  assert.deepEqual(links(over), ['Rem Former wife > You Former spouse']);
+  assert.deepEqual(links(over), ['Rem Divorced wife > You Divorced spouse']);
   assert.deepEqual([...rivalPlayerPartners({ 'familyTree.bots': over.bots })], []);
   assert.equal(tie(story(['Family: Rem | Wife of Subaru'], ['Ended: Rem'], ['Family: Rem | Wife of Subaru']), 'Rem'), 'Wife');
   // Blood does not end, and a plainer word never replaces a fuller one.
@@ -132,8 +132,8 @@ test('An engagement becomes a marriage, a marriage can end, and only what the st
 
 test('A death is remembered with its day and cause, and can prove wrong', () => {
   const view = story(['Family: Kenichi | Father of Subaru', 'Family: Hana | Late grandmother of Subaru'], ['Died: Kenichi | Why: an illness']);
-  assert.deepEqual([who(view, 'Kenichi').deceased, who(view, 'Kenichi').deceasedNote, who(view, 'Hana').deceased, tie(view, 'Hana')], [true, 'Day 3 · an illness', true, 'Grandmother']);
-  assert.match(renderFamilyDiagram(view.active), /† Father/);
+  assert.deepEqual([who(view, 'Kenichi').deceased, who(view, 'Kenichi').deceasedAt, who(view, 'Kenichi').deceasedNote, who(view, 'Hana').deceased, tie(view, 'Hana')], [true, 'Day 3', 'an illness', true, 'Grandmother']);
+  assert.match(renderFamilyDiagram(view.active), /Kenichi\. Father\. Deceased[\s\S]*>Deceased<\/text>/);
   assert.equal(who(story(['Family: Kenichi | Father of Subaru'], ['Died: Kenichi'], ['Alive: Kenichi | Why: he came back']), 'Kenichi').deceased, undefined);
   assert.deepEqual(names(story(['Died: Subaru'], ['Died: Nobody Known'])), []);
 });
@@ -147,11 +147,13 @@ test('Unclear names change nobody, and a full tree says so', () => {
 
 test('The reply receives the family, closest first, with details only for people of this story', () => {
   const view = story(['Family: Emilia | Wife of Subaru | Kind: lore', 'Family: Lina | Daughter of Subaru and Emilia | Kind: story | Age: 6 | Appearance: silver hair | Voice: quick', 'Family: Kenichi | Father of Subaru | Kind: lore', 'Pet: Mochi | Cat of Lina'], ['Died: Kenichi | Why: an illness']);
-  const text = familyPrompt(view, { user: 'Subaru' });
-  assert.match(text, /- Emilia: wife of Subaru\.\n- Lina \(made in this story\): daughter of Subaru and Emilia\. Age: 6; Appearance: silver hair; Voice: quick\.\n- Kenichi: father of Subaru\. Dead \(Day 3 · an illness\)\.\n- Mochi: pet of Lina\. Species: Cat\./);
+  const text = familyPrompt(view, { user: 'Subaru', near: ['Lina'] });
+  assert.match(text, /- Emilia: wife of Subaru\.\n- Lina \(made in this story\): daughter of Subaru and Emilia\. Age: 6; Hair: Silver; Voice: quick\.\n- Kenichi: father of Subaru\. Dead \(Day 3; an illness\)\.\n- Mochi: pet of Lina\. Species: Cat\./);
   assert.match(text, /stays out until .+ learns it for certain\./);
   assert.match(text, /before the final <Blocks> envelope/);
-  assert.ok(text.length < 2600);
+  assert.ok(text.length < 3000, String(text.length));
+  // Someone who is not in the recent scene goes along by name, tie and age alone.
+  assert.match(familyPrompt(view, { user: 'Subaru' }), /daughter of Subaru and Emilia\. Age: 6\.\n/);
   const quiet = familyPrompt(view, { user: 'Subaru', tracking: false });
   assert.match(quiet, /Emilia: wife of Subaru/); assert.doesNotMatch(quiet, /Family_Update/);
   // Nobody yet: asked once for who is already known, then only when something happens.
@@ -207,7 +209,7 @@ test('Lines with other words in front, or remarks behind, give each person their
   assert.deepEqual(['Naoko', 'Vera', 'Theo', 'Kenichi', 'Lia', 'Mako', 'Tim', 'Mia'].map(name => tie(remarks, name)), ['Mother', 'Adoptive mother', 'Brother-in-law', 'Father', 'Sister', 'Cousin', 'Son', 'Daughter']);
   assert.deepEqual([names(remarks).length, who(remarks, 'Naoko').deceased, who(remarks, 'Tim').profile.age, who(remarks, 'Mia').profile.age], [8, true, '9', '38']);
   const more = story(['Adopted: Lina | Daughter of Subaru | Kind: story', 'Family: Tim | Adopted by Subaru and Rem', 'Family: Rem | Wife of Subaru, daughter of Hugo', 'Family: Kenichi | Father of Subaru', 'Family: Naoko | Widow of Kenichi', 'Family: Name: Hana | Grandmother of Subaru'], ['Changed: Lina | Age: 5 -> 6 | Why: birthday'], ['Ended: Rem | Why: divorce']);
-  assert.deepEqual(['Lina', 'Tim', 'Rem', 'Hana'].map(name => tie(more, name)), ['Adopted daughter', 'Adopted child', 'Former wife', 'Grandmother']);
+  assert.deepEqual(['Lina', 'Tim', 'Rem', 'Hana'].map(name => tie(more, name)), ['Adopted daughter', 'Adopted child', 'Divorced wife', 'Grandmother']);
   assert.deepEqual([who(more, 'Lina').profile.age, links(more).includes('Naoko Wife > Kenichi Husband')], ['6', true]);
 });
 
@@ -407,11 +409,11 @@ test('What changed is read as it is now, and an end or a death reaches only whom
   const year = after('Changed: Everyone | Age: +1 | Why: a year passed');
   assert.deepEqual([who(year, 'Lina').profile.age, who(year, 'Patrasche').profile.age], ['6', '3']);
   // One new detail does not wipe out the rest.
-  assert.equal(who(after('Changed: Lina | Hair: cut short | Why: lice'), 'Lina').profile.appearance, 'freckles; Hair: cut short');
+  assert.deepEqual(who(after('Changed: Lina | Hair: cut short | Why: lice'), 'Lina').profile, { age: '5', appearance: 'freckles', hair: 'cut short' });
   assert.equal(who(after('Changed: Lina | Appearance: +a scar'), 'Lina').profile.appearance, 'freckles; a scar');
   for (const [line, note] of [['Died: Naoko of a fever', 'a fever'], ['Died: Naoko - a fever', 'a fever'], ['Changed: Naoko | Died of a fever', 'a fever'], ['Changed: Naoko | Status: deceased', '']]) { const bot = after(line); assert.deepEqual([who(bot, 'Naoko').deceased, who(bot, 'Naoko').deceasedNote, who(bot, 'Rem').deceased], [true, note, undefined], line); }
   assert.equal(who(after('Died: Naoko | Why: presumed dead'), 'Naoko').deceased, undefined);
-  const parted = after('Ended: Rem & Subaru | Why: they divorced').relations.map(item => item.toLabel + item.fromLabel).filter(text => /former/i.test(text));
+  const parted = after('Ended: Rem & Subaru | Why: they divorced').relations.map(item => item.toLabel + item.fromLabel).filter(text => /divorced/i.test(text));
   assert.equal(parted.length, 1);
   assert.equal(who(after('Changed: Subaru’s father | Name: Kenichi'), 'Kenichi').name, 'Kenichi');
   assert.equal(who(after('Family: Kenichi | Late father of Subaru'), 'Kenichi').deceased, true);

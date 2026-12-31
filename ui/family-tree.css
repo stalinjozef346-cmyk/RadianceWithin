@@ -213,6 +213,7 @@ span.ft-limit-note{display:inline;margin:0}
  .ft-template-row-actions{flex-direction:column;padding-top:25px}
  .ft-modal-secondary{margin-right:0}
  .ft-connect-fields{padding:15px}
+ .ft-parts{grid-template-columns:1fr}
 }
 @media(max-width:540px){
  body[data-view="family"] .page-heading-family h1{font-size:1.65rem}
@@ -244,7 +245,40 @@ span.ft-limit-note{display:inline;margin:0}
 .ft-status>span{min-width:0;overflow-wrap:anywhere}
 .ft-start-hint{margin:0 0 14px;color:#b4c8d5}
 .ft-member-heading>.ft-passed{margin-top:2px;font-size:.8125rem;line-height:1.5;color:#a3b2bf;overflow-wrap:anywhere}
-.ft-passing{margin-top:18px;padding-top:16px;border-top:1px solid #b9cdda1f;display:grid;gap:10px}
+.ft-member-heading>.ft-passed>strong{font-weight:600;color:#dfe6ea}
+.ft-last-words{margin:7px 0 0;padding:2px 0 2px 11px;border-left:2px solid #9fb0bc66;font-size:.875rem;line-height:1.6;font-style:italic;color:#c3d0d9;overflow-wrap:anywhere}
+.ft-last-words>small{display:block;font-style:normal;font-size:.8125rem;color:#93a9b8}
+.ft-passing{display:grid;gap:14px}
+.ft-editor>.ft-passing{padding-top:16px;border-top:1px solid #b9cdda1f}
+.ft-passing:not(:has([name="deceased"]:checked)) .ft-passing-more{display:none}
+/* The card of somebody made in this story, in sections. */
+.ft-parts{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}
+.ft-part{display:grid;gap:12px;min-width:0;padding:15px 17px 17px;border:1px solid #c2d1db1f;border-radius:9px;background:#0b21337a}
+.ft-part.is-wide,.ft-field-wide{grid-column:1/-1}
+.ft-part>h3{margin:0;font-size:.9375rem;line-height:1.5;font-weight:600;color:#e5d6b2}
+.ft-editor .ft-part .field textarea{min-height:64px}
+.ft-more{border:1px solid #c2d1db1f;border-radius:9px;background:#0b21337a}
+.ft-more>summary{padding:14px 17px;cursor:pointer;font-size:.9375rem;font-weight:600;color:#c9d8e2}
+.ft-more>summary>span{margin-left:8px;font-size:.8125rem;font-weight:400;color:#93acbd}
+.ft-more>summary:focus-visible,.ft-log-toggle:focus-visible{outline:2px solid #edce8e;outline-offset:2px;border-radius:9px}
+.ft-more>.form-grid{padding:4px 17px 18px}
+.ft-why{display:block;margin-top:6px;font-size:.875rem;line-height:1.6;color:#a9bfce}
+/* What the story changed in the background: read only, folded away. */
+.ft-log{margin-top:20px;border:1px solid #c5d6df20;border-radius:9px;background:#0b213366;overflow:hidden}
+.ft-log-toggle{display:flex;align-items:center;gap:9px;width:100%;min-height:42px;padding:9px 13px;font-size:.9375rem;font-weight:550;color:#d9e3e9;text-align:left}
+.ft-log-toggle:hover{background:#d3c2930a;color:#f1ddaf}
+.ft-log-toggle>em{font-style:normal;font-size:.8125rem;line-height:1.5;padding:0 7px;border-radius:9px;background:#cfdde61c;color:#b4c8d5}
+.ft-log-toggle>.icon{width:14px;height:14px;margin-left:auto;transition:transform .15s}
+.ft-log-toggle[aria-expanded="true"]>.icon{transform:rotate(180deg)}
+.ft-log-body{padding:2px 14px 13px;max-height:320px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#496473 transparent}
+.ft-log-body[hidden]{display:none}
+.ft-log-body ol{list-style:none;margin:0;padding:0;display:grid}
+.ft-log-body li{padding:11px 0;border-top:1px solid #c5d6df17;font-size:.875rem;line-height:1.6;color:#b4c8d5;overflow-wrap:anywhere}
+.ft-log-body li.is-same-day{padding-top:0;border-top:0}
+.ft-log-body small{font-size:.8125rem;color:#93acbd}
+.ft-log-body li>p{margin:2px 0 4px;color:#dbe5eb}
+.ft-log-body b{font-weight:550;color:#c9b88f}
+.ft-log-body del{color:#93a7b5}.ft-log-body ins{text-decoration:none;color:#c1dbc8}
 .ft-check{display:inline-flex;align-items:center;gap:9px;font-size:.9375rem;color:#d5e0e7;cursor:pointer;width:fit-content}
 .ft-check>input{width:17px;height:17px;margin:0;accent-color:#d8bf82}
 .ft-profile-fields dd,.ft-relations dd,.ft-timeline dd{margin:0}

@@ -148,7 +148,7 @@ test('Family Tree: two members of one person become one, with the ties and detai
   // One tie to Kenichi, the one Naoko had.
   assert.deepEqual(f.label().sort(), ['Kenichi Father > You Child', 'Kenichi Husband > Mrs. Hoshino Wife', 'Mrs. Hoshino Mother > You Child', 'Mrs. Hoshino Mother > Yui Daughter']);
   assert.deepEqual(f.who('Mrs. Hoshino').profile.age, '45');
-  assert.match(f.who('Mrs. Hoshino').profile.appearance, /black/);
+  assert.match(f.who('Mrs. Hoshino').profile.hair, /black/);
   assert.match(renderFamilyTree(f.state), /Also Naoko/);
   // Later replies with either name mean her.
   f.tell(`${NAOKO}\n${MARRIED}`, 'Family: Mrs. Hoshino | Sister of Kenichi | Hair: black', 'Family: Yui | Daughter of Mrs. Hoshino', 'Changed: Naoko | Age: 46 | Why: her birthday\nFamily: Ren | Son of Naoko', 'Changed: Mrs. Hoshino | Age: 47 | Why: another year');

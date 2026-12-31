@@ -122,10 +122,21 @@ function makeLayout(bot) {
   const levels = new Map(people.map(person => [person.id, rank.get(find(person.id)) + (shift.get(component.get(person.id)) ?? 0)]));
   const rowLevels = [...new Set(placed.map(person => levels.get(person.id)))].sort((a,b) => a-b);
   const rows = new Map(rowLevels.map(level => [level, placed.filter(person => levels.get(person.id) === level)]).filter(([, row]) => row.length));
-  const widest = Math.max(1, ...[...rows.values()].map(row => row.length));
-  const width = Math.max(700, widest * CARD_W + Math.max(0, widest - 1) * (PITCH_X - CARD_W) + PAD * 2);
   const position = new Map();
   const rowFor = level => rowLevels.indexOf(level);
+  // Whoever belongs to the family only through a marriage that is over stands at the edge of the row, a gap
+  // away: the former spouse and their own relatives. A child the two share stays with both.
+  const near = new Set([rootId]), reach = [rootId], partedFrom = new Map();
+  for (const edge of edges) if (edge.type === 'partner' && isFormerTie(edge)) for (const [one, two] of [[edge.from, edge.to], [edge.to, edge.from]]) partedFrom.set(one, [...partedFrom.get(one) ?? [], two]);
+  for (const id of reach) for (const edge of [...edges, ...kin]) {
+    if ((edge.from !== id && edge.to !== id) || (edge.type === 'partner' && isFormerTie(edge))) continue;
+    const next = edge.from === id ? edge.to : edge.from;
+    if (near.has(next) || (edge.type === 'parent' && edge.to === id && (partedFrom.get(next) ?? []).some(other => near.has(other) && parents.some(item => item.to === id && item.from === other)))) continue;
+    near.add(next); reach.push(next);
+  }
+  const apart = new Set(partedFrom.size ? placed.filter(person => component.get(person.id) === rootComponent && !near.has(person.id)).map(person => person.id) : []);
+  const GAP = Math.round(PITCH_X * .55), gapIn = row => row.some(person => apart.has(person.id)) && row.some(person => !apart.has(person.id)) ? GAP : 0;
+  const width = Math.max(700, ...[...rows.values()].map(row => row.length * PITCH_X - (PITCH_X - CARD_W) + gapIn(row) + PAD * 2));
   const arrange = (level, direction = 0) => {
     const row = rows.get(level) || [];
     const score = person => {
@@ -142,7 +153,7 @@ function makeLayout(bot) {
         const id = pending.shift();
         if (!remaining.has(id)) continue;
         remaining.delete(id); unit.push(row.find(person => person.id === id));
-        for (const edge of edges) if (edge.type === 'partner') {
+        for (const edge of edges) if (edge.type === 'partner' && !isFormerTie(edge)) {
           if (edge.from === id && remaining.has(edge.to)) pending.push(edge.to);
           if (edge.to === id && remaining.has(edge.from)) pending.push(edge.from);
         }
@@ -150,6 +161,8 @@ function makeLayout(bot) {
       unit.sort((a,b) => (a.id === rootId ? -1 : b.id === rootId ? 1 : index.get(a.id)-index.get(b.id)));
       units.push(unit);
     }
+    const away = units.filter(unit => unit.every(person => apart.has(person.id)));
+    for (const unit of away) units.splice(units.indexOf(unit), 1);
     if (level === 0) {
       const rootUnitIndex = units.findIndex(unit => unit.some(person => person.id === rootId));
       if (rootUnitIndex >= 0) {
@@ -157,11 +170,13 @@ function makeLayout(bot) {
         units.splice(Math.ceil(units.length / 2), 0, unit);
       }
     }
-    const finalRow = units.flat();
-    const rowWidth = finalRow.length * CARD_W + Math.max(0, finalRow.length - 1) * (PITCH_X - CARD_W);
+    // The former spouse first, their relatives behind them.
+    away.sort((a, b) => Number(b.some(person => partedFrom.has(person.id))) - Number(a.some(person => partedFrom.has(person.id))));
+    const beside = units.flat(), finalRow = [...beside, ...away.flat()], gap = beside.length && away.length ? GAP : 0;
+    const rowWidth = finalRow.length * CARD_W + Math.max(0, finalRow.length - 1) * (PITCH_X - CARD_W) + gap;
     const target = direction ? finalRow.reduce((sum, person) => sum + score(person), 0) / Math.max(1, finalRow.length) : width / 2;
     const center = Math.max(PAD + rowWidth / 2, Math.min(width - PAD - rowWidth / 2, target));
-    for (let i = 0; i < finalRow.length; i++) position.set(finalRow[i].id, { x: number(center - rowWidth / 2 + CARD_W / 2 + i * PITCH_X), y: TOP + rowFor(level) * PITCH_Y, level });
+    for (let i = 0; i < finalRow.length; i++) position.set(finalRow[i].id, { x: number(center - rowWidth / 2 + CARD_W / 2 + i * PITCH_X + (i >= beside.length ? gap : 0)), y: TOP + rowFor(level) * PITCH_Y, level });
   };
   if (rows.has(0)) arrange(0);
   for (const level of rowLevels.filter(level => level < 0).reverse()) arrange(level, -1);
@@ -244,7 +259,7 @@ function sameRowMarkup(layout) {
     const marker = edge.type === 'partner' && !former
       ? `<path d="M${x} ${y+5}c-13-8-5-15 0-9c5-6 13 1 0 9Z" fill="#102637" stroke="${color}" stroke-width="1.3"/>`
       : `<circle cx="${x}" cy="${y}" r="3.3" fill="#102637" stroke="${color}" stroke-width="1.2"/>`;
-    return `<g class="fd-lateral-link fd-${edge.type}-link" aria-hidden="true"><path d="${path}" fill="none" stroke="${color}" stroke-width="1.4" stroke-dasharray="${edge.type==='partner'?'4 4':edge.type==='guardian'?'5 4':edge.type==='kin'?'1 6':'2 4'}"/>${marker}<title>${esc(label)}</title></g>`;
+    return `<g class="fd-lateral-link fd-${edge.type}-link${former ? ' is-over' : ''}" aria-hidden="true"><path d="${path}" fill="none" stroke="${color}" stroke-width="1.4" stroke-dasharray="${edge.type==='partner'?'4 4':edge.type==='guardian'?'5 4':edge.type==='kin'?'1 6':'2 4'}"/>${marker}<title>${esc(label)}</title></g>`;
   }).join('');
 }
 
@@ -258,7 +273,7 @@ function personNode(person, layout, bot, selectedId, prefix, index) {
   const connected = pet || layout.joined.has(layout.component.get(person.id));
   const left = point.x-CARD_W/2;
   // The card and the details panel use the same wording.
-  const relation = `${person.deceased ? '† ' : ''}${tidy(relationshipToUser(bot, person.id))}`;
+  const relation = `${person.deceased && compact ? 'Deceased · ' : ''}${tidy(relationshipToUser(bot, person.id))}`;
   const portrait = safePortrait(person.portrait);
   const age = !canonical && !compact && person.profile?.age ? tidy(person.profile.age) : '';
   const avatarFill = root ? '#484536' : person.kind === 'custom' ? '#393E50' : pet ? '#274743' : '#294457';
@@ -276,11 +291,12 @@ function personNode(person, layout, bot, selectedId, prefix, index) {
   const name = compact
     ? `<text x="58" y="24" class="fd-person-name" fill="#EEF1ED">${esc(fitText(person.name,102,16))}</text><text x="58" y="43" class="fd-person-relation fd-pet-relation" fill="${pet ? '#AAC8B9' : '#A9BDCB'}">${esc(fitText(relation,102,12))}</text>`
     : `<text x="${CARD_W/2}" y="85" text-anchor="middle" class="fd-person-name" fill="#EEF1ED">${esc(fitText(person.name,CARD_W-16,16))}</text><text x="${CARD_W/2}" y="105" text-anchor="middle" class="fd-person-relation" fill="${root?'#E4C992':'#A9BDCB'}">${esc(fitText(relation,CARD_W-14,14))}</text>${age?`<text x="${CARD_W/2}" y="121" text-anchor="middle" class="fd-person-age" fill="#AFA2C5">${esc(fitText(age,CARD_W-18,12))}</text>`:''}`;
+  const passed = person.deceased && !compact ? `<g class="fd-deceased" aria-hidden="true"><rect x="${CARD_W/2-33}" y="53" width="66" height="17" rx="8.5" fill="#151D25" stroke="#9FB0BC" stroke-opacity=".6"/><text x="${CARD_W/2}" y="65" text-anchor="middle" fill="#D5DEE4">Deceased</text></g>` : '';
   const pictureLabel = `${portrait ? 'Change' : 'Add'} picture for ${person.name}`;
   const cameraX = compact ? 13 : ax + radius - 1, cameraY = compact ? 12 : ay - radius + 2;
   const pictureControl = `<g class="fd-picture-control" transform="translate(${number(left + cameraX)} ${number(point.y + cameraY)})" role="button" tabindex="0" aria-label="${esc(pictureLabel)}" data-action="family:portrait-upload" data-bot-id="${esc(bot.id)}" data-id="${esc(person.id)}"><title>${esc(pictureLabel)}</title><circle class="fd-picture-hit" r="15" fill="#0B2030" fill-opacity=".01"/><circle class="fd-picture-button" r="12" fill="#213B49" stroke="#D8C493" stroke-opacity=".7" stroke-width="1.1"/><path d="M-7-3h3l1.4-2h5.2L4-3h3v9H-7Z" fill="none" stroke="#EAD5A7" stroke-width="1.35" stroke-linejoin="round"/><circle cx="0" cy="1" r="2.6" fill="none" stroke="#EAD5A7" stroke-width="1.25"/></g>`;
   const labelBacking = compact ? '' : `<rect class="fd-person-label-backing" x="7" y="71" width="${CARD_W-14}" height="${age?54:39}" rx="10" fill="#0D2233" fill-opacity=".91"/>`;
-  return `<g class="fd-node ${root?'is-root':''} ${selected?'is-selected':''} ${connected?'':'is-unlinked'} ${person.deceased?'is-deceased':''} fd-node-${esc(person.kind)}" transform="translate(${number(left)} ${point.y})" role="button" tabindex="0" aria-pressed="${selected}" aria-label="${esc(`${person.name}${relation && relation !== tidy(person.name) ? `. ${relation.replace(/^† /, '')}` : ''}${person.deceased ? '. Passed away' : ''}${age?`. Age ${age}`:''}. Select to view relationships.`)}" data-action="family:select" data-id="${esc(person.id)}"><title>${esc(`${person.name} · ${relation}`)}</title><defs><clipPath id="${clip}"><circle cx="${ax}" cy="${ay}" r="${radius}"/></clipPath></defs><rect class="fd-node-surface" x="1" y="1" width="${CARD_W-2}" height="${compact?62:CARD_H-1}" rx="${compact?12:20}" fill="${selected?'#D8C28C':'#B6CED8'}" fill-opacity="${selected?'.07':compact?'.045':'0'}" stroke="${selected?'#D8C28C':'#ADC9D6'}" stroke-opacity="${selected?'.28':compact?'.1':'0'}" stroke-width="1"/><circle class="fd-avatar-halo" cx="${ax}" cy="${ay}" r="${radius+4}" fill="#0D2233" stroke="${selected?'#EAD098':root?'#9E916B':accent}" stroke-opacity="${selected?'.95':'.22'}" stroke-width="${selected?2:1}"/>${avatar}<circle cx="${ax}" cy="${ay}" r="${radius}" fill="none" stroke="${accent}" stroke-opacity=".22"/>${labelBacking}${marker}${name}</g>${pictureControl}`;
+  return `<g class="fd-node ${root?'is-root':''} ${selected?'is-selected':''} ${connected?'':'is-unlinked'} ${person.deceased?'is-deceased':''} fd-node-${esc(person.kind)}" transform="translate(${number(left)} ${point.y})" role="button" tabindex="0" aria-pressed="${selected}" aria-label="${esc(`${person.name}${relation && relation !== tidy(person.name) ? `. ${relation.replace(/^Deceased · /, '')}` : ''}${person.deceased ? '. Deceased' : ''}${age?`. Age ${age}`:''}. Select to view relationships.`)}" data-action="family:select" data-id="${esc(person.id)}"><title>${esc(`${person.name} · ${relation}${person.deceased && !compact ? ' · Deceased' : ''}`)}</title><defs><clipPath id="${clip}"><circle cx="${ax}" cy="${ay}" r="${radius}"/></clipPath></defs><rect class="fd-node-surface" x="1" y="1" width="${CARD_W-2}" height="${compact?62:CARD_H-1}" rx="${compact?12:20}" fill="${selected?'#D8C28C':'#B6CED8'}" fill-opacity="${selected?'.07':compact?'.045':'0'}" stroke="${selected?'#D8C28C':'#ADC9D6'}" stroke-opacity="${selected?'.28':compact?'.1':'0'}" stroke-width="1"/><circle class="fd-avatar-halo" cx="${ax}" cy="${ay}" r="${radius+4}" fill="#0D2233" stroke="${selected?'#EAD098':root?'#9E916B':accent}" stroke-opacity="${selected?'.95':'.22'}" stroke-width="${selected?2:1}"/>${avatar}<circle cx="${ax}" cy="${ay}" r="${radius}" fill="none" stroke="${accent}" stroke-opacity=".22"/>${labelBacking}${passed && marker ? `<g transform="translate(-46 -42)">${marker}</g>` : marker}${passed}${name}</g>${pictureControl}`;
 }
 
 export function renderFamilyDiagram(bot, { selectedId='', zoom=1, idPrefix='family-tree' }={}) {

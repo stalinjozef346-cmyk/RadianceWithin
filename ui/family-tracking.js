@@ -10,7 +10,8 @@
 // records and their rules live in family-model.js. Nothing here touches the
 // DOM, so the same code runs in the workspace and in the host.
 import { BLOCK_PLACEMENT, locateHiddenBlocks, replyKey, stamp, takenIn } from './reply-blocks.js';
-import { FAMILY_LIMITS, createFamilyBot, hasFamilyLoop, isFormerTie, kinOffset, kinStep, normalizeFamilyBots } from './family-model.js';
+import { FAMILY_LIMITS, changedLabel, createFamilyBot, fieldsOf, hasFamilyLoop, isFormerTie, kinOffset, kinStep, normalizeFamilyBots } from './family-model.js';
+import { bothEnds, broughtUpToDate, growthInLooks, isFull, namedPiece, resized, retold, sizeNote, sortLooks, takenFromLooks, withMore, withNamed } from './family-growth.js';
 import { compareNames, isHouseName, nameParts } from './family-names.js';
 import { isPlayerName } from './world-model.js';
 import { isNobody, isUnsure, numberAtEnd, plainRow } from './loose-lines.js';
@@ -19,8 +20,10 @@ import { sinceLast, takeReplies } from './last-reply.js';
 
 export const FAMILY_KEY = /^f[0-9a-f]{16}$/;
 export const FAMILY_ABSORBED_MAX = 20000;
-export const FAMILY_TRACKING_LIMITS = Object.freeze({ ops: 24, ties: 6, name: 80, why: 300, value: 400, row: 4000, prompt: 5000, line: 420, brief: 170 });
+export const FAMILY_TRACKING_LIMITS = Object.freeze({ ops: 24, ties: 6, name: 80, why: 300, value: 400, row: 4000, prompt: 5000, line: 1100, brief: 170 });
 export const STORY_FAMILY = 'story';
+// The note of a change whose reason the story did not give.
+export const UNSAID = 'Changed in the story.';
 export const familyTrackingDefaults = Object.freeze({ 'familyTree.tracking': true, 'familyTree.absorbed': Object.freeze([]) });
 
 const squash = text => String(text ?? '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').replace(/\s+/g, ' ').trim();
@@ -52,10 +55,12 @@ const ROLES = [
 const ROLE_BY_WORD = new Map(ROLES.flatMap(({ type, up, words }) => Object.entries(words).flatMap(([role, said]) => said.split(' ').map(word => [word, { type, up, role, word }]))));
 const ROLE_WORDS = [...ROLE_BY_WORD.keys()].sort((a, b) => b.length - a.length).join('|');
 // What may stand before the role. Words that change the tie stay in its label.
-const KEPT = 'older|elder|eldest|oldest|younger|youngest|little|big|middle|twin|half|step|adopted|adoptive|foster|biological|birth|blood|former|ex|only|first|second|third|fourth|fifth|unborn|estranged|illegitimate|bastard|surrogate|common-law|future|great|grand|maternal|paternal|legal|long-lost|distant|identical|fraternal|arranged';
+const KEPT = 'older|elder|eldest|oldest|younger|youngest|little|big|middle|twin|half|step|adopted|adoptive|foster|biological|birth|blood|former|ex|divorced|only|first|second|third|fourth|fifth|unborn|estranged|illegitimate|bastard|surrogate|common-law|future|great|grand|maternal|paternal|legal|long-lost|distant|identical|fraternal|arranged';
 const DROPPED = 'the|a|an|his|her|their|my|your|own|late|deceased|dead|beloved|dear|new|newborn|infant|baby|firstborn|first-born|new-born|true|real|current|lawful|wedded|legitimate|trusted|loyal|faithful|married';
 const PHRASE = new RegExp(`^((?:(?:${KEPT}|${DROPPED})[\\s-]+|step-?|god-?|great-?|grand-?)*)(${ROLE_WORDS})s?((?:[\\s-]in[\\s-]law)?)$`, 'iu');
 const compact = text => squash(text).normalize('NFC').toLowerCase().replace(/[()“”"]/g, '').replace(/\s*-\s*/g, '-').replace(/[.!]+$/, '').trim();
+// "Divorced wife", "Former fiancée": what a tie that is over is called. A marriage ends in a divorce unless the story says otherwise.
+const pastLabel = (label, divorced = true) => `${divorced && /\b(?:wife|husband|spouse)$/i.test(label) ? 'divorced' : 'former'} ${label.charAt(0).toLocaleLowerCase()}${label.slice(1)}`;
 // One role as said ("older half-sister", "adoptive mother"), or null when it names none.
 export function roleOf(said) {
   const text = compact(said).replace(/^(?:is|was|as|being)\s+/, '');
@@ -64,17 +69,17 @@ export function roleOf(said) {
   const known = ROLE_BY_WORD.get(match[2].toLowerCase()), before = match[1].split(/[\s-]+/).filter(Boolean);
   let { type, up, role } = known;
   const has = word => before.includes(word);
-  const former = has('former') || has('ex');
+  const former = has('former') || has('ex') || has('divorced');
   if (match[3]) { type = 'kin'; role = `${role}-in-law`; up = undefined; }
   else if (has('grand') && ['parent', 'sibling', 'kin'].includes(type)) { type = 'kin'; role = `grand${role}`; up = undefined; }
   else if (has('foster') && type === 'parent') type = 'guardian';
   else if (has('god') && type === 'parent') type = 'guardian';
   const step = has('step') ? 'step' : has('god') ? 'god' : '';
-  const front = before.filter(word => new RegExp(`^(?:${KEPT})$`).test(word) && !['former', 'ex', 'step', 'grand', 'god'].includes(word));
+  const front = before.filter(word => new RegExp(`^(?:${KEPT})$`).test(word) && !['former', 'ex', 'divorced', 'step', 'grand', 'god'].includes(word));
   // "Newborn baby", "firstborn": still a child; the age says the rest.
   let label = [...front.filter(word => word !== 'half' && word !== 'great'), `${front.includes('half') ? 'half-' : ''}${front.filter(word => word === 'great').map(() => 'great-').join('')}${step}${role}`].join(' ').replace(/^twin sibling$/, 'twin');
   if (known.word === 'twin' || known.word === 'triplet') label = known.word;
-  if (former) label = `former ${label}`;
+  if (former) label = pastLabel(label);
   return { type, up: type === 'kin' ? undefined : up, role, label: upper(label), former, dead: has('late') || has('deceased') || has('dead'), pet: type === 'pet' && role === 'pet' && known.word !== 'pet' ? known.word : '',
     adopted: has('adopted') || has('adoptive'), step: has('step'), half: has('half'), foster: has('foster'), twin: has('twin') || ['twin', 'triplet'].includes(known.word), newborn: ['newborn', 'infant', 'baby'].some(has) || ['newborn', 'infant', 'baby'].includes(known.word) };
 }
@@ -96,7 +101,7 @@ function cleanName(text) {
 // "Mother of Subaru", "Subaru's older sister", "wife (of Subaru)", "engaged to
 // Subaru", or a bare "mother", which means the player's. A remark in brackets
 // or "by marriage" tells which kind of tie it is.
-const SHADES = /^(?:older|elder|eldest|younger|youngest|twin|half|step|adopted|adoptive|foster|biological|former|ex|maternal|paternal)$/i;
+const SHADES = /^(?:older|elder|eldest|younger|youngest|twin|half|step|adopted|adoptive|foster|biological|former|ex|divorced|maternal|paternal)$/i;
 function tieOf(said) {
   const notes = [];
   const text = squash(said).replace(/^(?:(?:is|was|now|the|a|an)\s+)+/i, '').replace(/\(\s*((?:of|to)\s+[^()]*)\)/gi, ' $1 ').replace(/\(([^()]*)\)/g, (match, note) => { notes.push(squash(note)); return ' '; }).replace(/[()]/g, ' ')
@@ -141,7 +146,8 @@ function describedAs(name) {
 const VERBS = {
   family: 'family', member: 'family', 'family member': 'family', 'new member': 'family', relative: 'family', new: 'family', added: 'family', add: 'family', joined: 'family', adopted: 'family', married: 'family', wed: 'family', engaged: 'family', betrothed: 'family', pet: 'family', 'new pet': 'family',
   born: 'born', birth: 'born', newborn: 'born', changed: 'changed', change: 'changed', updated: 'changed', update: 'changed', grew: 'changed', growth: 'changed', birthday: 'changed',
-  ended: 'ended', separated: 'ended', divorced: 'ended', 'broke off': 'ended', died: 'died', dead: 'died', deceased: 'died', death: 'died', 'passed away': 'died', lost: 'died',
+  ended: 'ended', separated: 'ended', divorced: 'ended', 'broke off': 'ended', died: 'died', dead: 'died', deceased: 'died', death: 'died', 'passed away': 'died', lost: 'died', killed: 'died', slain: 'died', murdered: 'died', executed: 'died', perished: 'died',
+  learned: 'changed', learnt: 'changed', divorce: 'ended', divorces: 'ended', 'split up': 'ended', 'parted ways': 'ended',
   alive: 'alive', returned: 'alive', revived: 'alive', resurrected: 'alive', removed: 'removed', 'not family': 'removed',
 };
 const VERB_ALT = Object.keys(VERBS).sort((a, b) => b.length - a.length).join('|');
@@ -149,14 +155,16 @@ const PLAIN = new RegExp(`^()(${VERB_ALT})\\s*:\\s*(.*)$`, 'i'), NAMED = new Reg
 const lineOf = row => PLAIN.exec(row) || NAMED.exec(row);
 const LABELS = [
   ['tie', /^(?:tie|ties|relation|relations|relationship|role|connection|is)$/], ['kind', /^(?:kind|type|source|status)$/], ['why', /^(?:why|reason|cause|because|how|note|about|what happened)$/],
-  ['when', /^(?:when|date|on)$/], ['name', /^(?:name|new name|renamed|now called|named|full name|real name)$/],
+  ['when', /^(?:when|date|on|time|date of death|time of death|died on)$/], ['last', /^(?:last|final|dying) words?$/],
+  ['closest', /^(?:alignment|likes? (?:the )?(?:most|best)|closest(?: to)?|favou?rite(?: (?:person|relative|family member))?)$/], ['name', /^(?:name|new name|renamed|now called|named|full name|real name)$/],
 ];
 const labelOf = raw => LABELS.find(([, pattern]) => pattern.test(squash(raw).toLowerCase()))?.[0] || '';
 const EMPTY = /^["'“”‘’([]*(?:none|nothing(?: (?:yet|new|changed|happened))?|no (?:one|changes?|family|relatives?|update|updates)\b.{0,60}|nobody\b.{0,60}|unchanged|unknown|n\/a|not applicable|-+|\.+)[.!]?["'“”‘’)\]]*$/i;
 const NO_VALUE = /^["'“”([]*(?:none|unknown|not (?:known|stated|given|recorded|specified|established|mentioned|yet)\b.{0,40}|n\/a|unspecified|unclear|tbd|same|unchanged|-+|\?+|…|\.+)[.!]?["'”)\]]*$/i;
 // What the instructions themselves write as an example.
 const PLACEHOLDER_NAME = /^(?:\[[^\]]*\]|name|their name|who|person)$/i;
-const PLACEHOLDER = /^(?:\[[^\]]*\]|…|\.{3}|what happened|the new one|new value|detail|their name|lore, story or pet)$/i;
+const PLACEHOLDER = /^(?:\[[^\]]*\]|…|\.{3}|what happened|\+?\s*the new (?:one|part)|date and time|new value|detail|their name|lore, story or pet)$/i;
+const PARTED = /^(?:now )?(?:divorced|separated|split up|broken up|annulled)\b/i;
 const GONE = /\b(?:dead|deceased|passed away|late|died)\b/i;
 const kindOf = said => /\b(?:pet|animal|companion animal)\b/i.test(said) ? 'pet' : /\b(?:lore|card|canon\w*|existing|known|established|lorebook|persona)\b/i.test(said) ? 'existing' : /\b(?:story|new|original|created|custom|invented|made)\b/i.test(said) ? 'custom' : '';
 const isTie = text => { const ties = tiesOf(text); return ties.length > 0 && ties.every(tie => tie.to.length); };
@@ -230,6 +238,7 @@ function theirRole(label, value) {
 }
 // The new value of "5 → 6", "6 (was 5)" and "from 5 to 6".
 const nowSaid = value => value.replace(/^.{1,120}?\s*(?:→|⇒|-+>|=+>)\s*(?=\S)/, '').replace(/\s*\((?:was|were|from|before|previously|formerly|up from)\b[^()]*\)\s*$/i, '').replace(/^from\s+\S.{0,60}?\s+to\s+(?=\S)/i, '');
+const wasSaid = value => squash(/^(.{1,120}?)\s*(?:→|⇒|-+>|=+>)/.exec(value)?.[1] ?? /\((?:was|were|from|before|previously|formerly|up from)\s+([^()]*)\)\s*$/i.exec(value)?.[1] ?? /^from\s+(\S.{0,60}?)\s+to\s/i.exec(value)?.[1] ?? '');
 function familyOps(body, dropped) {
   const ops = [];
   let none = false;
@@ -240,7 +249,7 @@ function familyOps(body, dropped) {
     const verb = match[2].toLowerCase(), op = VERBS[verb], parts = match[3].split('|').map(squash);
     let name = (match[1] || parts.shift() || '').replace(/^name\s*:\s*/i, '');
     if (EMPTY.test(name) && !parts.some(part => part && !NO_VALUE.test(part.replace(/^[^:]*:\s*/, '')))) { none = true; continue; }
-    const fields = { ties: [], kind: ['pet', 'new pet'].includes(verb) ? 'pet' : '', why: '', when: '', newName: '', profile: [] };
+    const fields = { ties: [], kind: ['pet', 'new pet'].includes(verb) ? 'pet' : '', why: '', when: '', newName: '', last: '', closest: '', profile: [] };
     let loose = '', verdict = op, other = '';
     // "Lina turned six" and "Kenichi of a fever" say it in the name's place, "†" and "(dead)" stand behind it.
     const turned = op === 'changed' && /^(.+?)\s+(?:has\s+|is\s+)?(?:turn(?:ed|s)|now)\s+(.+)$/i.exec(name);
@@ -262,6 +271,7 @@ function familyOps(body, dropped) {
       if (fields.kind === 'pet' && !part.includes(':') && part.split(' ').length < 4 && !tiesOf(part).some(tie => tie.to.length) && !/\s(?:of|to)\s/i.test(part) && roleOf(part.split(' ').at(-1))?.type === 'pet' && !/^pet$/i.test(part)) { fields.profile.push(['Species', part]); continue; }
       if (verb === 'adopted' && /^by \S/i.test(part)) { fields.ties.push({ ...roleOf('adopted child'), ...anchorsOf(part.slice(3)) }); continue; }
       if (/^(?:dead|deceased|late|passed away|no longer alive)$/i.test(part)) { fields.dead = true; continue; }
+      if (/^learn(?:ed|t)$/.test(verb) && !part.includes(':')) { fields.profile.push(['Skills', `+ ${part.replace(/^(?:how )?to /i, '')}`]); continue; }
       const gone = op === 'changed' && /^(?:has |was |is )?(?:died|passed away|killed|dead)\b[\s,]*(?:(?:of|from|in|by)\s+)?(.*)$/i.exec(part);
       if (gone) { fields.dead = true; fields.why ||= clip(gone[1], FAMILY_TRACKING_LIMITS.why); continue; }
       if (op === 'changed' && /^(?:status|state|condition|life|alive)\s*:\s*(?:alive|living|yes|survived|lives|returned)\b/i.test(part)) { verdict = 'alive'; continue; }
@@ -277,11 +287,12 @@ function familyOps(body, dropped) {
         continue;
       }
       if (GONE.test(key === 'kind' ? value : /^(?:condition|state|life|alive)$/i.test(pair[1]) ? value : '') || (/^(?:deceased|dead|died|passed away)$/i.test(pair[1]) && !/^(?:no|not|false|alive)\b/i.test(value))) { fields.dead = true; continue; }
+      if (key === 'kind' && ['changed', 'family'].includes(op) && PARTED.test(value)) { const ties = tiesOf(value); if (ties.length) fields.ties.push(...ties); else verdict = 'ended'; continue; }
       if (key === 'kind') { const kind = kindOf(value), ties = kind ? [] : tiesOf(value); if (kind) fields.kind = kind; else fields.ties.push(...ties); }
       else if (key === 'name') fields.newName = cleanName(value);
       else if (key) fields[key] ||= clip(value, FAMILY_TRACKING_LIMITS.why);
       else if (roleOf(pair[1])) { const tie = theirRole(pair[1], value); if (tie) fields.ties.push(tie); }
-      else if (fields.profile.length < 24) fields.profile.push([squash(pair[1]).replace(/^(?:new|current)\s+/i, '').slice(0, 70), clip(nowSaid(value), FAMILY_TRACKING_LIMITS.value)]);
+      else if (fields.profile.length < 24) { const now = nowSaid(value), was = now === value ? '' : wasSaid(value); fields.profile.push([squash(pair[1]).replace(/^(?:current)\s+/i, '').slice(0, 70), clip(now, FAMILY_TRACKING_LIMITS.value), ...(was ? [clip(was, FAMILY_TRACKING_LIMITS.value)] : [])]); }
     }
     // "Patrasche | Ground dragon of Subaru": a pet of any species.
     if (loose && !fields.ties.length) {
@@ -302,7 +313,7 @@ function familyOps(body, dropped) {
     if (PLACEHOLDER_NAME.test(name)) continue;
     if (!/\p{L}/u.test(name) || name.length > FAMILY_TRACKING_LIMITS.name) { dropped.count++; continue; }
     // Nothing in it that a family tree keeps.
-    if (op === 'changed' && verdict === op && !fields.profile.length && !fields.ties.length && !fields.newName) { dropped.count++; continue; }
+    if (op === 'changed' && verdict === op && !fields.profile.length && !fields.ties.length && !fields.newName && !fields.kind && !fields.last && !fields.closest) { dropped.count++; continue; }
     let people = namesOf(name);
     // "Rem & Subaru" have parted from each other, not each from everybody.
     if (op === 'ended' && people.length === 2 && !fields.ties.length) { other = people[1]; people = people.slice(0, 1); }
@@ -371,13 +382,16 @@ export function joinMembers(bot, one, two, name, names = []) {
       member.profile = { ...other.profile, ...Object.fromEntries(Object.entries(kept.profile ?? {}).filter(([, value]) => value)) };
       // A character with a card keeps no profile here; one that has a profile already keeps that.
       member.kind = kept.kind === other.kind ? kept.kind : Object.keys(member.profile).length ? 'custom' : 'existing';
-      if (!kept.deceased && other.deceased) Object.assign(member, { deceased: true, deceasedNote: other.deceasedNote ?? '' });
+      if (!kept.deceased && other.deceased) Object.assign(member, { deceased: true, deceasedNote: other.deceasedNote ?? '' }, other.deceasedAt ? { deceasedAt: other.deceasedAt } : null, other.lastWords ? { lastWords: other.lastWords } : null);
+      if (!kept.closest && other.closest && other.closest !== kept.id) Object.assign(member, { closest: other.closest }, other.closestWhy ? { closestWhy: other.closestWhy } : null);
+      if (member.closest === other.id) { delete member.closest; delete member.closestWhy; }
+      delete member.guess;
     }
     member.sourceRef = kept.sourceRef || other.sourceRef || '';
     member.portrait = kept.portrait || other.portrait || '';
   }
   if (link && member.kind === 'existing') member.sourceKey = link;
-  const next = { ...bot, members: bot.members.flatMap(item => item === kept ? [withAlso(member, [...found.flatMap(goesBy), ...names], FAMILY_TRACKING_LIMITS.name)] : item === other ? [] : [item]) };
+  const next = { ...bot, members: bot.members.flatMap(item => item === kept ? [withAlso(member, [...found.flatMap(goesBy), ...names], FAMILY_TRACKING_LIMITS.name)] : item === other ? [] : [other && item.closest === other.id ? { ...item, closest: known } : item]) };
   if (!other) return next;
   const FAMILY = ['parent', 'sibling', 'partner'], close = item => FAMILY.includes(item.type), samePair = (a, b) => [a.from, a.to].sort().join('|') === [b.from, b.to].sort().join('|');
   const theirs = item => item.from === other.id || item.to === other.id;
@@ -426,11 +440,11 @@ function samePlace(label, tie, strict) {
 // How the other person of a tie is called, from what is known about them.
 const GENDERED = { Parent: ['Mother', 'Father'], Child: ['Daughter', 'Son'], Sibling: ['Sister', 'Brother'], Spouse: ['Wife', 'Husband'], Betrothed: ['Fiancée', 'Fiancé'], Grandparent: ['Grandmother', 'Grandfather'], Grandchild: ['Granddaughter', 'Grandson'],
   Godparent: ['Godmother', 'Godfather'], Godchild: ['Goddaughter', 'Godson'], Stepparent: ['Stepmother', 'Stepfather'], Stepchild: ['Stepdaughter', 'Stepson'], 'Half-sibling': ['Half-sister', 'Half-brother'], Stepsibling: ['Stepsister', 'Stepbrother'],
-  'Adoptive parent': ['Adoptive mother', 'Adoptive father'], 'Adopted child': ['Adopted daughter', 'Adopted son'], 'Foster parent': ['Foster mother', 'Foster father'], 'Foster child': ['Foster daughter', 'Foster son'], 'Former spouse': ['Former wife', 'Former husband'], 'Former betrothed': ['Former fiancée', 'Former fiancé'],
+  'Adoptive parent': ['Adoptive mother', 'Adoptive father'], 'Adopted child': ['Adopted daughter', 'Adopted son'], 'Foster parent': ['Foster mother', 'Foster father'], 'Foster child': ['Foster daughter', 'Foster son'], 'Former spouse': ['Former wife', 'Former husband'], 'Divorced spouse': ['Divorced wife', 'Divorced husband'], 'Former betrothed': ['Former fiancée', 'Former fiancé'],
   'Parent-in-law': ['Mother-in-law', 'Father-in-law'], 'Child-in-law': ['Daughter-in-law', 'Son-in-law'], 'Sibling-in-law': ['Sister-in-law', 'Brother-in-law'], 'Aunt or uncle': ['Aunt', 'Uncle'], 'Niece or nephew': ['Niece', 'Nephew'] };
 const GENERIC = new Set([...Object.keys(GENDERED), 'Partner', 'Relative', 'Guardian', 'Ward']);
 function otherLabel(tie) {
-  const role = tie.role, former = text => tie.former ? `Former ${text.charAt(0).toLowerCase()}${text.slice(1)}` : text;
+  const role = tie.role, former = text => tie.former ? upper(pastLabel(text)) : text;
   if (tie.type === 'parent') return tie.up ? tie.step ? 'Stepchild' : tie.adopted ? 'Adopted child' : 'Child' : tie.step ? 'Stepparent' : tie.adopted ? 'Adoptive parent' : 'Parent';
   if (tie.type === 'guardian') return /^god/.test(role) || /god/i.test(tie.label) ? tie.up ? 'Godchild' : 'Godparent' : tie.foster ? tie.up ? 'Foster child' : 'Foster parent' : tie.up ? 'Ward' : 'Guardian';
   if (tie.type === 'sibling') return tie.half ? 'Half-sibling' : tie.step ? 'Stepsibling' : /twin/i.test(tie.label) ? 'Twin' : 'Sibling';
@@ -453,18 +467,34 @@ function refineLabels(bot) {
     if (sex) relation[label] = pair[sex === 'f' ? 0 : 1];
   }
 }
-const PROFILE_NAMES = [['age', /^(?:age|life stage|age \/ life stage|birthday|years)$/], ['species', /^(?:species|race|heritage|breed|species \/ heritage)$/], ['appearance', /^(?:appearance|looks?|description|features|hair|eyes)$/], ['height', /^(?:height|size)$/], ['scent', /^(?:scent|smell)$/],
-  ['clothing', /^(?:clothing|clothes|outfits?|usual outfits?|attire|dress|wears)$/], ['personality', /^(?:personality|nature|character|temperament|traits?)$/], ['voice', /^(?:voice|mannerisms?|speech|manner)$/], ['interests', /^(?:interests?|likes|hobbies)$/],
-  ['skills', /^(?:skills?|abilities|milestones?|learned|learnt|talents?)$/], ['background', /^(?:background|origin|history|past|occupation|job|work)$/], ['needs', /^(?:needs?|care|health)$/]];
-// The template's own field for what a line calls it: by its label, or a usual word for a standard field.
-function fieldFor(template, said) {
-  const text = fold(said), exact = template.find(item => fold(item.label) === text || fold(item.id) === text) || template.find(item => item.label.split('/').some(part => fold(part) === text));
+const PROFILE_NAMES = [['age', /^(?:age|life stage|age \/ life stage|birthday|years)$/], ['species', /^(?:species|race|heritage|breed|species \/ heritage)$/], ['height', /^(?:height|size)$/], ['build', /^(?:build|body|body type|figure|stature|physique)$/],
+  ['physique', /^(?:(?:other )?physical (?:traits?|changes?)|physicals?)$/], ['hair', /^(?:hair|hair ?colou?r|hair ?style)$/], ['eyes', /^(?:eyes?|eye ?colou?r)$/], ['appearance', /^(?:appearance|(?:other )?looks?|description|features)$/],
+  ['clothing', /^(?:clothing|clothes|outfits?|usual outfits?|attire|dress|wears)$/], ['occupation', /^(?:occupation|job|work|profession|trade|studies|rank)$/], ['background', /^(?:background|biography|bio|origin|history|past)$/], ['personality', /^(?:personality|nature|character|temperament|traits?)$/],
+  ['skills', /^(?:skills?|(?:new )?skill|abilities|ability|milestones?|learned|learnt|talents?|training)$/], ['voice', /^(?:voice|mannerisms?|speech|manner)$/], ['interests', /^(?:interests?|likes|hobbies)$/], ['scent', /^(?:scent|smell)$/], ['needs', /^(?:needs?|care|health)$/]];
+// Details with a name of their own inside a longer one. A mark joins the marks there are; the others say how it is now.
+const DETAILS = [['appearance', /^(?:tattoo|scar|piercing|burn|birthmark)s?$/, true], ['appearance', /^(?:skin|face|ears|nose|horns?|tail|wings?|beard|freckles|teeth|makeup)$/, false], ['physique', /^(?:weight|strength|stamina|fitness|muscles|endurance|speed)$/, false]];
+const usualName = said => squash(said).toLowerCase().replace(/^new\s+/, '');
+// The field of a card for what a line calls it: by its label, or a usual word for a standard field.
+function fieldFor(fields, said) {
+  const text = fold(said), exact = fields.find(item => fold(item.label) === text || fold(item.id) === text) || fields.find(item => item.label.split('/').some(part => fold(part) === text));
   if (exact) return exact.id;
-  const usual = PROFILE_NAMES.find(([, pattern]) => pattern.test(squash(said).toLowerCase()))?.[0];
-  return usual && template.some(item => item.id === usual) ? usual : '';
+  const usual = PROFILE_NAMES.find(([, pattern]) => pattern.test(usualName(said)))?.[0];
+  return usual && fields.some(item => item.id === usual) ? usual : '';
 }
-const isProfileWord = said => PROFILE_NAMES.some(([, pattern]) => pattern.test(squash(said).toLowerCase()));
 const PET_FIELDS = new Set(['age', 'species', 'appearance', 'personality', 'needs']);
+// What is only written down when it is told for the first time; anything else new is a change.
+// Told for the first time these are only written down, unless the words themselves say that something changed.
+const GREW = /\b(?:stronger|broader|leaner|thinner|slimmer|heavier|fuller|taller|shorter|longer|darker|lighter|older|deeper|weaker|softer|harder|tougher|fitter|paler|more|less|now|new|newly|no longer|grew|grown|gained|lost|became|turned|cut|dyed)\b/i;
+const NOTED = new Set(['age', 'species', 'height', 'build', 'hair', 'eyes', 'appearance', 'clothing', 'background', 'scent', 'voice']);
+// Where a reported detail goes on somebody's card: the field, the name it keeps in there, and whether it only adds.
+function placeOf(bot, member, said) {
+  const pet = member.kind === 'pet', fields = fieldsOf(bot), id = fieldFor(fields, said), word = usualName(said);
+  if (id && !(pet && !PET_FIELDS.has(id))) return { id, name: '', more: id === 'skills' && /^(?:new skill|skill|learned|learnt|training|talent|ability)$/.test(squash(said).toLowerCase()) };
+  if (pet) return /^(?:hair|eyes|height|build)$/.test(id) || DETAILS.some(([, pattern]) => pattern.test(word)) ? { id: 'appearance', name: squash(said), more: false } : null;
+  const named = DETAILS.find(([, pattern]) => pattern.test(word));
+  return named ? { id: named[0], name: word, more: named[2] } : null;
+}
+const isProfileWord = said => PROFILE_NAMES.some(([, pattern]) => pattern.test(usualName(said))) || DETAILS.some(([, pattern]) => pattern.test(usualName(said)));
 const sameValue = (a, b) => { const plain = text => fold(text).replace(/\b(?:years?|yrs?|old|of age|about|around)\b/g, ' ').replace(/\s+/g, ' ').trim(); return fold(a) === fold(b) || (/\d/.test(a) && plain(a) === plain(b)); };
 const hash = text => { let h = 0x811c9dc5; for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193) >>> 0; return h.toString(36); };
 function freeId(prefix, seed, taken) { const base = `${prefix}_${hash(seed)}`; let id = base; for (let n = 2; taken.has(id); n++) id = `${base}_${n}`; return id; }
@@ -603,7 +633,8 @@ export function projectFamily(stored, activeId, replies, { absorbed = [], user =
       const same = existing.from === from, now = same ? [existing.fromLabel, existing.toLabel] : [existing.toLabel, existing.fromLabel], said = [fromLabel, toLabel];
       // A marriage, a broken engagement: both roles change. Otherwise only a role that says more replaces one the story wrote.
       const turned = isFormerTie(existing) !== tie.former || (type === 'partner' && stageOf(now.join(' ')) !== stageOf(said.join(' ')));
-      const next = turned ? said : existing.story ? now.map((before, i) => saysMore(said[i], before) ? said[i] : before) : now;
+      // "Divorced from Subaru" about a wife makes her a divorced wife, and a new wedding makes her a wife again.
+      const next = turned ? said.map((label, i) => tie.type !== 'partner' || !GENERIC.has(bareLabel(label)) ? label : tie.former && !isFormerTie(existing) ? upper(pastLabel(now[i])) : !tie.former && isFormerTie(existing) && stageOf(bareLabel(now[i])) === stageOf(label) ? upper(bareLabel(now[i])) : label) : existing.story ? now.map((before, i) => saysMore(said[i], before) ? said[i] : before) : now;
       if (next[0] === now[0] && next[1] === now[1]) return false;
       [existing.fromLabel, existing.toLabel] = same ? next : [next[1], next[0]];
       return true;
@@ -618,25 +649,68 @@ export function projectFamily(stored, activeId, replies, { absorbed = [], user =
     return true;
   }
   const saysMore = (after, before) => after !== before && !(GENERIC.has(after) && (!GENERIC.has(before) || after.length <= before.length)) && !fold(after).split(' ').every(word => fold(before).split(' ').includes(word));
-  const stageOf = label => /former|ex-/i.test(label) ? 'over' : /wife|husband|spouse|consort/i.test(label) ? 'wed' : /fianc|betrothed/i.test(label) ? 'engaged' : 'together';
+  const bareLabel = label => upper(label.replace(/^(?:former|ex|divorced)[\s-]+/i, ''));
+  const stageOf = label => /former|ex-|divorced/i.test(label) ? 'over' : /wife|husband|spouse|consort/i.test(label) ? 'wed' : /fianc|betrothed/i.test(label) ? 'engaged' : 'together';
   const when = index => { try { return typeof timeAt === 'function' ? clip(timeAt(index) || '', 120) : ''; } catch { return ''; } };
   function milestone(member, { type, summary, changes, said }, reply) {
     const mine = item => item.id.startsWith('g_');
     if (bot.history.length >= FAMILY_LIMITS.history) { const oldest = bot.history.findIndex(mine); if (oldest < 0) return; bot.history.splice(oldest, 1); }
     bot.history.push({ id: freeId('g', `${reply.key}|${member.id}|${type}|${JSON.stringify(changes)}`, new Set(bot.history.map(item => item.id))), memberId: member.id, type, storyDate: said || when(reply.index) || `Reply ${reply.index + 1}`, summary: clip(summary, 600), changes, createdAt: isoOf(reply.sent) });
   }
-  const profileOf = (member, pairs) => {
-    const found = {};
-    for (const [said, value] of list(pairs)) {
-      const id = fieldFor(bot.template, said);
-      if (!id || (member.kind === 'pet' && !PET_FIELDS.has(id)) || typeof value !== 'string' || !value.trim()) continue;
-      // Hair and eyes are a part of the looks: they never take the place of the rest.
-      const aspect = id === 'appearance' && /^(?:hair|eyes)$/i.test(squash(said)) ? squash(said) : '', told = aspect ? `${upper(aspect.toLowerCase())}: ${value}` : value, before = found[id] ?? (aspect ? member.profile[id] : '');
-      const kept = aspect ? list(before?.split(/;\s*/)).filter(piece => !new RegExp(`^${aspect}:`, 'i').test(piece)).join('; ') : before;
-      found[id] = clip(kept ? `${kept}; ${told}` : told, FAMILY_TRACKING_LIMITS.value);
+  // What a card says after the reported details: the fields that would change, each as it was and as it is now.
+  // fresh: a person just met, whose details are written down rather than grown.
+  function cardAfter(member, pairs, fresh = false) {
+    const now = { ...member.profile }, was = {}, steps = [], pet = member.kind === 'pet', added = new Set();
+    const put = (id, value) => { if (!(id in was)) was[id] = member.profile[id] ?? ''; now[id] = value.slice(0, 800); };
+    const told = list(pairs).flatMap(pair => {
+      const [said, value, before = ''] = pair, at = placeOf(bot, member, said);
+      if (!at || typeof value !== 'string' || !value.trim()) return [];
+      // "Blue hair, grey eyes" as one: each goes where the card has it.
+      if (['appearance', 'build', 'physique'].includes(at.id) && !at.name && !pet && !fresh) {
+        const { sizes, rest } = growthInLooks(value);
+        if (sizes.length) return [...sizes.map(size => ({ at: size.weight ? { id: 'physique', name: 'weight' } : { id: 'height', name: '' }, value: size.value, before: '' })), ...(rest ? [{ at, value: rest, before }] : [])];
+      }
+      if (at.id === 'appearance' && !at.name && !pet) { const { hair, eyes, rest } = sortLooks(value); return [...(hair ? [{ at: { id: 'hair', name: '' }, value: hair, before: '' }] : []), ...(eyes ? [{ at: { id: 'eyes', name: '' }, value: eyes, before: '' }] : []), ...(rest ? [{ at, value: rest, before }] : [])]; }
+      return [{ at, value, before }];
+    });
+    for (const { at, value, before } of told) {
+      const { id, name, more } = at, had = now[id] ?? '';
+      if (name) { const weight = name === 'weight', old = more ? '' : namedPiece(had, name), next = more ? (new RegExp(name.replace(/s$/, ''), 'i').test(value) ? value.replace(/^\+\s*/, '') : `${upper(name)}: ${value.replace(/^\+\s*/, '')}`) : weight ? resized(old, value, true) : value.replace(/^\+\s*/, '');
+        if (next === null) { steps.push({ fieldId: id, before: '', after: `${upper(name)}: ${value}` }); continue; }
+        if (more) added.add(id);
+        put(id, more ? withMore(had, next) : withNamed(had, name, next)); continue; }
+      if (id === 'height') { const next = resized(had, value); if (next === null) steps.push({ fieldId: id, before: '', after: value }); else put(id, next); continue; }
+      if (id === 'age') { const more = /^\+\s*(\d{1,3})\b/.exec(value), old = /\d+/.exec(had); if (more && !old) continue;
+        put(id, more ? had.replace(/\d+/, number => String(Number(number) + Number(more[1]))) : old && /^\d{1,3}$/.test(value) ? had.replace(/\d+/, value) : value); continue; }
+      if (/^(?:hair|eyes)$/.test(id) && !had) { const old = takenFromLooks(now.appearance, id); if (old) { was[id] = old.value; if (!('appearance' in was)) was.appearance = null; now.appearance = old.looks; if (!now.appearance) delete now.appearance; } }
+      const plus = /^\+\s*(?=\S)/.test(value), whole = ['species', 'build', 'hair', 'eyes', 'clothing', 'occupation', 'scent'].includes(id);
+      if (plus || more) added.add(id);
+      // A card that is full keeps what it says; the news still goes to the log.
+      if (!fresh && !whole && had && isFull(had, value)) { steps.push({ fieldId: id, before: '', after: value.replace(/^\+\s*/, '').slice(0, 800) }); continue; }
+      put(id, plus || more ? withMore(now[id] ?? '', value) : fresh ? [now[id], value].filter(Boolean).join('; ') : whole ? value : (id === 'background' && !before && broughtUpToDate(had, value)) || retold(had, value, before));
     }
-    return found;
-  };
+    const changes = Object.keys(was).filter(id => was[id] !== null && !sameValue(was[id], now[id] ?? '')).map(id => ({ fieldId: id, before: was[id], after: now[id] ?? '' }));
+    return { profile: now, changes, steps, added };
+  }
+  // Whom somebody likes most in the family. True when that changed.
+  function likes(member, op) {
+    const said = op.closest && anchorsOf(op.closest).to[0];
+    if (!said || member.kind !== 'custom') return null;
+    const other = NO_VALUE.test(said) || isNobody(said) ? null : find(calledNow(said));
+    if (!other || other.id === member.id || other.id === member.closest) return null;
+    const nameOf = id => id === root ? user || 'You' : person(id)?.name ?? '', before = nameOf(member.closest);
+    member.closest = other.id; if (op.why && !op.profile.length) member.closestWhy = clip(op.why, 200); else delete member.closestWhy;
+    return { fieldId: 'closest', before, after: nameOf(other.id) };
+  }
+  // The day, the cause and the last words of somebody who died.
+  function buried(member, op, at = '') {
+    let changed = false;
+    const put = (key, value, most) => { if (value && !member[key]) { member[key] = clip(value, most); changed = true; } };
+    if (!member.deceased) { member.deceased = true; member.deceasedNote = ''; changed = true; }
+    put('deceasedAt', op.when || at, 120); put('deceasedNote', op.why, 200);
+    if (member.kind === 'custom') put('lastWords', op.last.replace(/^["“”'‘’]+|["“”'‘’]+$/g, ''), 300);
+    return changed;
+  }
   // Adds or completes someone. Returns false when it has to wait for a line further down.
   function family(op, reply, last) {
     const at = reply.index + 1;
@@ -669,9 +743,11 @@ export function projectFamily(stored, activeId, replies, { absorbed = [], user =
         const kind = isPet ? 'pet' : op.kind && op.kind !== 'pet' ? op.kind : op.op === 'born' || op.profile.length ? 'custom' : 'existing';
         member = add(op.name, kind, reply);
         if (!member) return true;
+        // Nobody said where they come from: details told later show that this story made them.
+        if (kind === 'existing' && !op.kind) member.guess = true;
         changed = true;
       }
-    } else if (member.id !== root && member.story && member.kind === 'existing' && op.kind === 'custom') { member.kind = 'custom'; changed = true; }
+    } else if (madeHere(member, op)) changed = true;
     for (const { tie, to } of targets) for (const target of to) {
       let other = target.member === null ? find(target.name) : target.member;
       if (other === false) { skipped('unclear', at, target.name); continue; }
@@ -684,20 +760,29 @@ export function projectFamily(stored, activeId, replies, { absorbed = [], user =
       }
       if (tieTogether(member, tie, other, reply)) changed = true;
     }
-    if ((op.dead || ties.some(tie => tie.dead)) && member.id !== root && !member.deceased) { member.deceased = true; member.deceasedNote = clip([op.when, op.dead ? op.why : ''].filter(Boolean).join(' · '), 200); changed = true; }
+    if ((op.dead || ties.some(tie => tie.dead)) && member.id !== root && !member.deceased) { buried(member, op.dead ? op : { ...op, why: '' }); changed = true; }
     const petKind = ties.find(tie => tie.pet)?.pet;
     if (['custom', 'pet'].includes(member.kind)) {
-      const said = profileOf(member, op.profile);
-      if (petKind && !said.species && bot.template.some(item => item.id === 'species')) said.species = upper(petKind);
-      if (op.op === 'born' && !said.age && !member.profile.age && bot.template.some(item => item.id === 'age')) said.age = 'Newborn';
-      const news = Object.entries(said).filter(([id]) => !member.profile[id]);
-      for (const [id, value] of news) { member.profile[id] = value; changed = true; }
-      const age = news.find(([id]) => id === 'age');
-      if (age && (op.op === 'born' || ties.some(tie => tie.newborn) || /^(?:an? )?(?:newborn|just born|(?:\d+|an?|a few|one|two|few) (?:minutes?|hours?|days?)(?: old)?)\b/i.test(age[1])) && !bot.history.some(item => item.memberId === member.id)) milestone(member, { type: 'milestone', summary: op.why ? upper(op.why) : 'Born.', changes: [{ fieldId: 'age', before: '', after: age[1] }], said: op.when }, reply);
+      const told = [...op.profile];
+      if (petKind && !told.some(([said]) => /^species$/i.test(said)) && fieldsOf(bot).some(item => item.id === 'species')) told.push(['Species', upper(petKind)]);
+      if (op.op === 'born' && !told.some(([said]) => /^age$/i.test(said)) && !member.profile.age) told.push(['Age', 'Newborn']);
+      // Someone known already keeps what is written; only empty places are filled.
+      const { profile, changes } = cardAfter({ ...member, profile: {} }, told, true), news = changes.filter(({ fieldId }) => !member.profile[fieldId] && !(/^(?:hair|eyes)$/.test(fieldId) && takenFromLooks(member.profile.appearance, fieldId)));
+      for (const { fieldId } of news) { member.profile[fieldId] = profile[fieldId]; changed = true; }
+      if (likes(member, op)) changed = true;
+      const age = news.find(({ fieldId }) => fieldId === 'age')?.after;
+      if (age && (op.op === 'born' || ties.some(tie => tie.newborn) || /^(?:an? )?(?:newborn|just born|(?:\d+|an?|a few|one|two|few) (?:minutes?|hours?|days?)(?: old)?)\b/i.test(age)) && !bot.history.some(item => item.memberId === member.id)) milestone(member, { type: 'milestone', summary: op.why ? upper(op.why) : 'Born.', changes: [{ fieldId: 'age', before: '', after: age }], said: op.when }, reply);
     }
     if (op.op === 'family' && member.id !== root && member.story && !described && !describedAs(member.name) && fuller(op.name, member.name)) { member.name = clip(op.name, FAMILY_TRACKING_LIMITS.name); changed = true; }
     if (changed) view.lastUpdate = at;
     return true;
+  }
+  // Details or a word of the reply itself show that somebody the story brought in is no one from a card.
+  function madeHere(member, op) {
+    if (member.id === root || !member.story || member.kind !== 'existing') return false;
+    if (op.kind === 'existing') { delete member.guess; return false; }
+    if (op.kind !== 'custom' && !(member.guess && op.profile.length)) return false;
+    member.kind = 'custom'; delete member.guess; return true;
   }
   const fuller = (after, before) => { const { how, marked } = compareNames(after, before); return how === 'longer' && !marked; };
   function change(op, reply) {
@@ -711,28 +796,30 @@ export function projectFamily(stored, activeId, replies, { absorbed = [], user =
     let changed = false;
     if (op.name && op.ties.length) family({ ...op, op: 'family', name: member.id === root ? op.name : member.name, profile: [], why: '' }, reply, true);
     if (op.newName && member.id !== root && fold(op.newName) !== fold(member.name) && !isAlso(member, op.newName) && [null, member].includes(find(op.newName))) { member.name = clip(op.newName, FAMILY_TRACKING_LIMITS.name); changed = true; }
-    if (['custom', 'pet'].includes(member.kind)) {
-      const said = profileOf(member, op.profile), changes = [];
-      for (const [id, told] of Object.entries(said)) {
-        const before = member.profile[id] || '', step = id === 'height' && /^[+-]/.test(told);
-        // How much somebody grew is no height.
-        if (step) continue;
-        const more = /^\+\s*(?=\S)/.exec(told), years = more && id === 'age' && /^\+\s*(\d{1,3})\b/.exec(told), old = years && /\d+/.exec(before);
-        // "+1" on an age and "+a scar" on a look add to what stands.
-        const value = !more ? told : years ? old ? before.replace(/\d+/, number => String(Number(number) + Number(years[1]))) : before : [before, told.slice(more[0].length)].filter(Boolean).join('; ');
-        if (sameValue(before, value)) continue;
-        // What someone wears today is no lasting change.
-        if (id === 'clothing' && before && Object.keys(said).length === 1 && !op.why) continue;
-        member.profile[id] = value; changed = true;
-        if (before || op.why) changes.push({ fieldId: id, before, after: value });
-      }
+    if (madeHere(member, op)) changed = true;
+    if (member.deceased) { if (buried(member, { ...op, when: '', why: '' })) changed = true; }
+    else if (['custom', 'pet'].includes(member.kind)) {
+      const { profile, changes: told, steps, added } = cardAfter(member, op.profile);
+      // What someone wears today is no lasting change.
+      const news = told.filter(({ fieldId, before }) => !(fieldId === 'clothing' && before && told.length === 1 && !op.why)), liked = likes(member, op);
+      if (news.length) { member.profile = profile; changed = true; }
+      if (liked) changed = true;
+      const changes = [...news.filter(({ fieldId, before }) => before || op.why || added.has(fieldId) || !NOTED.has(fieldId) || GREW.test(profile[fieldId] ?? '')), ...steps, ...(liked ? [liked] : [])].filter((item, n, all) => all.findIndex(one => one.fieldId === item.fieldId) === n);
       if (changes.length) {
-        const ids = changes.map(item => item.fieldId), type = ids.includes('age') ? 'age' : ids.includes('appearance') || ids.includes('height') ? 'appearance' : ids.includes('personality') ? 'personality' : 'milestone';
-        milestone(member, { type, summary: op.why ? upper(op.why) : type === 'age' ? `Now ${changes.find(item => item.fieldId === 'age').after}.` : 'Changed in the story.', changes, said: op.when }, reply);
+        const ids = changes.map(item => item.fieldId), type = ids.includes('age') ? 'age' : ids.some(id => ['appearance', 'height', 'build', 'physique', 'hair', 'eyes'].includes(id)) ? 'appearance' : ids.includes('personality') ? 'personality' : 'milestone';
+        milestone(member, { type, summary: op.why ? upper(op.why) : noteOf(changes, type), changes, said: op.when }, reply);
       }
     }
     if (changed) view.lastUpdate = at;
     return true;
+  }
+  // The log's own words when a report gives no reason.
+  function noteOf(changes, type) {
+    const at = id => changes.find(item => item.fieldId === id), height = at('height') && sizeNote(at('height').before, at('height').after);
+    if (type === 'age') return `Now ${at('age').after.charAt(0).toLowerCase()}${at('age').after.slice(1)}.`;
+    if (height) return height;
+    const one = changes.length === 1 && changes[0];
+    return one && one.fieldId === 'closest' ? `Likes ${one.after} most now.` : one && !one.before ? `${changedLabel(bot, one.fieldId)}: ${one.after}` : UNSAID;
   }
   function ended(op, reply) {
     const at = reply.index + 1, member = about(op);
@@ -744,18 +831,22 @@ export function projectFamily(stored, activeId, replies, { absorbed = [], user =
     let open = mine.filter(item => ['partner', 'guardian', 'pet'].includes(item.type) || /adopt|step|foster|in-law/i.test(`${item.fromLabel} ${item.toLabel}`));
     if (!type && open.some(item => item.type === 'partner')) open = open.filter(item => item.type === 'partner');
     if (open.length !== 1 && !(open.length && other.length)) { if (!mine.length) return; skipped('unclear', at, op.name); return; }
-    for (const item of open) { item.fromLabel = `Former ${lowerFirst(item.fromLabel)}`.slice(0, 60); item.toLabel = `Former ${lowerFirst(item.toLabel)}`.slice(0, 60); }
+    const divorced = !/^(?:separated|broke off)$/.test(op.verb) && !/\b(?:separat|annul)/i.test(op.why);
+    const before = open.map(item => item.from === member.id ? item.fromLabel : item.toLabel);
+    for (const item of open) { const wed = item.type === 'partner' && stageOf(`${item.fromLabel} ${item.toLabel}`) === 'wed'; for (const end of ['fromLabel', 'toLabel']) item[end] = upper(pastLabel(item[end], divorced && wed)).slice(0, 60); }
+    // When it ended stands nowhere else.
+    if (member.kind === 'custom' && !member.deceased) for (const [n, item] of open.entries()) {
+      const mine = item.from === member.id, otherId = mine ? item.to : item.from, of = ` of ${otherId === root ? user || 'You' : person(otherId)?.name ?? ''}`, now = mine ? item.fromLabel : item.toLabel;
+      milestone(member, { type: 'milestone', summary: op.why ? upper(op.why) : UNSAID, changes: [{ fieldId: 'tie', before: before[n] + of, after: now + of }], said: op.when }, reply);
+    }
     view.lastUpdate = at;
   }
-  const lowerFirst = text => text.charAt(0).toLocaleLowerCase() + text.slice(1);
   function passing(op, reply, dead) {
     const at = reply.index + 1, member = about(op);
     if (!member || member.id === root) { const described = !member && member !== false && describedAs(op.name); if (!member && dead && (op.ties.length || described)) { family({ ...op, op: 'family', dead: true, ties: op.ties.length ? op.ties : [described] }, reply, true); } else if (!member) skipped(member === false ? 'unclear' : 'unknown', at, op.name); return; }
     if (dead) {
-      if (member.deceased) return;
-      member.deceased = true;
-      member.deceasedNote = clip([op.when || when(reply.index), op.why].filter(Boolean).join(' · '), 200);
-    } else { if (!member.deceased) return; delete member.deceased; delete member.deceasedNote; }
+      if (!buried(member, op, member.deceased ? '' : when(reply.index))) return;
+    } else { if (!member.deceased) return; for (const key of ['deceased', 'deceasedAt', 'deceasedNote', 'lastWords']) delete member[key]; }
     view.lastUpdate = at;
   }
   function removed(op, reply) {
@@ -767,8 +858,8 @@ export function projectFamily(stored, activeId, replies, { absorbed = [], user =
     if (member.story && !bot.relations.some(item => item.from === member.id || item.to === member.id)) { bot.members = bot.members.filter(item => item !== member); bot.history = bot.history.filter(item => item.memberId !== member.id); }
     if (bot.relations.length + bot.members.length !== before) view.lastUpdate = at;
   }
-  const clean = raw => raw && typeof raw.op === 'string' && typeof raw.name === 'string' ? { op: raw.op, verb: raw.verb, name: raw.name, kind: typeof raw.kind === 'string' ? raw.kind : '', why: typeof raw.why === 'string' ? raw.why : '', when: typeof raw.when === 'string' ? raw.when : '', newName: typeof raw.newName === 'string' ? raw.newName : '', other: typeof raw.other === 'string' ? raw.other : '', dead: raw.dead === true,
-    ties: list(raw.ties).filter(tie => tie && typeof tie.type === 'string' && typeof tie.label === 'string' && typeof tie.role === 'string' && Array.isArray(tie.to) && [...tie.to, ...list(tie.maybe)].every(name => typeof name === 'string') && (tie.theirs === undefined || typeof tie.theirs === 'string')), profile: list(raw.profile).filter(pair => Array.isArray(pair) && pair.length === 2) } : null;
+  const clean = raw => raw && typeof raw.op === 'string' && typeof raw.name === 'string' ? { op: raw.op, verb: raw.verb, name: raw.name, kind: typeof raw.kind === 'string' ? raw.kind : '', why: typeof raw.why === 'string' ? raw.why : '', when: typeof raw.when === 'string' ? raw.when : '', newName: typeof raw.newName === 'string' ? raw.newName : '', other: typeof raw.other === 'string' ? raw.other : '', last: typeof raw.last === 'string' ? raw.last : '', closest: typeof raw.closest === 'string' ? raw.closest : '', dead: raw.dead === true,
+    ties: list(raw.ties).filter(tie => tie && typeof tie.type === 'string' && typeof tie.label === 'string' && typeof tie.role === 'string' && Array.isArray(tie.to) && [...tie.to, ...list(tie.maybe)].every(name => typeof name === 'string') && (tie.theirs === undefined || typeof tie.theirs === 'string')), profile: list(raw.profile).filter(pair => Array.isArray(pair) && [2, 3].includes(pair.length)) } : null;
   // Somebody of the family known by a description got a name.
   const book = nameBook(), old = oldNames(all, skip), calledNow = name => book.of(name);
   function callThem({ name, to }) {
@@ -825,7 +916,11 @@ function inOrder(bot) {
     return { member: people.get(id), ties: [...ties] };
   });
 }
-export function familyPrompt(view, { user = '', tracking = true, near = [] } = {}) {
+// Characters made in this story who are alive: the ones the story lets grow.
+export const growingIn = view => list(view?.active?.members).filter(member => member.kind === 'custom' && !member.deceased).map(member => member.name);
+// near: who is in the recent scene. They get their whole card; everybody else only a name, a tie and an age.
+// growth: whose background changes are asked for in this reply, once a story month, and how many months it has been.
+export function familyPrompt(view, { user = '', tracking = true, near = [], growth = [] } = {}) {
   const who = squash(user) || '{{user}}', bot = view?.active;
   if (!bot) return '';
   const nameOf = id => id === bot.rootId ? who : clip(bot.members.find(item => item.id === id)?.name, 60);
@@ -833,9 +928,12 @@ export function familyPrompt(view, { user = '', tracking = true, near = [] } = {
   // Someone without any tie yet has no place in the family.
   const placed = people.filter(({ ties }) => ties.length);
   if (!placed.length && !tracking) return '';
+  const ORDER = ['age', 'species', 'height', 'build', 'physique', 'hair', 'eyes', 'appearance', 'clothing', 'occupation', 'personality', 'skills', 'background'], room = { background: 260, appearance: 200, skills: 200, personality: 200 };
+  const known = fieldsOf(bot).map(item => ({ ...item, place: (ORDER.indexOf(item.id) + 1) || 99 })).sort((one, two) => one.place - two.place);
   const details = ({ member }, full) => {
     if (!['custom', 'pet'].includes(member.kind)) return '';
-    const parts = bot.template.filter(item => member.profile[item.id] && (full || ['age', 'species'].includes(item.id))).map(item => `${item.label.split('/')[0].trim()}: ${clip(stripped(member.profile[item.id]), full ? 140 : 60)}`);
+    const parts = known.filter(item => member.profile[item.id] && (full || ['age', 'species'].includes(item.id))).map(item => `${changedLabel(bot, item.id)}: ${(full ? bothEnds : clip)(stripped(member.profile[item.id]), full ? room[item.id] ?? 140 : 60)}`);
+    if (full && member.closest) parts.push(`${changedLabel(bot, 'closest')}: ${nameOf(member.closest)}${member.closestWhy ? ` (${clip(stripped(member.closestWhy), 90)})` : ''}`);
     return parts.length ? ` ${clip(parts.join('; '), full ? FAMILY_TRACKING_LIMITS.line : FAMILY_TRACKING_LIMITS.brief)}.` : '';
   };
   let used = 0;
@@ -843,28 +941,35 @@ export function familyPrompt(view, { user = '', tracking = true, near = [] } = {
     out.push(`${who}'s family, as the story has it:`);
     for (const entry of placed) {
       const { member, ties } = entry;
-      const head = `- ${clip(member.name, 80)}${member.kind === 'custom' ? ' (made in this story)' : ''}: ${ties.map(([label, others]) => `${label} of ${others.map(nameOf).join(' and ')}`).join(', ')}.${member.deceased ? ` Dead${member.deceasedNote ? ` (${clip(member.deceasedNote, 120)})` : ''}.` : ''}`;
-      const full = `${head}${details(entry, true)}`, line = !member.deceased && (names.has(fold(member.name)) || used < FAMILY_TRACKING_LIMITS.prompt / 2) && used + full.length < FAMILY_TRACKING_LIMITS.prompt ? full : `${head}${details(entry, false)}`;
+      const head = `- ${clip(member.name, 80)}${member.kind === 'custom' ? ' (made in this story)' : ''}: ${ties.map(([label, others]) => `${label} of ${others.map(nameOf).join(' and ')}`).join(', ')}.${member.deceased ? ` Dead${member.deceasedAt || member.deceasedNote ? ` (${[member.deceasedAt, member.deceasedNote].filter(Boolean).map(text => clip(stripped(text), 90)).join('; ')})` : ''}.${member.lastWords && names.has(fold(member.name)) ? ` Last words: “${clip(member.lastWords, 160)}”` : ''}` : ''}`;
+      const full = `${head}${details(entry, true)}`, line = !member.deceased && names.has(fold(member.name)) && used + full.length < FAMILY_TRACKING_LIMITS.prompt ? full : `${head}${details(entry, false)}`;
       if (used + line.length > FAMILY_TRACKING_LIMITS.prompt) { out.push(`- ${clip(placed.slice(placed.indexOf(entry)).map(item => item.member.name).join(', '), 600)}: also family.`); break; }
       out.push(line); used += line.length;
     }
     out.push('', 'Rules:', '- Keep these ties, ages and looks as they are. Relatives live their own lives: one appears only when the scene gives a reason, never because they are listed here.');
   }
   if (tracking) {
-    const empty = !placed.length, usual = ['age', 'species', 'appearance', 'personality', 'background'];
-    const fields = bot.template.filter(item => !empty || usual.includes(item.id)).slice(0, 16).map(item => clip(item.label.split('/')[0], 30));
+    const empty = !placed.length, usual = ['age', 'species', 'height', 'hair', 'eyes', 'appearance', 'personality', 'background'];
+    const fields = known.filter(item => !empty || usual.includes(item.id)).slice(0, 24).map(item => item.id === 'appearance' ? 'Appearance' : clip(item.label.split('/')[0], 30));
     const where = `${BLOCK_PLACEMENT}`;
     // Once, a chat without anybody writes down who is already known.
     if (empty) out.push(!view.seen && !list(bot.removed).length
       ? `Nobody is on ${who}'s family tree yet. In this reply only, add this hidden block ${where}. List each relative, spouse, guardian or pet that the persona, a card or the lore already gives ${who}, or write "Family: none":`
       : `Nobody is on ${who}'s family tree yet, and most replies change nothing about that. Only when this reply names a relative, spouse, guardian or pet of ${who}, or one joins the family, add this hidden block ${where}:`);
-    else out.push(`- Only when this reply names a new relative or changes something here, such as a marriage, birth, adoption, pet, birthday, parting or death, report it ${where}. Most replies need none:`);
+    else out.push(`- Only when this reply names a new relative or changes something here, such as a marriage, birth, adoption, pet, birthday, growth, new skill or mark, parting or death, report it ${where}. Most replies need none:`);
     out.push('<!--<Family_Update>', `Family: Name | Mother of ${who} | Kind: lore, story or pet | Age: … | Appearance: …`,
-      ...(empty ? [] : ['Changed: Name | Age: the new one | Why: what happened', `Ended: Name | Wife of ${who} | Why: …`, 'Died: Name | Why: …']), '</Family_Update>-->',
-      `- The tie names the other person: "Daughter of ${who} and Name", "Husband of Name", or "Late father of Name" once dead. Give the closest one known. Only ${who}'s relatives by blood, marriage or adoption, betrothed or spouse, guardians, wards and pets, and the relatives of those; no friends, crushes or households.`,
-      `- Kind is lore for someone a card or the lore already describes, story for someone this chat made up. Only story people and pets carry details, in short phrases: ${fields.join(', ')}${fields.length ? '' : 'none'}. Leave out what was not said.`,
+      ...(empty ? [] : ['Changed: Name | Age: the new one | Skills: + the new one | Why: what happened', `Ended: Name | Wife of ${who} | Why: …`, 'Died: Name | When: date and time | Why: … | Last words: …']), '</Family_Update>-->',
+      `- The tie names the other person: "Daughter of ${who} and Name", "Husband of Name", or "Late father of Name" once dead. Give the closest one known, with their parents when those are listed: "Brother of Name, son of Name". Only ${who}'s relatives by blood, marriage or adoption, betrothed or spouse, guardians, wards and pets, and the relatives of those; no friends, crushes or households.`,
+      `- Kind is lore for someone a card or the lore already describes, story for someone this chat made up. Only story people and pets carry details, in short phrases: ${fields.join(', ')}. Leave out what was not said.`,
       `- Never guess a tie from a surname, closeness or a word like "sister" used in affection. A secret or suspected tie stays out until ${who} learns it for certain.${empty ? '' : ` Someone without a name goes by the tie, such as "${who}'s mother"; once it is known: Changed: ${who}'s mother | Name: the name.`}`,
-      ...(empty ? [] : ['- Changed is for a birthday, growing up or a lasting change, not for clothes, moods or health of the day. Write the whole detail as it is now.']));
+      ...(empty ? [] : ['- Changed is for what lasts, also when it happened off screen or during a time skip: a birthday, growing taller, a new hairstyle, tattoo or scar, getting stronger, a learned skill, new work, or “Likes most: Name” when somebody’s favorite relative changes. Not for clothes, moods or health of the day, and never for lore people. Write a value as it is now (Height: 170 cm, the full size and not only how much it grew), and only the new part with a + (Skills: + swimming). What happened goes under Why. A Biography is no diary: it gains one short sentence at a turning point of their own life, in words that stay true: “married in Year 417”, not “two years ago”.']));
+  }
+  const due = tracking ? list(growth).slice(0, 12) : [];
+  if (due.length) {
+    // "Elin, Tobias (about 14 months)": those with the same time behind them stand together.
+    const spans = new Map(); for (const { name, months } of due) spans.set(months, [...(spans.get(months) ?? []), clip(name, 60)]);
+    const since = [...spans].map(([months, names]) => `${names.join(', ')} (${months > 1 ? `about ${months} months` : 'about a month'})`).join('; ');
+    out.push(`- Time has passed in the story since ${due.length > 1 ? 'these were' : 'this one was'} last looked at: ${since}. In this reply, also write one Changed line for each whose age, body, looks, skills, work or favorite relative would by now have changed naturally for that time, their age, species and life, or “Changed: none”. Keep it believable, and do not make it part of the scene.`);
   }
   out.push('</Current_Family>');
   return out.join('\n');
@@ -874,12 +979,12 @@ export function familyPrompt(view, { user = '', tracking = true, near = [] } = {
 // The families in the workspace: the stored ones with this chat's reports on top.
 let fetched = null, memo = null;
 export function familyHost(state) {
-  if (!state?.nativeMode || !state.host) return { read: false, replies: [], aliases: [], user: '', times: {} };
+  if (!state?.nativeMode || !state.host) return { read: false, replies: [], aliases: [], user: '', times: {}, asks: null };
   // The host is asked once for everything drawn in one go.
   if (fetched?.host !== state.host) {
     let read = null;
     try { read = state.host.family ?? null; } catch { read = null; }
-    fetched = { host: state.host, read: Array.isArray(read?.replies), replies: list(read?.replies), aliases: list(read?.aliases), user: typeof read?.user === 'string' ? read.user.trim() : '', times: read?.times && typeof read.times === 'object' ? read.times : {} };
+    fetched = { host: state.host, read: Array.isArray(read?.replies), replies: list(read?.replies), aliases: list(read?.aliases), user: typeof read?.user === 'string' ? read.user.trim() : '', times: read?.times && typeof read.times === 'object' ? read.times : {}, asks: typeof read?.asks === 'function' ? read.asks : null };
     queueMicrotask(() => { fetched = null; });
   }
   return fetched;
