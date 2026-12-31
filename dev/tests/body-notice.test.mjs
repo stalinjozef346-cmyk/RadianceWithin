@@ -7,7 +7,7 @@ import { bodyPrompt, bodyReplyEntries, parseBodyReply, projectBody, storedBody }
 
 const reply = (index, ...lines) => bodyReplyEntries({ mes: '', send_date: `d${index}` }, parseBodyReply(`<Body_Update>\n${lines.join('\n')}\n</Body_Update>`), index);
 const every = (count, step = 1) => Array.from({ length: count }, (_, i) => i * step);
-const alerts = (replies, { stored = storedBody({}), ...rest } = {}) => bodyAlerts(stored, replies.flat(), rest);
+const alerts = (replies, { stored = storedBody({}), ...rest } = {}) => bodyAlerts(stored, replies.flat(), rest).wounds;
 const stages = map => [...map].map(([at, { stage }]) => [at, stage]);
 const told = (...replies) => stages(alerts(replies));
 const stage = line => { const [[, , ...part]] = [[0, 0, ...parseBodyReply(`<Body_Update>\n${line}\n</Body_Update>`).blocks[0].ops]]; return Math.max(...part.map(woundStage)); };

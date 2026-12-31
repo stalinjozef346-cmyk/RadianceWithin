@@ -101,3 +101,21 @@ test('Without Bonds and thoughts it still stands under the reply, and its line o
   assert.ok(page.row(1).querySelector('.radiance-notices').querySelector('[data-nav="body"]'));
   done();
 });
+
+test('Stamina and Mana have their notices right below the wound, under the reply that brought them, and off with the same switch', async () => {
+  const everything = tells(body('Thorax: critical | bleeding | run through', 'Stamina: 28/100 | staggering', 'Mana: 8/100 | one spell too many'), block('Quests_Update', ['Accepted: Wolf hunt | Type: Quest | From: Holt | Goal: Wolves slain 0/3']));
+  const { st, html, says, visit, done } = await open(talk(PLAIN, everything, PLAIN));
+  const places = ['radiance-body-notice', 'is-stamina is-2', 'is-mana is-3', 'radiance-quest-notice'].map(name => html(3).indexOf(name));
+  assert.ok(places[0] >= 0 && places.every((place, i) => !i || place > places[i - 1]), String(places));
+  assert.match(html(3), /Stamina State • 28%/); assert.match(html(3), /Mana State • 8%/);
+  assert.ok(!html(5).includes('radiance-meter-notice'));
+  await says(tells(body('Mana: 100/100 | a night of rest')));
+  assert.match(html(7), /is-mana is-full.*Your arcane fuel is back at full capacity\..*Mana State • 100%/);
+  await st.generate('swipe', { text: tells(body('Mana: 99/100 | nearly')) }); await settle();
+  assert.ok(!html(7).includes('radiance-meter-notice'));
+  await visit(state => { state.values['bodyState.notices'] = false; });
+  assert.ok(!html(3).includes('radiance-meter-notice') && html(3).includes('radiance-quest-notice'));
+  await visit(state => { state.values['bodyState.notices'] = true; });
+  assert.ok(html(3).includes('radiance-meter-notice'));
+  done();
+});

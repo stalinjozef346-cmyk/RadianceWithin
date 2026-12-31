@@ -75,9 +75,9 @@ test('The story AI is told the scale for the resources there are', () => {
 test('Blood that runs low by itself brings its notice', () => {
   const chat = [reply('09:00', 'Left arm: severe | bleeding | a long cut'), ...[10, 20, 30, 40].map(minute => reply(`09:${minute}`, 'Left arm: severe | bleeding | still open'))], replies = createBodyReader()(chat);
   assert.equal(blood(chat), 3000);
-  const notices = bodyAlerts(storedBody({}), replies);
+  const notices = bodyAlerts(storedBody({}), replies).wounds;
   // 4600, 4200, 3800, 3400, 3000: under 85% it is less grave than the wound, under 70% it is as grave.
   assert.deepEqual([...notices].map(([at, { stage }]) => [at, stage]), [[1, 2], [4, 2]]);
-  const deadly = [reply('09:00', STAB), ...[10, 20].map(minute => reply(`09:${minute}`))], told = bodyAlerts(storedBody({}), createBodyReader()(deadly));
+  const deadly = [reply('09:00', STAB), ...[10, 20].map(minute => reply(`09:${minute}`))], told = bodyAlerts(storedBody({}), createBodyReader()(deadly)).wounds;
   assert.deepEqual([...told].map(([at, { stage }]) => [at, stage]), [[1, 3], [3, 3]]);
 });

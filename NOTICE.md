@@ -28,7 +28,7 @@ The development version has eighteen destinations under three categories and use
 - **Built-in preset (2026-12-23).** Radiance Within Holo Alpha 1 replaces V 3.2.1. The bundled version is in use until another is picked in Dev mode. An engine's own Inner Chatter text (`npc_inner_chatter`) words the Character thoughts block (`ui/reply-panels.js`).
 - **Second built-in preset (2026-12-25).** Radiant Rays V3.4 is made from the user's "Radiance Within V 3.2.11" files. Its texts are unchanged; only the label in the engine file is new.
 - **Bundled fonts.** DM Sans and Manrope are included under `ui/fonts/` and are licensed under the SIL Open Font License 1.1 (`ui/fonts/OFL.txt`).
-- **Body State notices.** The pictures (`ui/assets/body-*.webp`) came with [pull request 7](https://github.com/stalinjozef346-cmyk/RadianceWithin/pull/7) by Innsaute-glitch. They were painted by a script made for them; nothing in them comes from another picture.
+- **Body State notices.** The pictures (`ui/assets/body-*.webp`) came with [pull request 7](https://github.com/stalinjozef346-cmyk/RadianceWithin/pull/7) by Innsaute-glitch. They were painted by a script made for them; nothing in them comes from another picture. The strokes of the Stamina and Mana notices (`ui/assets/stamina-smear.webp`, `mana-smear.webp`) have the outline of its `body-ink.webp`; their lungs and crystal were drawn by a script of their own.
 - **Story language.** The language and your character's pronouns are set on the Settings page. `story-language.js` sends them in Megumin Suite's own words (`src/engine/buildBaseDict.js`).
 
 ## Changes made on 2026-12-24

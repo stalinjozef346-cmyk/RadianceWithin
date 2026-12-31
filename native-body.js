@@ -62,7 +62,7 @@ export function createBodyReader() {
 // Body State is on for a chat while it is switched on and in the block stack. A hidden block has no tab, but the story still keeps it.
 export const bodyOn = values => !!values && typeof values === 'object' && values['bodyState.enabled'] !== false && inStack(values, 'body');
 export const bodyTracking = values => bodyOn(values) && values['bodyState.tracking'] !== false;
-// Whether a reply that hurt the player has a notice under it.
+// Whether a reply that hurt or tired the player has a notice under it.
 export const bodyNotices = values => bodyTracking(values) && values['bodyState.notices'] !== false;
 export const absorbedTail = values => ({ index: Number.isSafeInteger(values?.['bodyState.tailIndex']) ? values['bodyState.tailIndex'] : -1, keys: Array.isArray(values?.['bodyState.tailKeys']) ? values['bodyState.tailKeys'] : [] });
 // Paused, no reply counts and none is taken back either.
@@ -100,7 +100,8 @@ export function attachBody({ getContext, currentScope, storage, isReleaseSelecte
       const body = bodyProjection(v, replies), base = from(v, past);
       return { 'bodyState.enabled': true, 'bodyState.regions': body.regions, 'bodyState.organs': body.organs, 'bodyState.trackers': body.trackers, 'bodyState.armor': body.armor, lastUpdate: body.lastUpdate, bodyHistory: bodyHistory(past, { stored: storedBody(base), absorbed: base['bodyState.absorbed'], tail: absorbedTail(base) }), bodyTracking: bodyTracking(v) };
     },
-    // The notice under each reply that hurt the player or made a wound worse, by the message's number; null while they are off.
+    // The notices under the replies, by the message's number: wounds that are new or worse, and what became of
+    // Stamina and Mana (meters). Null while they are off.
     turns() {
       const v = values(currentScope());
       if (!bodyNotices(v)) return null;

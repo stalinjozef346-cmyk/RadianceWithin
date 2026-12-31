@@ -2,10 +2,12 @@
 // says. It is told from the injuries the replies report anyway, compared before and after each reply,
 // so the story is asked for nothing more. A notice comes only with a wound that is new, changes for the
 // worse or gets graver, never as a reminder of one already told. A reply has one at most, for the worst of these.
+// The same walk through the replies tells what they did to Stamina and Mana (ui/meter-alerts.js).
 // Pure: no DOM, no host. native-body.js reads the replies and calls it.
 import { BODY_ORGANS, BODY_REGIONS, INJURY_LEVELS } from './body-state-model.js';
 import { applyBodyReply, bodyCopy, careIn, conditionsOf, countedReplies, storedBody } from './body-tracking.js';
 import { bloodTracker } from './blood-loss.js';
+import { followMeters } from './meter-alerts.js';
 
 // How much blood is left, as a share of all of it, below which its loss alone counts as a stage.
 export const BLOOD_BELOW = Object.freeze([[.6, 3], [.7, 2], [.85, 1]]);
@@ -88,9 +90,10 @@ function sayingFor(stage, wound, heard) {
 const key = ({ kind, id }) => `${kind}:${id}`;
 const partsOf = view => [['regions', view.regions], ['organs', view.organs]].flatMap(([kind, list]) => list.map(({ id, severity, conditions, note, treatment }) => ({ kind, id, severity, conditions: [...conditions], note, cared: !!treatment?.trim() && !conditions.includes('bleeding') })));
 // stored, replies, absorbed, tail: as for projectBody.
-// Returns the notices by the number of the reply's message: { stage, text }.
+// Returns the notices by the number of the reply's message: wounds, each { stage, text }, and meters, each a
+// list for Stamina and Mana.
 export function bodyAlerts(stored, replies, { absorbed = [], tail = null } = {}) {
-  const out = new Map(), counted = countedReplies(replies, { absorbed, tail }).filter(({ counts }) => counts);
+  const wounds = new Map(), meters = new Map(), out = { wounds, meters }, follow = followMeters(), counted = countedReplies(replies, { absorbed, tail }).filter(({ counts }) => counts);
   if (!counted.length) return out;
   // The replies the author's record already holds happened to a body told from them alone; the record goes on from there.
   const taken = counted.findLast(({ counts }) => counts === 'taken')?.reply.index ?? -1, byPlace = new Map();
@@ -101,12 +104,14 @@ export function bodyAlerts(stored, replies, { absorbed = [], tail = null } = {})
   let view = taken < 0 ? now : bodyCopy({ ...storedBody({}), trackers: now.trackers.map(item => ({ ...item, value: item.max })) }), low = 0;
   for (const index of [...byPlace.keys()].sort((a, b) => a - b)) {
     if (index > taken) view = now;
-    const news = byPlace.get(index), before = { parts: new Map(partsOf(view).map(part => [key(part), part])), blood: bloodOf(view) }, ended = new Map();
+    const news = byPlace.get(index), amounts = { trackers: view.trackers.map(item => ({ ...item })) }, before = { parts: new Map(partsOf(view).map(part => [key(part), part])), blood: bloodOf(view) }, ended = new Map();
     for (const { reply, counts } of news) {
       if (view !== now) applyBodyReply(view, reply);
       if (counts === true) applyBodyReply(now, reply);
       for (const op of reply.ops) if (op.ends) ended.set(key(op), op.ends);
     }
+    const spent = follow(amounts, view);
+    if (spent.length) meters.set(index + 1, spent);
     const share = bloodOf(view), lost = bloodStage(share), open = partsOf(view).map(part => ({ ...part, blood: lost > 0, stage: woundStage(part) }));
     const fresh = open.filter(part => part.stage > 0 && worse(part, before.parts.get(key(part)), had.get(key(part))))
       .sort((a, b) => b.stage - a.stage || RANK[b.severity] - RANK[a.severity] || VITAL.has(b.id) - VITAL.has(a.id));
@@ -129,7 +134,7 @@ export function bodyAlerts(stored, replies, { absorbed = [], tail = null } = {})
     if (!stage) continue;
     // Where the loss of blood is graver than the wound, it is what the notice speaks of.
     const wound = fresh[0]?.stage === stage ? fresh[0] : { blood: true, ...(open.some(part => part.stage > 0 && part.conditions.includes('bleeding')) ? { conditions: ['bleeding'] } : {}) };
-    out.set(index + 1, { stage, text: sayingFor(stage, wound, heard) });
+    wounds.set(index + 1, { stage, text: sayingFor(stage, wound, heard) });
   }
   return out;
 }

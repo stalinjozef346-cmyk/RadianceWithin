@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.7.1 (2026-12-31)
+
+Stamina and Mana have notices of their own, the second half of the Body State notices.
+
+- **Three stages.** A notice comes under the reply in which Stamina or Mana falls to 60%, 30% or 10%, and one more when it is full again at 100%. Each says in one line how it feels, and how much is left. Nothing comes on the way there, or as the meter moves about within a stage.
+- **No repeats over nothing.** A meter that wavers around one of these lines, such as 58%, 62%, 58%, tells you once. After it was clear of the line by 10 points or more, falling below it again is told again. A fall through several stages at once tells the gravest.
+- **Stamina breathes.** A light runs along your breaths, and a pair of lungs fills and empties with it: heavy breaths first, then hurried ones, and short gasps at the end.
+- **Mana drains.** Strands of light run out of a crystal and fade away, slower and thinner with each stage. The crystal cracks, and in the last stage it is about to shatter. At 100% the light flows back into it.
+- **Dimmer with each stage**, and brightest at 100%.
+- They stand below the notice about a wound and above all others. The switch "Body State notices" turns them off as well, and so does switching off Body State or its tracking.
+- **Tokens.** None. The notices are read from the amounts that replies report anyway. A resource you renamed to something else, such as Chakra, has no notices.
+
+Also repaired: in a room upstairs, "a door to the upstairs hallway" gave the building one more floor on the plan.
+
+Checked with 1,446 automated tests, 10 of them new, and three fresh replies by GPT 6.3 Astra in a running SillyTavern: a morning of sprints brought Stamina to 45%, casting to exhaustion brought both meters down to 5% and 3% in one reply, and a night of sleep filled them again. Each had the notices it should have. Stage 2 and narrow windows were only looked at outside SillyTavern. Other models and group chats were not tried live.
+
 ## 0.7.0 (2026-12-31)
 
 The Building Layout is overhauled. Every room gets its own size, shape, furniture and story, taken from the roleplay, and keeps up with it.

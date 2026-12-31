@@ -107,6 +107,7 @@ const NO_WAY = /\b(?:no|without|lacks?|missing|never had)\b[^.;|]{0,24}\b(?:stai
 const STAIR = '(?:stairs|staircase|stairway|stairwell)', WAY = `(?:${STAIR}|steps|ladder|trap ?door|hatch|door|leads?|passage)`, ABOVE = '(?:upstairs|attic|garret|loft(?! bed)|(?:upper|second|2nd)[\\s-]+(?:floor|storey|story|landing|level))', UNDER = '(?:downstairs|basement|cellars?|undercroft)';
 const GOES_UP = new RegExp(`\\b${STAIR}\\b[^.;|]{0,30}\\b(?:up|upward|upwards|above)\\b|\\b(?:up|upward)\\b[^.;|]{0,12}\\b${STAIR}\\b|\\b${WAY}\\b[^.;|]{0,40}\\b${ABOVE}\\b|\\b(?:attic|loft|upstairs)[\\s-]+${WAY}\\b|\\b(?:upper|second|2nd)[\\s-]+(?:floor|storey|story|landing)\\b`);
 const GOES_DOWN = new RegExp(`\\b${STAIR}\\b[^.;|]{0,30}\\b(?:down|downward|downwards|below)\\b|\\b(?:down|downward)\\b[^.;|]{0,12}\\b${STAIR}\\b|\\b${WAY}\\b[^.;|]{0,40}\\b${UNDER}\\b|\\b(?:basement|cellar)[\\s-]+${WAY}\\b`), UNDERGROUND = /\b(?:basement|cellars?|undercroft)\b/;
+const HERE_ABOVE = /\b(?:upper|second|2nd)[\s-]+(?:floor|storey|story|landing)\b|\bupstairs[\s-]+(?:hall(?:way)?|corridor|landing|passage(?:way)?|gallery|(?:bed)?rooms?|bath(?:room)?|study)\b/;
 const STAIRCASE = /\b(?:stairs|staircase|stairway|stairwell)\b/;
 // The other floors a room's record speaks of ("Door: far wall | stairs to the cellar"), seen from
 // the floor the room is on.
@@ -115,8 +116,8 @@ function floorsBeside(record, level) {
   const lines = [record.story, record.state, ...[...record.doors ?? [], ...record.items ?? []].map(item => `${item.name ?? ''} ${item.place ?? ''} ${item.note ?? ''}`)].filter(Boolean).map(line => fold(line).replace(NO_WAY, ' '));
   const next = level === -1 ? 1 : level + 1, under = level === 1 ? -1 : level - 1, found = [];
   for (const line of lines) {
-    // "Leads to the upper-floor corridor" on an upper floor is that floor.
-    if (GOES_UP.test(line)) found.push(level > 1 && /\b(?:upper|second|2nd)[\s-]+(?:floor|storey|story|landing)\b/.test(line) ? level : next);
+    // "Leads to the upper-floor corridor", or to the "upstairs hallway", on an upper floor is that floor.
+    if (GOES_UP.test(line)) found.push(level > 1 && HERE_ABOVE.test(line) ? level : next);
     if (GOES_DOWN.test(line)) found.push(UNDERGROUND.test(line) ? Math.min(-1, under) : under);
     if (STAIRCASE.test(line) && !GOES_UP.test(line) && !GOES_DOWN.test(line) && level === 1) found.push(2);
   }

@@ -42,6 +42,11 @@ test('a room tells of another floor by its staircase or its cellar door', () => 
   for (const line of ['Item: Oak staircase | right wall | 1 x 3 m', 'Door: far wall, right | stairs up to the bedrooms', 'State: lamplight falls from the upper floor']) assert.equal(told(line), '1,2', line);
   for (const line of ['Door: far wall, right | steps down to the cellar', 'Item: Trapdoor | middle | leads to the basement', 'Door: left wall | cellar stairs']) assert.equal(told(line), '-1,1', line);
   for (const line of ['Door: far wall | leads to the second bedroom', 'Item: Step ladder | right wall | propped up', 'State: boxes piled up by the door, no stairs', 'Item: Loft bed | left wall | ladder to the loft bed']) assert.equal(told(line), '1', line);
+  // From a room upstairs, "the upstairs hallway" is the floor it is on, and a way further up is not.
+  const above = line => plan([`Living room, ${HOUSE}`, `Bedroom, second floor, ${HOUSE}`], `Room: Bedroom, Anna's house\nSize: 4 x 4 m\n${line}`).levels;
+  for (const line of ['Door: near wall, right | leads to upstairs hallway', 'Door: near wall | the door to the upstairs landing', 'Story: A door leads to the upper-floor corridor.']) assert.equal(above(line), '1,2', line);
+  for (const line of ['Door: near wall | ladder to the attic', 'Door: near wall | stairs up']) assert.equal(above(line), '1,2,3', line);
+  assert.equal(told('Door: left wall | leads to the upstairs hallway'), '1,2');
 });
 
 test('a flat on the fourth floor is itself on one floor', () => {

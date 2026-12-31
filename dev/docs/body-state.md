@@ -120,7 +120,7 @@ Verification for the current revision is recorded in [validation.md](validation.
 
 ## The notices under a reply (2026-12-27)
 
-- `ui/body-alerts.js` finds them, `ui/body-notice.js` writes the notice, `host-character-state.js` puts it right below the rival notices and above every other one. One for a reply, for the gravest of what is new in it. The story AI is asked for nothing more, apart from the word poison in the list of conditions.
+- `ui/body-alerts.js` finds them, `ui/body-notice.js` writes the notice, `host-character-state.js` puts it right below the rival notices and above every other one, those of Stamina and Mana included. One for a reply, for the gravest of what is new in it. The story AI is asked for nothing more, apart from the word poison in the list of conditions.
 - `woundStage(id, record)` sorts a wound:
   - Stage 1: an Injured region, light trouble in an organ, a part that is lost or a wounded eye without bleeding, infection or poison, blood below 85%.
   - Stage 2: a Severe region or organ, an Injured organ, a fracture (a finger, a toe or a nose is stage 1), an eye that bleeds, is infected or poisoned, an infection, poison, bleeding inside, a lost part that is infected or poisoned, blood below 70%.
@@ -136,3 +136,16 @@ Verification for the current revision is recorded in [validation.md](validation.
 - Under the newest reply only (`.last_mes`) it moves: the trace runs and wipes the last round ahead of itself, the red goes a shade darker on each spike, the heart swells slowly, and at stages 2 and 3 the signal slips now and then. The times in the `radiance-body-beat-*` and `radiance-body-pump-*` keyframes are the places of the spikes along the trace, so change them together. `--sweep` is the length of one round. With `is-new` the ink is painted in once. Everything stands still with `prefers-reduced-motion`.
 - It has a layout of its own up to 560px and up to 356px wide, and one from 760px (`@container radiance-notices`): the width of the notices counts, not the window's. `--heart-most` keeps the heart from growing into the words of a tall one.
 - The pictures were painted by a script for this look; nothing in them comes from another picture. The title of the old panes is gone; screen readers still hear "Body State".
+
+## The notices of Stamina and Mana (2026-12-31)
+
+- `ui/meter-alerts.js` tells when one comes, `ui/meter-notice.js` writes it. `bodyAlerts` walks the replies once for both kinds and returns `{ wounds, meters }`; `meters` holds a list for each reply, Stamina before Mana. The story AI is asked for nothing more: `lossScale` already has it write both whenever they change.
+- A stage begins at 60, 30 and 10 percent (`METER_STAGES`), in whole percent. Only a meter that is full counts as 100. A fall through several lines tells the gravest.
+- A line that was told is told again only after the meter stood `METER_CLEAR` (10) points above it, and "full" only after it had been 10 points below that. So 58, 62, 58 tells nothing new, and 60, 72, 55 does.
+- A greater most with as much in the meter as before ("100/100", then "100/200") is nothing spent and tells nothing.
+- The meter is found by its name (Stamina, Mana, Mana pool). One renamed to something else has none, because the lines would not fit it.
+- What you set by hand is no news. The replies already taken into your record keep their notices, as with wounds.
+- `METER_SAYINGS` holds the lines. They take turns, so none comes again before the others of its stage did. New ones go at the end of a list.
+- The switch is `'bodyState.notices'`, the same as for wounds.
+- The styles stand right below those of the wounds in `host-character-state.css`. `stamina-smear.webp` and `mana-smear.webp` are only shapes, used as masks; the colors of each stage are the variables `--tone`, `--ink` and `--foot`. The lungs (`stamina-lungs.webp`) and the crystals (`mana-crystal.webp`, `-2` and `-3` with cracks) are pictures with a glow of their own (`stamina-glow.webp`, `mana-glow.webp`), dimmed by `--wash`.
+- They move under the newest reply only. The times in `radiance-lungs-*` are the places of the breaths along the trace, so change them together. `--sweep` is one round of the trace, `--flow` one round of the strands.
