@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.2 (2027-01-01)
+
+Writing Check: type a tired phrase once, and it is banned in every language.
+
+- **Banned by meaning.** The AI is now told to leave out each phrase on your list, its other forms and its translations. “smirk” on the list also keeps “ухмылка” out of a Russian story, so an English list is enough. The line costs about 50 tokens plus about 6 for each phrase.
+- **What the page shows:** it has no dictionary, so it points out a phrase that slipped through only in the language you typed it in.
+
+Checked with 1,422 automated tests and 76 checks in a browser. In a running SillyTavern with English phrases on the list, a Russian reply used the translations of five of them without the list, and two Russian replies with the list used none. In Polish it was five without the list and none with it, in one reply each. Other languages were not tried with a live model.
+
 ## 0.9.1 (2027-01-01)
 
 Writing Check: the phrases you are tired of stay away, in every language.

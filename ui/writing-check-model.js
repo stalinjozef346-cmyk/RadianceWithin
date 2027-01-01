@@ -477,7 +477,8 @@ const ORDER = ['handoff', 'phrase', 'word', 'cliche', 'tell', 'contrast', 'anaph
 function quoted(items, tail = '') { return items.map(item => `“${squash(item.replace(/[{}[\]<>|]+/g, ' '))}${tail}”`).join(', '); }
 
 // The player's own phrases, in one line that says all it has to: with nothing else to tell it goes alone.
-export const ownLine = phrases => phrases.length ? `Worn-out wording: leave it out of this reply silently, in every form and language, in narration and in dialogue, and say the thing another way or not at all: ${quoted(phrases)}.` : '';
+// An entry counts for its meaning: “smirk” also keeps “ухмылка” out of a Russian story.
+export const ownLine = phrases => phrases.length ? `Worn-out wording, banned by meaning in every language: silently leave out each entry, its other forms and its translations, in narration and in dialogue, and say the thing another way or not at all: ${quoted(phrases)}.` : '';
 
 // The kinds the reminder has room for, and the examples it names of each.
 function chosenFor(findings) {

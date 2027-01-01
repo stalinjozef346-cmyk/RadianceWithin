@@ -518,7 +518,7 @@ test('A phrase from your own list is found in its other forms, in narration and 
   assert.deepEqual(found.filter(item => item.kind === 'own').map(item => [item.phrase, item.replies]), [['whatever you need', [3]], ['smell of rain', [1]]]);
 });
 
-const TIRED = list => `Worn-out wording: leave it out of this reply silently, in every form and language, in narration and in dialogue, and say the thing another way or not at all: ${list}.`;
+const TIRED = list => `Worn-out wording, banned by meaning in every language: silently leave out each entry, its other forms and its translations, in narration and in dialogue, and say the thing another way or not at all: ${list}.`;
 test('Your own phrases go with every reply while they are on the list, in one line', () => {
   const plain = i => reply(i, '*Rain falls on the old roof while Mira sorts letters.*'), own = ['a beat passes'], say = (replies, own, ignore) => writingNote(scanWriting(replies, { own, ignore }), tiredPhrases(own, ignore));
   // Before it ever stood in a reply, and long after.
