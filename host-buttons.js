@@ -23,6 +23,7 @@ import { systemOn } from './ui/systems.js';
 import { tickLiveClocks } from './ui/live-panels.js';
 import { dockSettings } from './ui/world-dock.js';
 import { heldReads, watchDock } from './host-dock.js';
+import { releaseName } from './release/contract.js';
 
 // Megumin draws an empty card it keeps hidden when a reply has no blocks.
 const HUD_CARD = '.meg-blocks:not(.meg-blocks-empty)';
@@ -76,8 +77,8 @@ export const RELEASE_MESSAGES = Object.freeze({
   changed: 'The selected Radiance Within preset was edited. Radiance Within still runs with it; restore the original from the workspace’s Preset page if replies look wrong.',
   'not-chat-completion': 'Radiance Within needs a Chat Completion API. Switch the API type in the connection panel first.',
   'file-missing': 'The preset file is missing from the extension’s release folder. Reinstall the extension.',
-  'not-selected': 'SillyTavern did not select the preset. Pick “Radiance Within Holo Alpha 1” in the Chat Completion presets.',
-  unavailable: 'SillyTavern did not select the preset. Pick “Radiance Within Holo Alpha 1” in the Chat Completion presets.',
+  'not-selected': `SillyTavern did not select the preset. Pick “${releaseName}” in the Chat Completion presets.`,
+  unavailable: `SillyTavern did not select the preset. Pick “${releaseName}” in the Chat Completion presets.`,
 });
 
 export function attachHostButtons({document, hostWindow, local, readValues = () => ({}), openWorkspace = () => {},

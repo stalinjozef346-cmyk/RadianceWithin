@@ -32,7 +32,7 @@ import { parseNotebookReply } from '../extension/ui/notebook-model.js';
 const builtin = await loadBuiltinSources(new URL('../extension/release/sources/', import.meta.url), async url => new Response(await readFile(url)));
 const release = JSON.parse(await readFile(new URL(`../extension/release/${releaseName}.json`, import.meta.url), 'utf8'));
 const ENGLISH = '[LANGUAGE RULE]\nALL OUTPUT EXCEPT THINKING MUST BE IN ENGLISH ONLY.';
-const ALONE = 'Write every hidden update, reply panel and character thought in English only, whatever language the story or Ada uses.';
+const ALONE = 'Write every hidden update, reply panel and NPC_Inner_Chatter entry in English only, whatever language the story or Ada uses.';
 const MALE = 'Ada is male. Always portray and address him as such.';
 
 // A preset made of Megumin's tags; each card goes out as a message of its own.
@@ -113,7 +113,7 @@ test('with the neutral choice the narration follows the player and each characte
     assert.doesNotMatch(text, /EXCEPT THINKING (?:AND TRACKERS )?MUST BE IN|\{\{user\}\}|\[\[/, about);
     assert.match(text, /THIS STORY MIXES LANGUAGES\.[\s\S]*the language Ada’s messages are written in[\s\S]*each character speaks the language they would really speak[\s\S]*Do not translate/, about);
     // What the extension keeps and shows is in English here too.
-    assert.match(text, /all else outside dialogue and trackers[\s\S]*TRACKERS MUST BE IN ENGLISH ONLY: every hidden update, reply panel and character thought/, about);
+    assert.match(text, /all else outside dialogue and trackers[\s\S]*TRACKERS MUST BE IN ENGLISH ONLY: every hidden update, reply panel and NPC_Inner_Chatter entry/, about);
     h.close();
   }
   assert.ok(languageRule('Mixed').length < 2400, `${languageRule('Mixed').length} characters`);

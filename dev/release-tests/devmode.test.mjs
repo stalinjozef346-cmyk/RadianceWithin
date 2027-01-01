@@ -63,7 +63,7 @@ test('imports accept a Megumin engine export or a wrapper with one engine, and e
   const engine0 = JSON.parse(engineText);
   const ok = checkVersion({ engineText, engineFile: engineName, styleText: builtin.style, styleFile: styleName });
   assert.ok(ok.ok, ok.errors.join(' '));
-  assert.equal(ok.version.label, 'Radiance Within Holo Alpha 1');
+  assert.equal(ok.version.label, 'Holo Spectrum V1.5');
   assert.equal(ok.version.engine.npc_inner_chatter, engine0.npc_inner_chatter, 'the Inner Chatter text is kept for the Character thoughts block');
   assert.deepEqual(ok.errors, []);
   assert.deepEqual(ok.warnings, []);
@@ -177,33 +177,41 @@ test('versions: built-in by default, import, switch, rename, keep the style, del
   assert.equal(damaged.active().engine.p2, '');
 });
 
-test('the three bundled versions can be used, the first one by default, each with its own style and engine', async () => {
+test('the two bundled versions can be used, the first one by default, each with its own style and engine', async () => {
   const store = memoryStore();
   await store.ensureLoaded();
-  const [full, rays, short] = BUILTINS;
-  assert.deepEqual(store.state().versions.map(v => [v.label, v.active]), [['Radiance Within Holo Alpha 1', true], ['Radiant Rays V3.4', false], ['Radiance Within Holo Alpha 1 Experimental', false]]);
+  const [full, rays] = BUILTINS;
+  assert.deepEqual(store.state().versions.map(v => [v.label, v.active]), [['Holo Spectrum V1.5', true], ['Radiant Rays V3.4', false]]);
   // Radiant Rays is a preset of its own: its engine, its reasoning and its style, and it leaves as its own files.
   assert.ok(store.setActive(rays.id));
   assert.match(rays.note, /lighter version, aimed at weaker LLMs like GLM/);
   for (const key of ['p1', 'p3', 'p4', 'p5', 'p6', 'cot']) assert.notEqual(store.active().engine[key], builtin.engine[key], key);
-  assert.ok(store.state().versions[1].stats.tokens < store.state().versions[2].stats.tokens * 0.9);
+  assert.ok(store.state().versions[1].stats.tokens < store.state().versions[0].stats.tokens * 0.9);
   const files = store.exportFiles(rays.id);
   assert.deepEqual([files.engineName, files.styleName, JSON.parse(files.engineText).label], [rays.engineFile, rays.styleFile, rays.label]);
   for (const [name, text] of [[files.engineName, files.engineText], [files.styleName, files.styleText]]) assert.equal(text, await readFile(new URL(name, sources), 'utf8'));
-  assert.ok(store.setActive(short.id));
-  assert.equal(store.active().label, short.label);
-  assert.equal(store.active().engine, store.get(full.id) && builtin.engine);
-  assert.ok(store.active().style.length < store.get(full.id).style.length);
-  assert.equal(store.exportFiles(short.id).styleName, short.styleFile);
-  assert.equal(store.remove(short.id), false);
-  // A choice saved by an earlier Radiance Within, whose built-in is gone, goes to the default.
-  const older = memoryStore({ versions: [], activeId: 'builtin-3.2.1' });
-  await older.ensureLoaded();
-  assert.equal(older.activeId(), full.id);
+  assert.equal(store.remove(rays.id), false);
+  assert.ok(store.setActive(full.id));
+  assert.equal(store.active().engine, builtin.engine);
+  // A choice saved by an earlier Radiance Within, whose built-in is gone, goes to the default: the preset and the style.
+  const mine = { id: 'v-a', label: 'A', engine: { p1: 'a' }, style: 'words', styleFile: 'a.txt' };
+  for (const [saved, preset, style] of [
+    [{ activeId: 'builtin-3.2.1' }, full.id, builtin.style],
+    [{ activeId: 'builtin-holo-alpha-1' }, full.id, builtin.style],
+    [{ activeId: 'builtin-holo-alpha-1-experimental', styleId: 'builtin-holo-alpha-1' }, full.id, builtin.style],
+    [{ activeId: rays.id, styleId: 'builtin-holo-alpha-1' }, rays.id, builtin.style],
+    [{ activeId: 'v-a', styleId: 'builtin-holo-alpha-1-experimental' }, 'v-a', builtin.style],
+    [{ activeId: 'v-a' }, 'v-a', 'words'],
+  ]) {
+    const older = memoryStore({ versions: [mine], ...saved });
+    await older.ensureLoaded();
+    assert.deepEqual([older.activeId(), older.active().style], [preset, style], JSON.stringify(saved));
+    assert.equal(older.get('v-a').style, 'words', 'your own is never touched');
+  }
 });
 
 test('a preset brings its own writing style, and another one can be used with it', async () => {
-  const store = memoryStore(), [holo, rays, short] = BUILTINS;
+  const store = memoryStore(), [holo, rays] = BUILTINS;
   await store.ensureLoaded();
   const inUse = () => store.state().styles.filter(style => style.active).map(style => style.id);
   const names = () => store.state().styles.map(style => [style.label, style.builtin]);
@@ -221,17 +229,18 @@ test('a preset brings its own writing style, and another one can be used with it
   // Back to its own style, by the style or by the preset.
   assert.ok(store.setStyle(holo.id));
   assert.equal(store.state().inUse.picked, false);
-  store.setStyle(rays.id);
-  store.setActive(short.id);
-  assert.equal(store.active().style, builtin.styles[short.id]);
+  store.setActive(rays.id);
+  store.setStyle(holo.id);
+  store.setActive(holo.id);
+  assert.equal(store.active().style, builtin.style);
   // Your own: listed after the bundled ones, the style under its file name.
   const mine = store.add({ engineText: JSON.stringify({ label: 'Mine', p1: 'My rules' }), engineFile: 'mine.json', styleText: 'My words', styleFile: 'My voice.txt' });
   assert.deepEqual(names().at(-1), ['My voice', false]);
   assert.equal(store.state().styles.at(-1).from, 'Mine');
-  assert.deepEqual(inUse(), [short.id]);
+  assert.deepEqual(inUse(), [holo.id]);
   assert.ok(store.setStyle(mine.id));
   assert.equal(store.active().style, 'My words');
-  assert.equal(store.active().label, short.label);
+  assert.equal(store.active().label, holo.label);
   for (const [file, label] of [['Mine - Writing Style.txt', 'Mine'], ['writing_style.md', 'Named'], ['', 'Named'], ['Quiet.md', 'Quiet']]) {
     const named = memoryStore({ versions: [{ id: 'v-n', label: 'Named', engine: { p1: 'n' }, style: 'n', styleFile: file }] });
     await named.ensureLoaded();
@@ -297,9 +306,9 @@ test('the built-in loader checks the release checksums, with a pure SHA-256 wher
   // A missing file of another preset leaves only that one out, and Dev mode names it.
   const partly = createVersionStore({ read: () => ({ activeId: 'builtin-radiant-rays-3.4' }), write: () => {}, loadBuiltin: () => loadBuiltinSources(sources, async url => String(url).includes('Radiant%20Rays') ? new Response('', { status: 404 }) : fileFetch(url)) });
   assert.equal(await partly.ensureLoaded(), true);
-  assert.deepEqual(partly.state().versions.map(v => v.id), ['builtin-holo-alpha-1', 'builtin-holo-alpha-1-experimental']);
+  assert.deepEqual(partly.state().versions.map(v => v.id), ['builtin-holo-spectrum-1.5']);
   assert.match(partly.state().builtinError, /^Radiant Rays V3\.4 could not be read/);
-  assert.equal(partly.active().label, 'Radiance Within Holo Alpha 1');
+  assert.equal(partly.active().label, 'Holo Spectrum V1.5');
   const original = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
   Object.defineProperty(globalThis, 'crypto', { value: {}, configurable: true });
   try {

@@ -185,10 +185,10 @@ test('the follow-ups: preset authority over seeds, available answers, older fram
   let saved = null;
   const store = createVersionStore({ read: () => saved, write: value => { saved = value; }, loadBuiltin: () => loadBuiltinSources(dir, fetcher) });
   assert.equal(await store.ensureLoaded(), true);
-  const files = store.exportFiles('builtin-holo-alpha-1');
-  assert.equal(files.engineName, 'Radiance Within Holo Alpha 1 - Core Engine and CoT.json');
+  const files = store.exportFiles('builtin-holo-spectrum-1.5');
+  assert.equal(files.engineName, 'Holo Spectrum V1.5 - Core Engine and CoT.json');
   assert.equal(files.engineText, await readFile(new URL(files.engineName, dir), 'utf8'));
-  assert.equal(files.styleName, 'Radiance Within Holo Alpha 1 - Writing Style.txt');
+  assert.equal(files.styleName, 'Holo Spectrum V1.5 - Writing Style.txt');
   assert.equal(files.styleText, await readFile(new URL(files.styleName, dir), 'utf8'));
   // No old preset name is left in the workspace.
   for (const file of ['ui/main.js', 'ui/dev-mode.js']) assert.doesNotMatch(await readFile(new URL('../extension/' + file, import.meta.url), 'utf8'), /R\. Prompt|3\.1\.1[67]/, file);

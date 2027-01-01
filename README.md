@@ -12,11 +12,10 @@ It works with any character card or RPG bot. It works on a computer and in the b
 
 ## Preset
 
-Three presets come with the extension. Choose one on the workspace's Preset page:
+Two presets come with the extension, each with an engine, reasoning and writing style of its own. Choose one on the workspace's Preset page:
 
-- **Radiance Within Holo Alpha 1**: the default, with the full writing style.
-- **Radiant Rays V3.4**: a lighter preset, aimed at weaker LLMs like GLM. About 42,500 tokens instead of 53,800, with an engine, reasoning and writing style of its own.
-- **Radiance Within Holo Alpha 1 Experimental**: the default's engine and reasoning with a shorter writing style.
+- **Holo Spectrum V1.5**: the default and full preset, about 49,900 tokens.
+- **Radiant Rays V3.4**: a lighter preset, aimed at weaker LLMs like GLM. About 42,500 tokens.
 
 The preset you choose reaches the story through a Chat Completion preset of your own made of [[tags]] (such as Megumin Suite's V11 Universal) or through Radiance Within Live, which you can install from Dev mode. Import your own presets and writing styles in Dev mode; the Preset page then lists them below the built-in ones. A preset brings its own writing style, and you can use another one with it.
 

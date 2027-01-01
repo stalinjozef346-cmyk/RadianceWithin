@@ -35,7 +35,7 @@ export async function loadBuiltinSources(base = new URL('./sources/', import.met
   };
   const [first, ...others] = await Promise.allSettled(RELEASES.map(load));
   if (first.status === 'rejected') throw first.reason;
-  // The other built-in versions bring a writing style, and some of them an engine, of their own.
+  // The other built-in versions bring a writing style and an engine of their own.
   // One whose files are missing or damaged is left out and named; the first still works.
   const styles = {}, engines = {}, missing = [];
   for (const [index, { value }] of others.entries()) {
@@ -84,7 +84,9 @@ export function createVersionStore({ read, write, loadBuiltin, now = () => new D
       .filter(version => !seen.has(version.id) && seen.add(version.id));
     const activeId = typeof raw?.activeId === 'string' && (isBuiltin(raw.activeId) || versions.some(v => v.id === raw.activeId)) ? raw.activeId : BUILTIN_ID;
     // The writing style picked apart from the preset. None: the preset's own.
-    const styleId = typeof raw?.styleId === 'string' && raw.styleId !== activeId && (isBuiltin(raw.styleId) || versions.some(v => v.id === raw.styleId)) ? raw.styleId : null;
+    // One that came with an earlier version and is no longer bundled gives way to the default's.
+    const wanted = typeof raw?.styleId !== 'string' ? null : raw.styleId.startsWith('builtin-') && !isBuiltin(raw.styleId) ? BUILTIN_ID : raw.styleId;
+    const styleId = wanted && wanted !== activeId && (isBuiltin(wanted) || versions.some(v => v.id === wanted)) ? wanted : null;
     return { schema: SCHEMA, versions, activeId, styleId };
   }
   function save(next) { write({ schema: SCHEMA, versions: next.versions, activeId: next.activeId, ...(next.styleId ? { styleId: next.styleId } : {}) }); }

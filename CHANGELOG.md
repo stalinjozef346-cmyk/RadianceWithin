@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.9.3 (2027-01-01)
+
+A new default preset: **Holo Spectrum V1.5**, with an engine, reasoning and writing style of its own. It is about 3,900 tokens smaller than the one before it.
+
+- **Two presets come with the extension now:** Holo Spectrum V1.5 and Radiant Rays V3.4. Radiance Within Holo Alpha 1 and its Experimental version are gone.
+- **If you used one of those two,** you get Holo Spectrum V1.5 without doing anything. The same goes for their writing styles. Presets and styles you imported yourself stay as they are.
+- **If you imported one of them as a fixed preset** in SillyTavern's own menu, it stays there and the trackers keep running with it. To change, choose Holo Spectrum V1.5 on the Preset page and use Radiance Within Live, or import its file.
+- **Thoughts inside the story** are written in the story's language. The line that keeps all trackers in English could be read as if it meant them too. The Character thoughts panel stays in English like every other tracker.
+
+Five old files can be deleted from the extension's folder if you copy new versions over it: every file in `release` and `release/sources` whose name begins with "Radiance Within Holo Alpha 1". Leaving them does no harm.
+
+Checked with 1,422 automated tests and 76 checks in a browser. In a running SillyTavern, one reply in English and one in Russian were written with Holo Spectrum V1.5. Each part of the preset was in the request once, and the hidden updates came back complete, in English and in one block.
+
 ## 0.9.2 (2027-01-01)
 
 Writing Check: type a tired phrase once, and it is banned in every language.

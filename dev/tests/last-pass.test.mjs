@@ -115,7 +115,7 @@ test('The warning about an edited preset points to a place that can repair it', 
   const edited = name => ({ mainApi: 'openai', chatCompletionSettings: { preset_settings_openai: name, prompts: [], prompt_order: [] } });
   const before = globalThis.fetch; globalThis.fetch = async () => { throw new Error('offline'); };
   try {
-    assert.equal(await radianceActive(edited('Radiance Within Holo Alpha 1'), { warn: text => said.push(text) }), true);
+    assert.equal(await radianceActive(edited('Holo Spectrum V1.5'), { warn: text => said.push(text) }), true);
     assert.equal(await radianceActive(edited('Radiance Within Live'), { warn: text => said.push(text) }), true);
   } finally { globalThis.fetch = before; }
   assert.match(said[0], /restore it from the banner in the workspace/);
@@ -126,25 +126,26 @@ test('The Preset page says what is really sent for each kind of preset', () => {
   const page = host => renderStory('preset', { values: structuredClone(storyDefaults), subtabs: {}, host });
   const megumin = page({ presetName: 'Megumin Suite V11 Universal', presetMode: 'megumin', releaseStatus: { state: 'complete' } });
   assert.match(megumin, /Last story request<\/dt><dd>It carried every part/);
-  const fixed = page({ presetName: 'Radiance Within Holo Alpha 1', presetMode: 'release', releaseStatus: { state: 'selected-awaiting-request' } });
+  const fixed = page({ presetName: 'Holo Spectrum V1.5', presetMode: 'release', releaseStatus: { state: 'selected-awaiting-request' } });
   // The names and the last check only: no paragraph about how a preset is sent.
   assert.doesNotMatch(megumin + fixed, /only engine, writing style and reasoning|word for word|\[\[tags\]\]/);
   assert.match(fixed, /<p>A fixed preset<\/p>/);
-  assert.match(fixed, /Selected in SillyTavern<\/dt><dd>Radiance Within Holo Alpha 1</);
+  assert.match(fixed, /Selected in SillyTavern<\/dt><dd>Holo Spectrum V1\.5</);
   assert.doesNotMatch(megumin + fixed, /\$\{/);
   assert.doesNotMatch(megumin + fixed, /attributable|Reported host|Request inspection|observed/);
 });
 
 test('The size estimate is of the preset selected in SillyTavern: a fixed one’s own text, else the version in use', async () => {
-  const [holo, rays] = RELEASES, texts = { [holo.id]: 'a'.repeat(4000), [rays.id]: 'b'.repeat(800) };
+  const [holo, rays] = RELEASES, texts = { [holo.id]: 'a'.repeat(4000) };
   const dev = { load: async () => ({ activeId: holo.id, versions: RELEASES.map(item => ({ id: item.id, label: item.name, builtin: true, active: item === holo })), limit: 12 }), frameStatus: () => null, version: id => texts[id] ? { id, engine: { p1: texts[id] }, style: '' } : null };
   const state = { activeTab: 'preset', values: {}, subtabs: {}, host: { dev } };
   const core = async (presetMode, presetName) => { Object.assign(state.host, { presetMode, presetName }); await primeDevMode({ state, render() {} }, { force: true }); return /Engine core<\/dt><dd>~([\d,]+)/.exec(renderTokenBreakdown())[1]; };
   assert.equal(await core('frame', 'Radiance Within Live'), '1,000');
+  assert.equal(await core('release', rays.name), '1,000', 'one that could not be read');
+  texts[rays.id] = 'b'.repeat(800);
   assert.equal(await core('release', rays.name), '200');
   assert.equal(await core('release', holo.name), '1,000');
   assert.equal(await core('release', 'Radiance Within v3.2.1'), '1,000', 'all that is known of it is its name');
-  assert.equal(await core('release', RELEASES[2].name), '1,000', 'one that could not be read');
   assert.equal(await core('megumin', 'Mine'), '1,000');
 });
 

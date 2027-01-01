@@ -353,7 +353,7 @@ test('“Use the Radiance Within preset” in the window leaves the focus in it,
   globalThis.fetch = async url => new Response(readFileSync(url));
   try {
     const h = await open({ dock: { on: false } }); hosts.push(h.host);
-    const { document, ctx } = h, asked = [], BUTTON = '[data-act="use-release"]', NAME = 'Radiance Within Holo Alpha 1';
+    const { document, ctx } = h, asked = [], BUTTON = '[data-act="use-release"]', NAME = 'Holo Spectrum V1.5';
     const settings = ctx.chatCompletionSettings; let works = true;
     ctx.getPresetManager = () => ({ findPreset: () => 7, savePreset: async () => {}, selectPreset: async value => { asked.push(value); if (works) settings.preset_settings_openai = NAME; } });
     // Where a key goes: to what has the focus, or to the page when that is gone.

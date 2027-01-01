@@ -181,7 +181,7 @@ test('the workspace switches it, and the extension keeps it up to date', async (
   const h = await mount({ extensionSettings });
   assert.deepEqual(extensionSettings.regex, [], 'no Summaryception on the page');
   h.document.getElementById = (find => id => id === 'sc_enabled' ? {} : find(id))(h.document.getElementById);
-  Object.assign(h.st, { mainApi: 'openai', chatCompletionSettings: { preset_settings_openai: 'Radiance Within Holo Alpha 1' } });
+  Object.assign(h.st, { mainApi: 'openai', chatCompletionSettings: { preset_settings_openai: 'Holo Spectrum V1.5' } });
   await h.eventSource.emit(EVENT_TYPES.CHAT_CHANGED, 'x');
   assert.equal(extensionSettings.regex.length, 1);
   const { bridge } = await h.open();
