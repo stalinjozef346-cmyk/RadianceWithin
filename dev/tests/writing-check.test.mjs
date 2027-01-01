@@ -5,7 +5,7 @@
 // quiet reminder only points back to the preset's own rules.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { WRITING_SAMPLE, isStoryText, readProse, scanWriting, writingNote, writingWindow, normalizeWritingIgnore } from '../extension/ui/writing-check-model.js';
+import { WRITING_SAMPLE, everydayWords, inReminder, isOocOnly, isStoryText, readProse, scanWriting, tiredPhrases, writingNote, writingWindow, normalizeWritingIgnore } from '../extension/ui/writing-check-model.js';
 import { attachWriting, createWritingReader, storyText } from '../extension/native-writing.js';
 import { forPhrases, normalizeOwnPhrases, phraseFinder } from '../extension/ui/own-phrases.js';
 import { carried, withPreferences } from '../extension/preferences.js';
@@ -518,25 +518,32 @@ test('A phrase from your own list is found in its other forms, in narration and 
   assert.deepEqual(found.filter(item => item.kind === 'own').map(item => [item.phrase, item.replies]), [['whatever you need', [3]], ['smell of rain', [1]]]);
 });
 
-test('Your own phrases cost nothing until one comes back, then one short line for three replies', () => {
-  const plain = i => reply(i, '*Rain falls on the old roof while Mira sorts letters.*'), own = ['a beat passes'];
-  assert.equal(writingNote(scanWriting([reply(1, '*Rain falls on the old roof.*')], { own })), '');
-  const back = [reply(1, '*One beat passed. Mira folds the map.*'), reply(3, '*The door creaks open.*'), reply(5, '*Snow gathers outside.*')];
-  const note = writingNote(scanWriting(back, { own }));
-  assert.equal(note, 'Silently avoid this wording and close variants of it in this reply: “a beat passes”.');
-  // Three replies later it is over, though the page still lists it.
-  const later = scanWriting([...back, reply(7, '*Someone knocks twice.*')], { own });
-  assert.equal(writingNote(later), '');
-  assert.equal(later.find(item => item.kind === 'own').note, false);
+const TIRED = list => `Worn-out wording: leave it out of this reply silently, in every form and language, in narration and in dialogue, and say the thing another way or not at all: ${list}.`;
+test('Your own phrases go with every reply while they are on the list, in one line', () => {
+  const plain = i => reply(i, '*Rain falls on the old roof while Mira sorts letters.*'), own = ['a beat passes'], say = (replies, own, ignore) => writingNote(scanWriting(replies, { own, ignore }), tiredPhrases(own, ignore));
+  // Before it ever stood in a reply, and long after.
+  assert.equal(say([], own), TIRED('“a beat passes”'));
+  assert.equal(say([plain(1)], own), TIRED('“a beat passes”'));
+  assert.equal(say([reply(1, '*One beat passed.*'), reply(3, '*Snow gathers outside.*'), reply(5, '*Someone knocks twice.*'), reply(7, '*The door creaks open.*'), plain(9)], own), TIRED('“a beat passes”'));
+  assert.equal(say([plain(1)], []), '');
   // Beside a habit the preset names, it stands under the note, and nothing is said twice.
-  const both = scanWriting([1, 3, 5].map(i => reply(i, '*She raises an eyebrow. A beat passes.*')), { own });
-  const long = writingNote(both);
-  assert.match(long, /raises an eyebrow[\s\S]*These are prose habits[\s\S]*\nSilently avoid this wording[^\n]*“a beat passes”\.$/);
+  const long = say([1, 3, 5].map(i => reply(i, '*She raises an eyebrow. A beat passes.*')), own);
+  assert.match(long, /raises an eyebrow[\s\S]*These are prose habits[\s\S]*\nWorn-out wording[^\n]*“a beat passes”\.$/);
   assert.equal(long.match(/beat passes/gi).length, 1);
-  assert.equal(writingNote(scanWriting([plain(1)], { own: ['{{char}} <b>rain</b> falls'] })), '');
-  assert.doesNotMatch(writingNote([{ kind: 'own', note: true, phrase: '{{user}} smirks', replies: [1] }]), /[{}]/);
-  // Ignored for this chat, it is not sent.
-  assert.equal(writingNote(scanWriting(back, { own, ignore: ['own:a beat passes'] })), '');
+  assert.doesNotMatch(say([plain(1)], ['{{user}} smirks', '{{char}} <b>rain</b>']), /[{}<>]/);
+  // Ignored for this chat, it is not sent. All forty have room.
+  assert.equal(say([reply(1, '*One beat passed.*')], own, ['own:A beat passes']), '');
+  const many = Array.from({ length: 40 }, (_, n) => `lantern number ${n}`);
+  assert.equal(say([plain(1)], many).match(/lantern number/g).length, 40);
+});
+
+test('“In the reminder” stands only on what the reminder names', () => {
+  const habits = ['smirks', 'her breath hitches', 'the air thick with fear', 'a testament to her will', 'her heart is pounding', 'in that moment she waits'];
+  const found = scanWriting([1, 3].map(i => reply(i, habits.map(text => `*She stops, and ${text}.*`).join('\n\n'))), {}), note = writingNote(found), sent = inReminder(found);
+  const cliches = found.filter(item => item.kind === 'cliche' && item.note);
+  assert.ok(cliches.length > 4, 'more than the reminder has room for');
+  for (const item of cliches) assert.equal(sent(item), item.examples.some(example => note.includes(example)), item.key);
+  assert.ok(cliches.some(item => !sent(item)));
 });
 
 test('The page adds and removes your phrases, says why one cannot be added, and new chats start with the list', async () => {
@@ -548,7 +555,7 @@ test('The page adds and removes your phrases, says why one cannot be added, and 
   const html = renderWritingCheck(state);
   assert.match(html, /data-writing-finding="own:lantern light pools"/);
   assert.match(html, /From your own list/);
-  assert.match(html, /about 20 tokens each time, and nothing while none comes back/);
+  assert.match(html, /Every story reply is told to leave it out[^<]*about [45]\d tokens a reply/);
   assert.equal(add('Lantern light pools'), 'Lantern light pools');
   add('the'); add(' … ');
   assert.deepEqual(state.values['writing.own'], ['lantern light pools']);
@@ -562,7 +569,77 @@ test('The page adds and removes your phrases, says why one cannot be added, and 
   // In a chat the next reply gets the line, and the page finds a phrase before it is saved.
   const f = host({ ...freshChatState().values, 'writing.own': ['folds the map'] }, [...chatOf('*Mira folded the map.*'), user('I nod.')]), writing = attachWriting(f.config);
   await f.emit('GENERATION_STARTED', 'normal', {}, false);
-  assert.equal(f.slot.at(-1)[1], 'Silently avoid this wording and close variants of it in this reply: “folds the map”.');
+  assert.equal(f.slot.at(-1)[1], TIRED('“folds the map”'));
   assert.deepEqual(writing.read('10', ['Mira']).findings.filter(item => item.kind === 'own').map(item => item.phrase), ['Mira']);
   writing.dispose();
+});
+
+// Your own phrases in the languages stories are written in: [phrase, lines that hold another form of it, lines that do not].
+const FORMS = {
+  Russian: [
+    ['ухмылка', ['Он спрятал ухмылку в воротник.', 'Она ответила ему ленивой ухмылкой.'], ['Мышка юркнула под лавку.', 'Он умылся ледяной водой.']],
+    ['она ухмыляется', ['Мира ухмыльнулась и подбросила монету.'], ['Она умывается у ручья.']],
+    ['по спине пробежал холодок', ['Холодок пробежал по её спине.', 'Холодок пробегает по моей спине, когда гаснет свеча.'], ['Мальчик пробежал мимо спинки стула.', 'По спине коня стекала вода.']],
+    ['тяжёлая тишина', ['Они ждали в тяжелой тишине.', 'Тишина была тяжёлой.'], ['Тихий дождь стучал по тяжёлым ставням.']],
+    ['уголки губ дрогнули', ['Уголок его губ дрогнул.'], ['Губернатор сидел в углу и молчал.']],
+    ['она вздыхает', ['Мира вздохнула и отложила перо.'], ['Она вдыхает запах хлеба.', 'Она вздрагивает от стука.']],
+    ['прошептала она', ['— Тише, — шепчет она.'], ['Она прошла мимо колодца.']],
+  ],
+  Ukrainian: [['холодок пробіг по спині', ['По її спині пробігає холодок.'], ['Пес пробіг по вулиці.']]],
+  Polish: [['ciężka cisza', ['Czekali w ciężkiej ciszy.'], ['W ciszy lasu odezwała się kukułka.']], ['dreszcz przebiegł jej po plecach', ['Po plecach Miry przebiegł dreszcz.'], ['Deszcz bębnił o dach.']]],
+  German: [['ein Schauer lief ihr über den Rücken', ['Über ihren Rücken lief ein Schauer.', 'Ein kalter Schauer läuft Mira über den Rücken.'], ['Sie lief über den Hof.']], ['ihre Augen funkelten', ['Im Dunkeln funkelten ihre Augen.', 'Rems Augen funkeln.'], ['Die Sterne funkelten über dem Tal.']]],
+  Spanish: [['un silencio pesado', ['Un pesado silencio llenó la sala.', 'El silencio era pesado.'], ['Cerró la pesada puerta en silencio.']], ['ella suspira', ['Mira suspiró.'], ['Ella sospecha del guardia.']]],
+  French: [['un frisson parcourt son dos', ['Un frisson parcourut le dos de Mira.'], ['Un chien traversa la rue.']]],
+  Turkish: [['gözleri parladı', ['Denizden söz ederken gözleri parlıyor.'], ['Gözlerini kapattı.']]],
+  Korean: [['한숨을 내쉬었다', ['미라는 한숨을 내쉬며 펜을 내려놓았다.'], ['그는 한순간 멈칫했다.']]],
+  Japanese: [['ため息をつく', ['彼は深いため息をついた。'], ['彼は嘘をついた。']], ['息を呑む', ['ミラは息を呑んだ。'], ['彼女は息を吐いた。']]],
+  Chinese: [['嘴角上扬', ['他的嘴角微微上扬。'], ['她擦了擦嘴角。']]],
+  Arabic: [['صمت ثقيل', ['كسر صرير الباب الصمت الثقيل.'], ['رفع الصندوق الثقيل.']]],
+  Vietnamese: [['cô thở dài', ['Mira thở dài rồi đặt bút xuống.'], ['Cô mở cửa.']]],
+};
+for (const [language, rows] of Object.entries(FORMS)) test(`Your own phrases are found in their other forms: ${language}`, () => {
+  for (const [phrase, yes, no] of rows) {
+    const finds = text => scanWriting([reply(1, `${text} `.repeat(3))], { own: [phrase] }).some(item => item.kind === 'own');
+    for (const text of yes) assert.ok(finds(text), `${phrase} | ${text}`);
+    for (const text of no) assert.ok(!finds(text), `not ${phrase} | ${text}`);
+  }
+});
+test('Words every reply has are no tired phrase, in other languages too; a picture of an English phrase stays found in a mixed story', () => {
+  for (const text of ['она', 'это было', 'seine', 'the']) assert.ok(everydayWords(text), text);
+  for (const text of ['вздох', 'Lächeln', 'ghost']) assert.ok(!everydayWords(text), text);
+  assert.ok(scanWriting([reply(1, '*Она поворачивается к окну и долго молчит, глядя на снег.* "He smirked at me."')], { own: ['smirks'] }).some(item => item.kind === 'own'));
+});
+
+test('Russian speech with a dash inside it, and lines of speech behind a hyphen, are told from narration', () => {
+  assert.deepEqual(both('— Маяк — это не просто башня, — проговорила Мира вполголоса. — Для здешних он живой.'), [['проговорила Мира вполголоса.'], ['Маяк ‒ это не просто башня,', 'Для здешних он живой.']]);
+  assert.deepEqual(both('- Придут, - сказал Рем.\n- Придут, куда им деться.\nОн сел.'), [['сказал Рем.', 'Он сел.'], ['Придут,', 'Придут, куда им деться.']]);
+  assert.deepEqual(both('He stops.\n- Go to the mill\n- Ask Rem about the key.'), [['He stops.'], []]);
+});
+
+test('Only a message that is out of character as a whole is assistant mode', () => {
+  for (const text of ['OOC: shorter please', '((shorter))', '(OOC: shorter)', '[OOC shorter]', '// shorter', '((shorter)) ok']) assert.ok(isOocOnly(text), text);
+  for (const text of ['((OOC: shorter please)) I open the door.', '// shorter\nI open the door and wait.', '[OOC: slower] *She nods at him.*', 'I open the door.']) assert.ok(!isOocOnly(text), text);
+  const chat = [user('((OOC: a bit shorter please)) I open the door.'), bot('*A beat passes.*'), user('OOC: thanks'), bot('You are welcome, happy to help.')];
+  assert.deepEqual(createWritingReader()(chat).map(item => item.index), [1]);
+});
+
+test('Pictures an image extension posts are no replies, and a short plain reply is read for your own phrases', () => {
+  const picture = { ...bot('A wide view of a mill at dusk, highly detailed, warm light, snow on the roof, two people by the door, soft focus.'), extra: { inline_image: false, media: [{ type: 'image', url: 'x.png' }] } };
+  const chat = [user('I wait.'), bot('*A beat passes.*'), picture, user('Go on.'), bot('*She nods.*'), picture, picture];
+  assert.deepEqual(createWritingReader()(chat, { window: 2 }).map(item => item.index), [1, 4]);
+  const found = scanWriting([reply(1, 'Mira sighs and a beat passes.')], { own: ['a beat passes'] });
+  assert.deepEqual(found.map(item => item.kind), ['own']);
+});
+
+test('The first message after an out-of-character exchange gets the reminder, and the next aside does not', async () => {
+  const chat = [...chatOf('*Mira folds the map.*'), user('OOC: is this fine?'), bot('Yes, it is fine.')], f = host({ ...freshChatState().values, 'writing.own': ['a beat passes'] }, chat), writing = attachWriting(f.config);
+  const before = globalThis.document, box = { value: '' };
+  try {
+    globalThis.document = { getElementById: id => id === 'send_textarea' ? box : null };
+    const send = async text => { box.value = text; await f.emit('GENERATION_STARTED', 'normal', {}, false); const got = f.slot.at(-1)?.[1] ?? ''; await f.emit('CHAT_COMPLETION_SETTINGS_READY', { type: 'normal' }); return got; };
+    assert.equal(await send('I open the door.'), TIRED('“a beat passes”'));
+    assert.equal(await send('OOC: one more thing'), '');
+    // Nothing typed: the reply answers the message that is there.
+    assert.equal(await send(''), '');
+  } finally { if (before === undefined) delete globalThis.document; else globalThis.document = before; writing.dispose(); }
 });

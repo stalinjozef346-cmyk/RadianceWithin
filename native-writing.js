@@ -4,10 +4,10 @@
 // changed. While its reminder is on, a roleplay reply whose recent replies
 // show habits the preset's Writing Style already covers receives a short,
 // quiet note that points back to those rules (see writing-check-model.js).
-import { isOocText, isStoryText, scanWriting, writingNote, writingWindow } from './ui/writing-check-model.js';
+import { isOocOnly, isOocText, isStoryText, scanWriting, tiredPhrases, writingNote, writingWindow } from './ui/writing-check-model.js';
 import { readProse, withoutComments } from './ui/story-prose.js';
 import { withoutNotebookTail } from './ui/notebook-model.js';
-import { ALL_HIDDEN_TAGS, isStoryReply, ownTagPlaces, withoutHiddenBlocks } from './ui/reply-blocks.js';
+import { ALL_HIDDEN_TAGS, isWrittenReply, ownTagPlaces, withoutHiddenBlocks } from './ui/reply-blocks.js';
 import { customBlockTags } from './ui/reply-panels.js';
 import { presetProse } from './story-runtime.js';
 import { attachStorySlot } from './native-story-slot.js';
@@ -39,7 +39,8 @@ export function storyText(mes, tags = []) {
   return presetProse(raw) ?? raw.replace(/<\/?font\b[^>]*>/gi, '');
 }
 // Replies and messages hidden from the AI, as a summary extension does with older ones, still count.
-const storied = message => typeof message?.mes === 'string' && !message.extra?.isSmallSys && (isStoryReply(message) || fromPlayer(message));
+// A picture an image extension posted and a narrator's line are no replies.
+const storied = message => typeof message?.mes === 'string' && !message.extra?.isSmallSys && (isWrittenReply(message) || fromPlayer(message));
 const fromPlayer = message => message?.is_user === true && !message.extra?.type;
 
 // The latest story replies, oldest first, each with the player's message it answered.
@@ -63,12 +64,15 @@ export function createWritingReader() {
         if (storied(earlier) && earlier.is_user === true) { user = earlier.mes.slice(0, 20000); break; }
       }
       // A reply to an out-of-character message is assistant mode, not story.
-      if (isOocText(user)) continue;
+      if (isOocOnly(user)) continue;
       replies.unshift({ index, text: cached.story, user });
     }
     return replies;
   };
 }
+
+// The player's message before this place in the chat.
+const answered = (chat, before) => chat.slice(0, before).findLast(message => storied(message) && message.is_user === true)?.mes ?? '';
 
 // The player, the character and a group's members: names are never counted as a habit.
 function chatNames(ctx) {
@@ -102,12 +106,11 @@ export function attachWriting({ getContext, currentScope, storage, isReleaseSele
     if (!Array.isArray(chat)) return '';
     const last = chat.length - 1;
     const skip = ['swipe', 'regenerate'].includes(type) && chat[last]?.is_user === false ? last : -1;
-    // The player's latest message, also when group members answered it first.
-    for (let index = (skip >= 0 ? skip : chat.length) - 1; index >= 0; index--) {
-      const message = chat[index];
-      if (storied(message) && message.is_user === true) { if (isOocText(message.mes)) return ''; break; }
-    }
-    return writingNote(findings(v, chat, skip));
+    // The player's message this reply answers, also when group members answered it first. SillyTavern
+    // tells of a reply before it takes a new message out of the message box.
+    const typed = type === 'normal' && chat[last]?.is_user !== true ? String(globalThis.document?.getElementById?.('send_textarea')?.value ?? '').trim() : '';
+    if (typed ? isOocOnly(typed) : isOocOnly(answered(chat, skip >= 0 ? skip : chat.length))) return '';
+    return writingNote(findings(v, chat, skip), tiredPhrases(v['writing.own'], v['writing.ignore']));
   }
   const slot = attachStorySlot({ getContext, currentScope, isReleaseSelected, name: SLOT, isOn: scope => writingNoteOn(values(scope)), write: noteFor });
   return {
@@ -117,8 +120,8 @@ export function attachWriting({ getContext, currentScope, storage, isReleaseSele
       const v = values(currentScope()), chat = getContext().chat;
       const window = writingWindow(asked ?? v?.['writing.window']);
       if (!writingOn(v) || !Array.isArray(chat)) return { on: writingOn(v), findings: [], scanned: 0, window, latest: Array.isArray(chat) ? chat.length : 0 };
-      const replies = read(chat, { window, tags: customBlockTags(v) });
-      return { on: true, findings: findings(v, chat, -1, window, own ?? v?.['writing.own']), scanned: replies.filter(reply => isStoryText(reply.text) && holdsProse(reply.text)).length, window, latest: chat.length, note: writingNoteOn(v) };
+      const replies = read(chat, { window, tags: customBlockTags(v) }).filter(reply => !isOocText(reply.text) && holdsProse(reply.text));
+      return { on: true, findings: findings(v, chat, -1, window, own ?? v?.['writing.own']), scanned: replies.filter(reply => isStoryText(reply.text)).length || replies.length, window, latest: chat.length, note: writingNoteOn(v) };
     },
     refresh: slot.refresh,
     dispose: slot.dispose,

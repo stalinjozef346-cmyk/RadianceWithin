@@ -226,7 +226,7 @@ async function run() {
     own.value = 'lantern light pools';
     await click('.wk-own [data-action="writing:own-add"]');
     expect(all('.wk-own .wc-chip').length === 1 && one('[data-writing-finding="own:lantern light pools"]').textContent.includes('From your own list'), 'Own phrase not listed or found.');
-    expect(/Silently avoid this wording[^\n]*“lantern light pools”/.test(one('.wk-note pre').textContent), 'Own phrase not in the reminder.');
+    expect(/Worn-out wording[^\n]*“lantern light pools”/.test(one('.wk-note pre').textContent), 'Own phrase not in the reminder.');
     await click('.wk-own [data-action="writing:own-remove"]');
     expect(!page().querySelector('.wk-own .wc-chip') && all('.wk-finding').length === count, 'Own phrase not removed.');
     await click('[data-toggle="writing.note"]');

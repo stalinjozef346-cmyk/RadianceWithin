@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.9.1 (2027-01-01)
+
+Writing Check: the phrases you are tired of stay away, in every language.
+
+- **Your list goes with every reply.** A phrase used to be named to the AI only for three replies after it came back, and then it was free again. Now every story reply is told to leave out all phrases on your list, in every form and language, in narration and in dialogue. That costs about 45 tokens plus about 6 for each phrase; the page shows the number. An empty list costs nothing.
+- **Other languages.** The page looked for the exact words, so a changed ending hid a phrase in most languages. It now knows word forms, a different word order and a word in between, in Russian, Ukrainian, Polish, German, French, Spanish and many more, and it searches Japanese, Chinese and Thai without spaces.
+- **Nothing skipped.** The first story message after an out-of-character exchange now gets its reminder. Replies to a message with an OOC note beside story text are read. Short replies are read for your own phrases. Generated pictures and system lines no longer count as replies. Russian dialogue with a dash inside it is told apart from narration.
+- **The page:** "In the reminder" stands only on what the AI is really told, and a note says when your list does not reach other chats because settings are not shared.
+
+**English only, as before:** the built-in lists of clichés, gestures and sentence openings. In other languages the check finds your own phrases, repeated phrasings, repeated openings and your message told back to you.
+
+Checked with 1,422 automated tests, 18 of them new, and 76 checks in a browser. On 1,323 test lines in 26 languages, 579 of 664 changed forms of a phrase were found (91 before), in Russian 107 of 107, with 11 false alarms in 659 lines. The word rules were tuned on the same lines, so other texts may do a little worse. In a running SillyTavern, two replies in English and two in Russian were written with five phrases on the list each: none of them came back. Other languages were not tried with a live model.
+
 ## 0.9.0 (2026-12-31)
 
 Radiance Within works on phones and tablets. Nothing is left out there, and on a computer it looks and works as before.

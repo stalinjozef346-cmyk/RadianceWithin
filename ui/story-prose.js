@@ -15,6 +15,8 @@ export function readsEnglish(said, least = 0) {
   const own = said.filter(word => ENGLISH.has(word)).length, other = said.filter(word => OTHER.has(word) || /[^\x00-\x7f]/.test(word)).length;
   return own * 1.5 >= other || other < least;
 }
+// Of a few words that could be any language's, this says no.
+export const surelyEnglish = said => said.some(word => ENGLISH.has(word)) && readsEnglish(said);
 
 // ------------------------------------------------------------- markup --
 // Takes out ranges of a text, each leaving a line break.
@@ -121,11 +123,13 @@ function aside(line) {
   return !(flowing || (sentence && (STARTS_SENTENCE.test(label) || TOLD.test(label))));
 }
 function storyLines(text) {
-  const kept = [];
+  const kept = [], hyphens = text.split('\n').some(line => HYPHEN_SPEECH.test(line.trim()));
   let fenced = false;
   for (const raw of text.split('\n')) {
     let line = raw.trim();
     if (/^(?:```|~~~)/.test(line)) { fenced = !fenced; continue; }
+    // Where speech is set apart by hyphens, a line with nothing but speech is no entry of a list.
+    if (hyphens && /^-\s+\p{Lu}.*[.!?…]$/u.test(line) && !HYPHEN_SPEECH.test(line)) line = `—${line.slice(1)}`;
     if (fenced || !line || aside(line.slice(0, 2000))) { kept.push(''); continue; }
     // **Mira:** "Hello." in a script: the name is a label.
     line = line.replace(/^\**\p{Lu}[\p{L}'’-]*(?: \p{Lu}[\p{L}'’-]*)?[:：]\**\s*(?=["“„«「『]|\*(?!\*))/u, '');
@@ -154,6 +158,9 @@ function speechMarks(body) {
 }
 const SPOKEN = '‖';
 // "— Nie wiem — mówi Rem." and "—Ven —dijo ella—. Quédate."
+// A dash inside what is said: in Russian the words around a speech end in a mark before the dash
+// («— Маяк — это не просто башня, — сказала она.»).
+const INNER_DASH = /(?<=[\p{Script=Cyrillic}\p{N}»]\s)[—–-](?=\s)/gu;
 const DASHES = /\s[—–]\s|\s[—–](?=\p{L})|[—–](?=[.,;:]?(?:\s|$))/u;
 // "*She nods.* I am not angry.": narration in asterisks and speech left bare. A thought in
 // italics between plain paragraphs, or a word that is only stressed, does not make it so.
@@ -182,7 +189,7 @@ export function readProse(text) {
   else {
     masked = masked.replace(speechMarks(masked), (match, ...found) => spoken(found.find(item => typeof item === 'string') ?? ''));
     // "— Nie wiem — mówi Rem. — Chodź.": speech and narration take turns.
-    masked = masked.split('\n').map(line => /^\*?[—–]\s*\S/.test(line) || HYPHEN_SPEECH.test(line) ? line.replace(/^\*?[—–-]\s*/, '').split(/[—–]/.test(line) ? DASHES : /\s-\s/).map((part, n) => n % 2 ? part : spoken(part)).join('\n') : line).join('\n');
+    masked = masked.split('\n').map(line => /^\*?[—–]\s*\S/.test(line) || HYPHEN_SPEECH.test(line) ? line.replace(/^\*?[—–-]\s*/, '').replace(INNER_DASH, '‒').split(/[—–]/.test(line) ? DASHES : /\s-\s/).map((part, n) => n % 2 ? part : spoken(part)).join('\n') : line).join('\n');
   }
   const narration = [], breaks = new Set();
   let spoke = false, first = '', tag = false;
@@ -206,6 +213,13 @@ export function readProse(text) {
 // An OOC reply is plain assistant text, or carries an explicit marker.
 const OOC_MARK = /^[\s*_~`]*(?:\(\(|[[({<]?\s*OOC\b|\/\/)/i;
 export const isOocText = text => OOC_MARK.test(String(text ?? '').slice(0, 200));
+// A message that is out of character as a whole. "((OOC: shorter please)) I open the door." plays on.
+export function isOocOnly(text) {
+  const said = String(text ?? '').trim();
+  if (!isOocText(said)) return false;
+  const rest = said.replace(/^[\s*_~`]*(?:\(\([\s\S]*?\)\)|\[\[[\s\S]*?\]\]|\([^()]*\)|\[[^[\]]*\]|\{[^{}]*\}|<ooc>[\s\S]*?<\/ooc>|\/\/[^\n]*(?:\n|$))[\s*_~`]*/i, '');
+  return rest === said || isOocText(rest) || words(rest).length < 2;
+}
 export function isStoryText(text) {
   const t = String(text ?? '');
   if (isOocText(t)) return false;

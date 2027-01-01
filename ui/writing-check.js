@@ -3,7 +3,7 @@
 // the next roleplay reply would receive. In the standalone preview it reads
 // a short built-in sample instead of a chat.
 import { icon, esc, card, toggle, choice, get, badge } from './ui.js';
-import { WRITING_KINDS, WRITING_LIMITS, WRITING_SAMPLE, WRITING_WINDOWS, everydayWords, scanWriting, writingNote, writingWindow } from './writing-check-model.js';
+import { WRITING_KINDS, WRITING_LIMITS, WRITING_SAMPLE, WRITING_WINDOWS, everydayWords, inReminder, ownLine, scanWriting, tiredPhrases, writingNote, writingWindow } from './writing-check-model.js';
 import { OWN_PHRASES, cleanPhrase, normalizeOwnPhrases, samePhrase } from './own-phrases.js';
 
 const noteOn = state => get(state, 'writing.note', true) !== false;
@@ -24,11 +24,10 @@ function result(state) {
   return { findings: scanWriting(WRITING_SAMPLE, { names: ['Kai', 'Mira'], ignore: ignored(state), own: ownPhrases(state) }), scanned: WRITING_SAMPLE.length, window: writingWindow(get(state, 'writing.window', '10')), chat: false };
 }
 
-function finding(item, state) {
+function finding(item, sent) {
   const kind = WRITING_KINDS[item.kind] ?? { title: 'Finding', rule: '', where: '' };
-  const inNote = item.note && noteOn(state);
   return `<article class="wk-finding" data-writing-finding="${esc(item.key)}">
-    <header><h3>${esc(kind.title)}</h3>${badge(kind.where)}${inNote ? badge('In the reminder', 'success') : ''}</header>
+    <header><h3>${esc(kind.title)}</h3>${badge(kind.where)}${sent(item) ? badge('In the reminder', 'success') : ''}</header>
     <p>${esc(item.text)}</p>
     ${item.examples?.length ? `<ul class="wk-examples">${item.examples.map(example => `<li><q>${esc(example)}</q></li>`).join('')}</ul>` : ''}
     <footer><span>${icon(kind.rule ? 'book' : 'pen')}${kind.rule ? `Preset rule: ${esc(kind.rule)}` : 'From your own list'}</span><span>${esc(replyText(item.replies ?? []))}</span>
@@ -38,21 +37,21 @@ function finding(item, state) {
 
 export function renderWritingCheck(state) {
   const settings = card('Writing check', 'Reads this chat’s recent story replies in the background for the habits the Radiance Within Writing Style already names. It runs here in the workspace’s own code: no model is called, nothing is sent anywhere and no reply is ever changed.',
-    toggle('writing.note', 'Quiet reminder for the next reply', 'When a habit keeps coming back, the next roleplay reply receives a short note that points to the preset’s own rule. A phrase from your own list is named in it too. It is never shown in the chat, and an OOC reply ignores it.', state, true) +
+    toggle('writing.note', 'Quiet reminder for the next reply', 'When a habit keeps coming back, the next roleplay reply receives a short note that points to the preset’s own rule. Your own list of tired phrases goes with every reply. It is never shown in the chat, and an OOC reply ignores it.', state, true) +
     `<div class="setting-row"><div class="setting-copy"><span class="setting-label">Replies checked</span><p>How far back the check reads. Most habits count only when they return across these replies.</p></div>${choice('writing.window', WRITING_WINDOWS.map(value => ({ value: String(value), label: `Last ${value}` })), state, '10')}</div>`);
   const own = ownCard(state);
   if (state.host?.hasChat === false) return `<div class="wk-page">${settings}${own}<div class="s-note">${icon('info')}<span>Open a chat to see what the check finds in its replies.</span></div></div>`;
   const found = result(state);
   const list = found.findings ?? [];
-  const note = noteOn(state) ? writingNote(list) : '';
+  const note = noteOn(state) ? writingNote(list, tiredPhrases(ownPhrases(state), ignored(state))) : '', sent = noteOn(state) ? inReminder(list) : () => false;
   const intro = found.chat
     ? (found.scanned ? `Read the last ${found.scanned} story ${found.scanned === 1 ? 'reply' : 'replies'} of this chat.` : 'This chat has no story replies to read yet.')
     : 'This is the local preview, so the check reads a short built-in sample. In a chat it reads that chat’s own replies.';
   const body = list.length
-    ? `<p class="wk-summary">${esc(intro)} ${list.length} ${list.length === 1 ? 'thing stands' : 'things stand'} out.</p><div class="wk-findings">${list.map(item => finding(item, state)).join('')}</div>`
+    ? `<p class="wk-summary">${esc(intro)} ${list.length} ${list.length === 1 ? 'thing stands' : 'things stand'} out.</p><div class="wk-findings">${list.map(item => finding(item, sent)).join('')}</div>`
     : `<div class="s-empty">${icon('check')}<h3>Nothing stands out</h3><p>${esc(intro)} No habit returns often enough to note.</p></div>`;
   const reminder = noteOn(state)
-    ? `<details class="s-details wk-note"><summary><span>${note ? 'The reminder the next roleplay reply receives' : 'No reminder is needed now'}</span>${icon('down')}</summary><div class="s-details-body">${note ? `<pre>${esc(note)}</pre>` : '<p>Only a habit marked “In the reminder” is sent, and none is.</p>'}</div></details>`
+    ? `<details class="s-details wk-note"><summary><span>${note ? 'The reminder the next roleplay reply receives' : 'No reminder is needed now'}</span>${icon('down')}</summary><div class="s-details-body">${note ? `<pre>${esc(note)}</pre>` : '<p>Your own list is empty, and no habit is marked “In the reminder”.</p>'}</div></details>`
     : '';
   const skipList = ignored(state);
   const skipped = skipList.length ? card('Ignored', 'These are left out of the page and the reminder for this chat.',
@@ -62,12 +61,14 @@ export function renderWritingCheck(state) {
 
 // The phrases the player is tired of, beside the habits the preset names.
 function ownCard(state) {
-  const list = ownPhrases(state), note = noteOn(state);
+  const list = ownPhrases(state), note = noteOn(state), line = ownLine(tiredPhrases(list, ignored(state)));
+  // About four letters to a token in English, fewer in most other alphabets.
+  const tokens = Math.round([...line].reduce((sum, letter) => sum + (letter < '\u0250' ? .25 : .4), 0) / 5) * 5;
   const chips = list.length ? `<div class="wc-chips">${list.map(phrase => `<span class="wc-chip">${esc(phrase)}<button type="button" class="wc-remove" data-action="writing:own-remove" data-phrase="${esc(phrase)}" aria-label="Remove ${esc(phrase)}">${icon('close')}</button></span>`).join('')}</div>` : '';
-  return card('Your own tired phrases', 'Add wording you have seen too often. Other forms of it count too: “smirks” also finds “smirked”, and “a shiver down his spine” finds “a cold shiver down her spine”.',
+  return card('Your own tired phrases', 'Add wording you have seen too often, in the language of your story. Other forms of it count too: “smirks” also finds “smirked”, and “тяжёлая тишина” finds “в тяжёлой тишине”.',
     `<div class="wk-own">${chips}<div class="wc-add"><input class="input" name="ownPhrase" data-keep-draft maxlength="${OWN_PHRASES.length}" placeholder="e.g. a beat passes" aria-label="Phrase you are tired of"><button type="button" class="btn" data-action="writing:own-add">${icon('plus')}Add phrase</button></div><p class="wc-note">${note
-    ? 'When one of them stands in a reply, the next three replies are asked to do without it. That costs about 20 tokens each time, and nothing while none comes back.'
-    : 'The reminder is off, so these are only listed below when they come back. Turn it on to have the AI avoid them.'}</p></div>`);
+    ? list.length ? `Every story reply is told to leave ${list.length === 1 ? 'it' : 'all of them'} out, for as long as ${list.length === 1 ? 'it is' : 'they are'} on this list. That costs about ${tokens} tokens a reply. One that slips through is shown below.` : 'Every story reply is told to leave out what is on this list. An empty list costs nothing.'
+    : 'The reminder is off, so these are only listed below when they come back. Turn it on to have the AI avoid them.'}${state.nativeMode && state.host?.sharing === false ? ' This list belongs to this chat, and new chats start with it. For chats you already have, turn on “Use the same settings with every bot and chat” in Settings.' : ''}</p></div>`);
 }
 
 // How the check keeps to the preset rather than adding rules of its own.
@@ -76,7 +77,7 @@ function scope() {
     <li>The narration bans (negated contrast, repeated openings, “If” openings, negative description) are read in narration only. Dialogue is exempt, as the Writing Style says.</li>
     <li>Dialogue is read only for what the preset governs there too: habitual “Wait,” openings, stock closing handoffs, and stock lines that keep returning.</li>
     <li>Names, status panels, hidden update blocks, relationship notices and OOC replies are left out.</li>
-    <li>The word lists know English. In a story in another language, repeated phrasings, repeated openings and your message retold are still found.</li>
+    <li>The word lists know English. In a story in another language, your own phrases, repeated phrasings, repeated openings and your message retold are still found.</li>
     <li>Apart from your own list, a word is never banned. Most habits count only when they return across several replies; a single cliché or stock ending is listed here but not sent. The reminder restates the preset’s own allowances: motivated repeats and a character’s established tics stay, a real physical effect may still be described, and no gesture or new event is added just to be different.</li>
   </ul>`);
 }

@@ -12,9 +12,10 @@
 // flatten a voice. Names, HUD and status lines, notices, sound words and OOC
 // replies are never read.
 
-import { isStoryText, readProse, readsEnglish, squash, unspaced, words } from './story-prose.js';
-import { OWN_PHRASES, forPhrases, normalizeOwnPhrases, phraseFinder } from './own-phrases.js';
-export { isOocText, isStoryText, readProse } from './story-prose.js';
+import { isOocText, isStoryText, readProse, readsEnglish, squash, surelyEnglish, unspaced, words } from './story-prose.js';
+import { forPhrases, normalizeOwnPhrases, phraseFinder } from './own-phrases.js';
+import { sayNothing } from './phrase-forms.js';
+export { isOocOnly, isOocText, isStoryText, readProse } from './story-prose.js';
 
 export const WRITING_WINDOWS = Object.freeze([6, 10, 20]);
 export const WRITING_LIMITS = Object.freeze({ ignore: 40, ignoreLength: 120, examples: 3, example: 70, bullets: 6, phrases: 12, reply: 100000 });
@@ -154,8 +155,16 @@ const PRONOUNS = new Set(['i', 'you', 'he', 'she', 'it', 'we', 'they', 'his', 'h
 const STOP = new Set(('a an the and or but if then than so as at by for from in into of on onto to with without within over under up down out off about after before again against all also am any are around away back be been being both can could did do does doing done each even every few had has have having he her here hers herself him himself his how i im is it its itself just like me more most my myself no nor not now of once one only other our ours out own same she should some such that thats the their theirs them themselves there these they this those through too until very was we were what when where which while who whom why will would you your yours yourself yourselves just still yet ever never almost again across along toward towards upon onto while').split(' '));
 
 // "The" or "it was": what stands in every reply says nothing about style.
-export const everydayWords = text => { const list = words(text); return list.length < 3 && list.every(word => STOP.has(word) || PRONOUNS.has(word)); };
+export const everydayWords = text => { const list = words(text); return list.length < 3 && (list.every(word => STOP.has(word) || PRONOUNS.has(word)) || sayNothing(text)); };
 const clip = (text, max) => { const t = squash(text); return t.length > max ? t.slice(0, max - 1).trimEnd() + '…' : t; };
+
+// A phrase of the player's own list on the ignore list.
+const ownKey = phrase => `own:${phrase}`.slice(0, WRITING_LIMITS.ignoreLength).toLowerCase();
+// The player's list as the reminder names it: all of it, in every reply, but for what is ignored.
+export function tiredPhrases(own, ignore = []) {
+  const skip = new Set((Array.isArray(ignore) ? ignore : []).filter(item => typeof item === 'string').map(item => item.toLowerCase()));
+  return normalizeOwnPhrases(own).filter(phrase => !skip.has(ownKey(phrase)));
+}
 
 // ------------------------------------------------------------- scanning --
 // Names: the player and characters, plus any word written capitalised in the middle of a
@@ -177,7 +186,7 @@ function nameWords(replies, names) {
   return found;
 }
 // The word lists below are English, and only read English.
-const inEnglish = replies => readsEnglish(replies.flatMap(reply => [...reply.prose.narration, ...reply.prose.dialogue]).flatMap(words));
+const wordsOf = replies => replies.flatMap(reply => [...reply.prose.narration, ...reply.prose.dialogue]).flatMap(words);
 // Runs of words that return in three or more replies, each as long as it returns, taken
 // from a real reply. Without spaces between words, runs of characters.
 function repeatedRuns(read, { size, meant, named, glue }) {
@@ -220,10 +229,11 @@ const replyList = set => [...set].sort((a, b) => a - b);
 // text of one reply (HUD and hidden blocks already removed) and user is the
 // player's message it answered. Returns the findings, newest evidence last.
 export function scanWriting(replies, { names = [], ignore = [], player = '', own = [] } = {}) {
-  const read = (Array.isArray(replies) ? replies : []).filter(reply => reply && typeof reply.text === 'string' && reply.text.length <= WRITING_LIMITS.reply && isStoryText(reply.text))
-    .map(reply => ({ index: reply.index, user: typeof reply.user === 'string' ? reply.user : '', prose: readProse(reply.text) }));
-  if (!read.length) return [];
-  const latest = read.at(-1).index, english = inEnglish(read);
+  const all = (Array.isArray(replies) ? replies : []).filter(reply => reply && typeof reply.text === 'string' && reply.text.length <= WRITING_LIMITS.reply && !isOocText(reply.text))
+    .map(reply => ({ index: reply.index, user: typeof reply.user === 'string' ? reply.user : '', story: isStoryText(reply.text), prose: readProse(reply.text) }));
+  if (!all.length) return [];
+  // A line or two of plain text can be an answer to you as well as story: only your own phrases are looked for in it.
+  const read = all.filter(reply => reply.story), latest = read.at(-1)?.index, said = wordsOf(all), english = readsEnglish(said);
   // Japanese and Chinese have no spaces, so runs of characters stand in for words there.
   const letters = unspaced(read.map(reply => reply.prose.narration.join('')).join('')), glue = letters ? '' : ' ';
   const tokens = text => letters ? [...text.replace(/[^\p{L}\p{N}]+/gu, '')] : words(text);
@@ -236,14 +246,13 @@ export function scanWriting(replies, { names = [], ignore = [], player = '', own
   // A tell or a phrase is a habit when it returns in a good share of the replies read.
   const often = Math.max(3, Math.ceil(read.length * 0.3));
 
-  // The player's own list, wherever it stands. One return is enough, for the player asked for it, and
-  // the reminder goes along for the three replies after it.
-  const tired = normalizeOwnPhrases(own).map(phrase => ({ phrase, find: phraseFinder(phrase) })), last3 = new Set(read.slice(-3).map(reply => reply.index));
-  const spoken = tired.length ? read.map(reply => ({ index: reply.index, parts: [forPhrases(reply.prose.narration), forPhrases(reply.prose.dialogue)] })) : [];
+  // The player's own list, wherever it stands. One return is enough, for the player asked for it.
+  const sure = surelyEnglish(said), tired = normalizeOwnPhrases(own).map(phrase => ({ phrase, find: phraseFinder(phrase, { english: sure }) }));
+  const spoken = tired.length ? all.map(reply => ({ index: reply.index, parts: [forPhrases(reply.prose.narration), forPhrases(reply.prose.dialogue)] })) : [];
   for (const item of tired) {
     const at = new Set(), examples = [];
     for (const reply of spoken) { const found = reply.parts.flatMap(item.find); if (found.length) { at.add(reply.index); examples.unshift(...found); } }
-    if (at.size) add('own', item.phrase, { phrase: item.phrase, text: `“${item.phrase}” in ${at.size} recent ${at.size === 1 ? 'reply' : 'replies'}${examples.length > at.size ? `, ${examples.length} times in all` : ''}.`, examples: pick(examples), replies: replyList(at), note: [...at].some(index => last3.has(index)) });
+    if (at.size) add('own', item.phrase, { phrase: item.phrase, text: `“${item.phrase}” in ${at.size} recent ${at.size === 1 ? 'reply' : 'replies'}${examples.length > at.size ? `, ${examples.length} times in all` : ''}.`, examples: pick(examples), replies: replyList(at), note: true });
   }
 
   // Repeated narration phrasing: five or more words in a row without a name, in three or
@@ -438,8 +447,8 @@ export function scanWriting(replies, { names = [], ignore = [], player = '', own
   // the ignored one while five words in a row are the same.
   const grams = text => { const list = unspaced(text) ? [...text] : text.split(' '), size = unspaced(text) ? 9 : 5; return list.length <= size ? [text] : list.slice(0, list.length - size + 1).map((_, i) => list.slice(i, i + size).join(unspaced(text) ? '' : ' ')); };
   // What the player's own line in the reminder already names is not named there twice.
-  const said = tired.filter(item => findings.some(found => found.kind === 'own' && found.phrase === item.phrase && found.note && !skip.has(found.key.toLowerCase())));
-  if (said.length) for (const item of findings) if (item.note && item.kind !== 'own' && item.examples?.length && item.examples.every(example => said.some(({ find }) => find(forPhrases([example])).some(hit => hit.length * 2 >= example.length)))) item.note = false;
+  const named = tired.filter(item => !skip.has(ownKey(item.phrase)));
+  if (named.length) for (const item of findings) if (item.note && item.kind !== 'own' && item.examples?.length && item.examples.every(example => named.some(({ find }) => find(forPhrases([example])).some(hit => hit.length * 2 >= example.length)))) item.note = false;
   const phrasesOff = [...skip].filter(item => item.startsWith('phrase:')).map(item => item.slice(7));
   return findings.filter(item => !skip.has(item.key.toLowerCase()) && !(item.kind === 'phrase' && phrasesOff.some(text => grams(text).some(gram => item.key.slice(7).toLowerCase().includes(gram)))));
 }
@@ -468,19 +477,28 @@ const ORDER = ['handoff', 'phrase', 'word', 'cliche', 'tell', 'contrast', 'anaph
 function quoted(items, tail = '') { return items.map(item => `“${squash(item.replace(/[{}[\]<>|]+/g, ' '))}${tail}”`).join(', '); }
 
 // The player's own phrases, in one line that says all it has to: with nothing else to tell it goes alone.
-const ownLine = phrases => phrases.length ? `Silently avoid this wording and close variants of it in this reply: ${quoted(phrases)}.` : '';
+export const ownLine = phrases => phrases.length ? `Worn-out wording: leave it out of this reply silently, in every form and language, in narration and in dialogue, and say the thing another way or not at all: ${quoted(phrases)}.` : '';
 
-export function writingNote(findings) {
-  const own = ownLine((Array.isArray(findings) ? findings : []).filter(item => item?.kind === 'own' && item.note).sort((a, b) => (b.replies?.at(-1) ?? 0) - (a.replies?.at(-1) ?? 0)).slice(0, OWN_PHRASES.note).map(item => item.phrase ?? ''));
-  const chosen = (Array.isArray(findings) ? findings : []).filter(item => item?.note && BULLET[item.kind]);
-  if (!chosen.length) return own;
+// The kinds the reminder has room for, and the examples it names of each.
+function chosenFor(findings) {
   const byKind = new Map();
-  for (const item of chosen) {
-    if (!byKind.has(item.kind)) byKind.set(item.kind, []);
-    byKind.get(item.kind).push(...(item.examples ?? []));
+  for (const item of Array.isArray(findings) ? findings : []) {
+    if (!item?.note || !BULLET[item.kind]) continue;
+    if (!byKind.has(item.kind)) byKind.set(item.kind, new Set());
+    for (const example of item.examples ?? []) byKind.get(item.kind).add(example);
   }
-  const bullets = ORDER.filter(kind => byKind.has(kind)).slice(0, WRITING_LIMITS.bullets)
-    .map(kind => '- ' + BULLET[kind]([...new Set(byKind.get(kind))].slice(0, kind === 'phrase' || kind === 'cliche' ? 4 : 2).map(item => clip(item, 60))));
+  return ORDER.filter(kind => byKind.has(kind)).slice(0, WRITING_LIMITS.bullets).map(kind => ({ kind, examples: [...byKind.get(kind)].slice(0, kind === 'phrase' || kind === 'cliche' ? 4 : 2) }));
+}
+// Whether the reminder made of these findings has one of them in it.
+export function inReminder(findings) {
+  const chosen = new Map(chosenFor(findings).map(({ kind, examples }) => [kind, examples]));
+  return item => !!item?.note && (item.kind === 'own' || !!chosen.get(item.kind) && (!item.examples?.length || BULLET[item.kind].length === 0 || item.examples.some(example => chosen.get(item.kind).includes(example))));
+}
+// phrases: the player's own list (tiredPhrases).
+export function writingNote(findings, phrases = []) {
+  const own = ownLine(phrases), chosen = chosenFor(findings);
+  if (!chosen.length) return own;
+  const bullets = chosen.map(({ kind, examples }) => '- ' + BULLET[kind](examples.map(item => clip(item, 60))));
   return [
     'Writing check for this roleplay reply: this chat’s recent replies show habits that the selected Writing Style and the Core’s rules already cover. Keep to those rules silently: do not mention or repeat this note, and ignore it in an OOC reply.',
     ...bullets,
